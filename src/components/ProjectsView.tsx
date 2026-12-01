@@ -14,8 +14,9 @@ import {
   Settings,
   Pencil,
 } from 'lucide-react';
-import { OWNER_USER_ID, Project, ProjectGroup, ProjectGroupKind, ProjectStatus, ProjectTask } from '../lib/types';
+import { Project, ProjectGroup, ProjectGroupKind, ProjectStatus, ProjectTask } from '../lib/types';
 import { generateId } from '../lib/utils/storage';
+import { readVaultField, saveVaultFields } from '../lib/utils/vault-cache';
 import { COLOR_PALETTES } from '../lib/utils/icons';
 import {
   getProjectsAction,
@@ -24,9 +25,6 @@ import {
   saveProjectGroupAction,
   deleteProjectGroupAction,
 } from '../lib/server/actions';
-
-const LOCAL_KEY = 'zenith_projects_v1';
-const getProjectsStorageKey = (uid?: string) => uid ? `zenith_projects_v1_${uid}` : LOCAL_KEY;
 
 const SessionExpiredContext = createContext<(() => void) | undefined>(undefined);
 
@@ -969,8 +967,6 @@ export function ProjectsView({
   const [error, setError] = useState('');
   const [isGlobalSettingsOpen, setIsGlobalSettingsOpen] = useState(false);
 
-  const allowLegacyFallback = !userId || userId === OWNER_USER_ID || userId === 'owner';
-
   useEffect(() => {
     let active = true;
     const load = async () => {
@@ -983,18 +979,14 @@ export function ProjectsView({
         if (!res.success) throw new Error(res.error || 'Failed to load projects');
         let initial = { projects: res.projects || [], groups: res.groups || [] };
         if (!res.isConfigured) {
-          const raw = JSON.parse(
-            localStorage.getItem(getProjectsStorageKey(userId)) ||
-            (allowLegacyFallback ? localStorage.getItem(LOCAL_KEY) : null) ||
-            '{}'
-          );
+          const raw = JSON.parse(readVaultField(userId, 'projects') || '{}');
           const local = Array.isArray(raw) ? { projects: raw, groups: [] } : raw;
           initial = {
             projects: (local.projects || []).map((p: Project) => ({ ...p, group_id: p.group_id ?? null })),
             groups: local.groups || [],
           };
         } else {
-          localStorage.setItem(getProjectsStorageKey(userId), JSON.stringify(initial));
+          void saveVaultFields(userId, { projects: JSON.stringify(initial) }).catch(console.error);
         }
         saved.current = initial;
         setBoard(initial);
@@ -1003,11 +995,7 @@ export function ProjectsView({
       } catch (err) {
         if (active) {
           try {
-            const raw = JSON.parse(
-              localStorage.getItem(getProjectsStorageKey(userId)) ||
-              (allowLegacyFallback ? localStorage.getItem(LOCAL_KEY) : null) ||
-              '{}'
-            );
+            const raw = JSON.parse(readVaultField(userId, 'projects') || '{}');
             if (raw.projects && raw.projects.length) {
               saved.current = raw;
               setBoard(raw);
@@ -1024,7 +1012,7 @@ export function ProjectsView({
     };
     void load();
     return () => { active = false; };
-  }, [userId, allowLegacyFallback, onSessionExpired]);
+  }, [userId, onSessionExpired]);
 
   // Replay pending edits over confirmed data so one failed save only rolls back its own change.
   const apply = (op: (next: ProjectBoard) => Promise<Result>, edit: BoardEdit): Promise<Result> => {
@@ -1037,9 +1025,10 @@ export function ProjectsView({
         const next = edit(saved.current);
         result = isCloud ? await op(next) : { success: true };
         if (result.success) {
+          const cacheWrite = saveVaultFields(userId, { projects: JSON.stringify(next) });
+          if (isCloud) void cacheWrite.catch(console.error);
+          else await cacheWrite;
           saved.current = next;
-          if (!isCloud && allowLegacyFallback) localStorage.setItem(LOCAL_KEY, JSON.stringify(next));
-          localStorage.setItem(getProjectsStorageKey(userId), JSON.stringify(next));
         }
       } catch {
         result = { success: false, error: 'Could not save changes. Try again.' };

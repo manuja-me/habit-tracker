@@ -78,20 +78,6 @@ test('Database waterfall elimination & parallel query dispatch in actions.ts', (
   assert.match(actionsCode, /validHabitIdSet\.has\(l\.habit_id\)/);
 });
 
-test('Auth rate limit query elimination and concurrent post-auth tasks in auth.ts', () => {
-  const authCode = readFileSync(new URL('../src/lib/server/auth.ts', import.meta.url), 'utf-8');
-
-  // Verify clearRateLimits only executes DB query when count > 0
-  assert.match(authCode, /clearRateLimits\(rateLimitKey, cookieStore, rateCheck\.currentCount > 0\)/);
-  assert.match(authCode, /if \(shouldClearDb\) \{/);
-
-  // Verify last_login_at and clearRateLimits are dispatched concurrently via Promise.allSettled
-  assert.match(authCode, /await Promise\.allSettled\(postAuthTasks\)/);
-
-  // Verify checkSessionUserAction export
-  assert.match(authCode, /export async function checkSessionUserAction\(\)/);
-});
-
 test('Optimistic local-first unlock and session check guard in PinLockScreen, LoadingScreen, and page.tsx', () => {
   const pinLockCode = readFileSync(new URL('../src/components/PinLockScreen.tsx', import.meta.url), 'utf-8');
   const loadingScreenCode = readFileSync(new URL('../src/components/LoadingScreen.tsx', import.meta.url), 'utf-8');
@@ -112,8 +98,11 @@ test('Optimistic local-first unlock and session check guard in PinLockScreen, Lo
   // page.tsx consumes checkSessionUserAction on mount
   assert.match(pageCode, /const \{ authenticated, user: sessionUser \} = await checkSessionUserAction\(\)/);
 
-  // page.tsx unlocks immediately (setIsVaultReady(true)) if local cached habits exist
-  assert.match(pageCode, /const hasCachedHabits = localData\.habits\.length > 0;\s*setIsVaultReady\(hasCachedHabits\);/);
+  // The authenticated tab opens encrypted storage before using the local snapshot.
+  assert.match(pageCode, /await getVaultKeyAction\(sessionUser\.userId\)/);
+  assert.match(pageCode, /await openVaultCache\(sessionUser\.userId, key\)[\s\S]*const localData = loadLocalDataFromStorage/);
+  assert.match(pageCode, /setIsVaultReady\(hasCachedHabits\)/);
+  assert.match(pageCode, /syncWithCloud\(hasCachedHabits\)/);
 });
 
 test('Composite database performance indexes in schema.sql', () => {

@@ -32,6 +32,17 @@ const SCRYPT_KEYLEN = 64;
 export const PIN_SALT = process.env.PIN_SALT || DEFAULT_SALT;
 export const SECRET_HMAC_KEY = process.env.SESSION_SECRET || process.env.SECRET_HMAC_KEY || DEFAULT_HMAC_SECRET;
 
+export function isBlockedOwnerPin(pin: string): boolean {
+  return ['1001', '100100', '123456', '654321', '123123', '112233', '121212', '111111', '000000'].includes(pin)
+    || /^(\d)\1{5}$/.test(pin);
+}
+
+const vaultSecret = PIN_SALT === DEFAULT_SALT ? crypto.randomBytes(32) : PIN_SALT;
+
+export function deriveVaultKey(userId: string): string {
+  return crypto.createHmac('sha256', vaultSecret).update(`zenith-vault-v1:${userId}`).digest('hex');
+}
+
 const rawMasterPin = process.env.APP_SECRET_PIN || process.env.MASTER_PIN;
 const configuredMasterPin = (rawMasterPin || '1001').trim().replace(/^["']|["']$/g, '');
 const masterPinSaltHex = crypto.randomBytes(16).toString('hex');
@@ -54,7 +65,8 @@ if (process.env.NODE_ENV === 'production' && process.env.NEXT_PHASE !== 'phase-p
   const isMasterPinInsecure =
     !rawMasterPin ||
     !rawMasterPin.trim() ||
-    configuredMasterPin === '1001';
+    !/^\d{6}$/.test(configuredMasterPin) ||
+    isBlockedOwnerPin(configuredMasterPin);
 
   if (isPinSaltInsecure || isSessionSecretInsecure || isMasterPinInsecure) {
     throw new Error(
@@ -70,6 +82,7 @@ export interface SessionUser {
   role: 'owner' | 'member';
   isDeactivated?: boolean;
   issuedAt?: number;
+  sessionVersion: string;
 }
 
 export const RL_COOKIE_NAME = 'zenith_rl_v1';
@@ -313,6 +326,7 @@ export function createSessionToken(user: SessionUser): string {
       role: user.role,
       isDeactivated: Boolean(user.isDeactivated),
       ts: user.issuedAt || Date.now(),
+      sv: user.sessionVersion,
     })
   ).toString('base64url');
 
@@ -337,7 +351,7 @@ export function getSessionUserFromToken(token: string): SessionUser | null {
 
   try {
     const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf-8'));
-    if (!data || typeof data !== 'object') return null;
+    if (!data || typeof data !== 'object' || !isValidUuid(data.sv)) return null;
 
     const now = Date.now();
     // Validate session expiration and timestamp validity (max 7 days lifetime, allow 60s future clock skew)
@@ -357,6 +371,7 @@ export function getSessionUserFromToken(token: string): SessionUser | null {
         role: data.role === 'owner' ? 'owner' : 'member',
         isDeactivated: Boolean(data.isDeactivated),
         issuedAt: data.ts,
+        sessionVersion: data.sv,
       };
     }
   } catch {

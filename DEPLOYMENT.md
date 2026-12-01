@@ -26,11 +26,20 @@ This guide walks you through deploying your personal habit tracker completely fo
    - `SUPABASE_SERVICE_ROLE_KEY` = `<your_service_role_secret_key>`
    - `PIN_SALT` = `<random_32_byte_hex_string>` (required in production; generate via `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`)
    - `SESSION_SECRET` = `<second_random_32_byte_hex_string>` (required in production; generate via `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`)
-   - `APP_SECRET_PIN` = `<your_private_6_digit_pin>` (e.g., `100100`; must be a 6-digit numeric PIN, not default `1001`)
+   - `APP_SECRET_PIN` = `<your_private_6_digit_pin>` (choose six random digits and keep them private)
 5. Click **"Deploy"**.
 6. In ~60 seconds, your site will be live on a `*.vercel.app` URL!
 
-> **Note on Security Enforcements**: Production builds strictly require custom non-default secrets for `PIN_SALT`, `SESSION_SECRET`, and `APP_SECRET_PIN`. If any of these are missing or left as default (`1001`), server actions will reject requests with a security guard error.
+> Production sign-in requires the Supabase service role, custom `PIN_SALT` and `SESSION_SECRET` values, and a six-digit owner PIN. The server rejects common PINs and the examples from earlier setup guides.
+
+### Upgrade an existing deployment
+
+1. If the owner uses a PIN from an earlier setup guide, change it in Settings and update `APP_SECRET_PIN` in Vercel before deploying this release.
+2. Apply [the auth migration](supabase/migrations/20261201000100_harden_pin_auth.sql) to the existing Supabase database before deploying the app. Run that file in the Supabase SQL Editor, or use `supabase db push` from a checkout linked to the intended project. For a new database, `supabase/schema.sql` already includes these changes.
+3. Deploy the app. Everyone signs in again with their existing account name and PIN. The built-in owner's account name is `owner`.
+4. On each browser profile, sign in once to migrate that account's existing local drafts from plaintext to encrypted storage. Keep `PIN_SALT` stable across instances and releases. It is used to derive the cache key, and rotating it makes previously saved local drafts unreadable.
+
+Browser-only development without Supabase uses process-local sessions. Set a private random `PIN_SALT` in `.env.local` before relying on persistent local drafts across development server restarts.
 
 ---
 

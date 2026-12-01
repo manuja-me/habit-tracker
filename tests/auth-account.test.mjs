@@ -4,12 +4,14 @@ import test from 'node:test';
 
 const cookieValues = new Map();
 let query;
+let reserve = () => ({ data: 0, error: null });
 globalThis.authTestCookies = {
   get: (key) => cookieValues.has(key) ? { value: cookieValues.get(key) } : undefined,
   set: (key, value) => cookieValues.set(key, value),
   delete: (key) => cookieValues.delete(key),
 };
 globalThis.authTestSupabase = {
+  rpc: (...args) => reserve(...args),
   from: (table) => {
     const filters = [];
     let operation = 'select';
@@ -56,10 +58,22 @@ registerHooks({
 });
 
 const { COOKIE_NAME, OWNER_USER_ID, createSessionToken, hashPin, hashPinScrypt } = await import('../src/lib/server/auth-utils.ts');
-const { changePinAction, deactivateAccountAction, getCurrentUserAction, lockSessionAction, reactivateAccountAction, validateInviteTokenAction, verifyPinAction } = await import('../src/lib/server/auth.ts');
+const { changePinAction, deactivateAccountAction, getCurrentUserAction, getVaultKeyAction, lockSessionAction, reactivateAccountAction, validateInviteTokenAction, verifyPinAction } = await import('../src/lib/server/auth.ts');
 const { recordAccountVisitAction } = await import('../src/lib/server/actions.ts');
 const { purgeUserData } = await import('../src/lib/server/user-management.ts');
-const member = { userId: '11111111-1111-1111-1111-111111111111', username: 'Member', role: 'member' };
+const member = {
+  userId: '11111111-1111-1111-1111-111111111111',
+  username: 'Member',
+  role: 'member',
+  sessionVersion: '21111111-1111-1111-1111-111111111111',
+};
+const memberRow = {
+  id: member.userId,
+  username: member.username,
+  role: member.role,
+  session_version: member.sessionVersion,
+  deactivated_at: null,
+};
 
 test('invalid invitations are rejected before a database lookup', async () => {
   query = () => assert.fail('Malformed input reached the database');
@@ -69,7 +83,7 @@ test('invalid invitations are rejected before a database lookup', async () => {
 
 test('member permissions reflect the current account role', async () => {
   cookieValues.set(COOKIE_NAME, createSessionToken({ ...member, role: 'owner' }));
-  query = () => ({ data: { id: member.userId, role: 'member', username: 'Current Name', deactivated_at: null } });
+  query = () => ({ data: { ...memberRow, username: 'Current Name' } });
   const user = await getCurrentUserAction();
   assert.equal(user.role, 'member');
   assert.equal(user.username, 'Current Name');
@@ -80,6 +94,7 @@ test('locking an older tab preserves the cookie for the newer account', async ()
   cookieValues.set(COOKIE_NAME, currentSession);
   await lockSessionAction('22222222-2222-2222-2222-222222222222');
   assert.equal(cookieValues.get(COOKIE_NAME), currentSession);
+  query = () => ({ error: null });
   await lockSessionAction(member.userId);
   assert.equal(cookieValues.has(COOKIE_NAME), false);
 });
@@ -90,10 +105,10 @@ test('a PIN change requires the verified credential to still be current', async 
   query = ({ table, operation, filters, single }) => {
     if (table === 'auth_rate_limits') return { data: null };
     if (operation === 'update') {
-      assert.deepEqual(filters, [['eq', 'id', member.userId], ['eq', 'pin_hash', currentHash]]);
+      assert.deepEqual(filters, [['eq', 'id', member.userId], ['eq', 'session_version', member.sessionVersion], ['eq', 'pin_hash', currentHash]]);
       return { data: null };
     }
-    const row = { id: member.userId, username: 'Member', role: 'member', pin_hash: currentHash, deactivated_at: null };
+    const row = { ...memberRow, pin_hash: currentHash };
     return { data: single ? row : [row] };
   };
   assert.deepEqual(await changePinAction('123456', '246802'), {
@@ -113,16 +128,13 @@ test('auto-purge only cascades when a member still meets the expiry cutoff', asy
   assert.equal(await purgeUserData(globalThis.authTestSupabase, member.userId, cutoff), false);
 });
 
-test('sessions issued before credential update are revoked', async () => {
-  const oldToken = createSessionToken({ ...member, issuedAt: Date.now() - 10000 });
+test('sessions from a previous credential version are revoked even if issued recently', async () => {
+  const oldToken = createSessionToken(member);
   cookieValues.set(COOKIE_NAME, oldToken);
   query = () => ({
     data: {
-      id: member.userId,
-      role: 'member',
-      username: 'Member',
-      deactivated_at: null,
-      updated_at: new Date(Date.now() - 1000).toISOString(),
+      ...memberRow,
+      session_version: '31111111-1111-1111-1111-111111111111',
     },
   });
   const user = await getCurrentUserAction();
@@ -134,10 +146,7 @@ test('active sessions are NOT revoked when updated_at is newer but PIN was never
   cookieValues.set(COOKIE_NAME, token);
   query = () => ({
     data: {
-      id: member.userId,
-      role: 'member',
-      username: 'Member',
-      deactivated_at: null,
+      ...memberRow,
       updated_at: new Date(Date.now() - 1000).toISOString(),
       pin_changed_at: null,
     },
@@ -158,9 +167,7 @@ test('VULN-01: verifyPinAction uses verifyPinHash without pin_lookup_hash bypass
       return { data: single ? { id: member.userId } : [{ id: member.userId }] };
     }
     const row = {
-      id: member.userId,
-      username: 'Member',
-      role: 'member',
+      ...memberRow,
       pin_hash: realHash,
       pin_lookup_hash: fakeLookupHash,
       deactivated_at: null,
@@ -169,11 +176,11 @@ test('VULN-01: verifyPinAction uses verifyPinHash without pin_lookup_hash bypass
   };
 
   // Pin matching only pin_lookup_hash must NOT authenticate
-  const spoofedRes = await verifyPinAction('999999');
+  const spoofedRes = await verifyPinAction('999999', member.username);
   assert.equal(spoofedRes.success, false);
 
   // Real PIN authenticates via verifyPinHash and clears rate limits
-  const validRes = await verifyPinAction('482910');
+  const validRes = await verifyPinAction('482910', member.username);
   assert.equal(validRes.success, true);
 
   // Changing PIN must not store pin_lookup_hash
@@ -184,7 +191,7 @@ test('VULN-01: verifyPinAction uses verifyPinHash without pin_lookup_hash bypass
 });
 
 test('VULN-02: getCurrentUserAction fails closed on DB error or deactivated owner session', async () => {
-  const activeOwner = { userId: OWNER_USER_ID, username: 'owner', role: 'owner' };
+  const activeOwner = { ...member, userId: OWNER_USER_ID, username: 'owner', role: 'owner' };
   const deactivatedOwner = { ...activeOwner, isDeactivated: true };
 
   // 1. Primary query DB error must return null even for OWNER_USER_ID
@@ -192,26 +199,14 @@ test('VULN-02: getCurrentUserAction fails closed on DB error or deactivated owne
   query = () => ({ data: null, error: { message: 'connection refused' } });
   assert.equal(await getCurrentUserAction(), null);
 
-  // 2. Legacy 42703 fallback DB error must return null even for OWNER_USER_ID
-  let callCount = 0;
-  query = () => {
-    callCount += 1;
-    if (callCount === 1) {
-      return { data: null, error: { code: '42703', message: 'column deactivated_at does not exist' } };
-    }
-    return { data: null, error: { message: 'legacy query failed' } };
-  };
+  query = () => ({ data: null, error: { code: '42703', message: 'column session_version does not exist' } });
   assert.equal(await getCurrentUserAction(), null);
 
-  // 3. Deactivated owner session without DB row must fail closed
-  cookieValues.set(COOKIE_NAME, createSessionToken(deactivatedOwner));
-  query = () => ({ data: null, error: null });
-  assert.equal(await getCurrentUserAction(), null);
-
-  // 4. Env-only active owner without DB row and without error still succeeds
-  cookieValues.set(COOKIE_NAME, createSessionToken(activeOwner));
-  query = () => ({ data: null, error: null });
-  assert.equal((await getCurrentUserAction())?.userId, OWNER_USER_ID);
+  for (const owner of [activeOwner, deactivatedOwner]) {
+    cookieValues.set(COOKIE_NAME, createSessionToken(owner));
+    query = () => ({ data: null, error: null });
+    assert.equal(await getCurrentUserAction(), null);
+  }
 });
 
 test('VULN-06: auth actions hide raw DB error strings and return generic safe errors', async () => {
@@ -224,7 +219,7 @@ test('VULN-06: auth actions hide raw DB error strings and return generic safe er
     if (operation === 'update') {
       return { data: null, error: { message: 'PG_INTERNAL_SECRET_SCHEMA_DETAIL: constraint foo_bar' } };
     }
-    const row = { id: member.userId, username: 'Member', role: 'member', pin_hash: currentHash, deactivated_at: deactivatedAt };
+    const row = { ...memberRow, pin_hash: currentHash, deactivated_at: deactivatedAt };
     return { data: single ? row : [row] };
   };
 
@@ -248,36 +243,106 @@ test('VULN-08: lockSessionAction revokes tokens issued at/before lock while allo
   const lockedToken = createSessionToken({ ...member, issuedAt });
   cookieValues.set(COOKIE_NAME, lockedToken);
 
-  let storedPinChangedAt = null;
+  let version = member.sessionVersion;
   query = ({ table, operation, payload, filters }) => {
     if (table === 'app_users' && operation === 'update') {
-      assert.deepEqual(filters, [['eq', 'id', member.userId]]);
-      storedPinChangedAt = payload.pin_changed_at;
+      assert.deepEqual(filters, [['eq', 'id', member.userId], ['eq', 'session_version', version]]);
+      version = payload.session_version;
       return { data: null, error: null };
     }
     return {
-      data: {
-        id: member.userId,
-        role: 'member',
-        username: 'Member',
-        deactivated_at: null,
-        pin_changed_at: storedPinChangedAt,
-      },
+      data: { ...memberRow, session_version: version },
     };
   };
 
   await lockSessionAction(member.userId);
   assert.equal(cookieValues.has(COOKIE_NAME), false);
-  assert.ok(storedPinChangedAt, 'pin_changed_at must be updated on lock');
+  assert.notEqual(version, member.sessionVersion);
 
   // Replaying the pre-lock token (even in a copied cookie jar) must be rejected
   cookieValues.set(COOKIE_NAME, lockedToken);
   assert.equal(await getCurrentUserAction(), null);
 
   // A new token issued immediately after lock succeeds
-  const freshToken = createSessionToken({ ...member, issuedAt: Date.now() + 5 });
+  const freshToken = createSessionToken({ ...member, sessionVersion: version });
   cookieValues.set(COOKIE_NAME, freshToken);
   assert.equal((await getCurrentUserAction())?.userId, member.userId);
+});
+
+test('login reserves quota first and fails closed if the limiter is unavailable', async () => {
+  cookieValues.clear();
+  query = () => assert.fail('Credentials were read without reserving quota');
+  try {
+    reserve = (name, args) => {
+      assert.equal(name, 'reserve_pin_attempt');
+      assert.match(args.account_key, /^[a-f0-9]{64}$/);
+      return { data: 120 };
+    };
+    assert.equal((await verifyPinAction('482910', member.username)).waitSeconds, 120);
+    reserve = () => ({ data: null, error: { message: 'counter unavailable' } });
+    assert.equal((await verifyPinAction('482910', member.username)).success, false);
+    assert.equal(cookieValues.has(COOKIE_NAME), false);
+  } finally {
+    reserve = () => ({ data: 0, error: null });
+  }
+});
+
+test('login selects just the requested account and issues its verified version', async () => {
+  cookieValues.clear();
+  const pin = '482910';
+  const pinHash = await hashPinScrypt(pin);
+  const secondAccount = { ...memberRow, id: '22222222-2222-2222-2222-222222222222', username: 'Second' };
+  let version = member.sessionVersion;
+  query = ({ operation, filters, single }) => {
+    assert.ok(single);
+    if (operation === 'update') {
+      assert.deepEqual(filters, [['eq', 'id', secondAccount.id], ['eq', 'session_version', member.sessionVersion], ['eq', 'pin_hash', pinHash]]);
+      return { data: version === member.sessionVersion ? { id: secondAccount.id } : null };
+    }
+    assert.deepEqual(filters, [['eq', 'username', secondAccount.username]]);
+    return { data: { ...secondAccount, pin_hash: pinHash } };
+  };
+  assert.equal((await verifyPinAction(pin, secondAccount.username)).user?.userId, secondAccount.id);
+  cookieValues.clear();
+  version = '41111111-1111-1111-1111-111111111111';
+  assert.equal((await verifyPinAction(pin, secondAccount.username)).success, false);
+  assert.equal(cookieValues.has(COOKIE_NAME), false);
+});
+
+test('deactivation and reactivation invalidate earlier sessions and protect the cache key', async () => {
+  const originalToken = createSessionToken(member);
+  const row = { ...memberRow, pin_hash: hashPin('482910') };
+  cookieValues.set(COOKIE_NAME, originalToken);
+  query = ({ operation, payload, filters }) => {
+    if (operation === 'update') {
+      assert.ok(filters.some(([operator, column, value]) => (
+        operator === 'eq' && column === 'session_version' && value === row.session_version
+      )));
+      Object.assign(row, payload);
+    }
+    return { data: { ...row } };
+  };
+
+  const key = await getVaultKeyAction(member.userId);
+  assert.match(key, /^[a-f0-9]{64}$/);
+  assert.equal(await getVaultKeyAction('other-account'), null);
+  assert.equal((await deactivateAccountAction('482910')).success, true);
+  assert.notEqual(row.session_version, member.sessionVersion);
+
+  const reactivation = await verifyPinAction('482910', member.username);
+  assert.equal(reactivation.requiresReactivation, true);
+  const pendingToken = cookieValues.get(COOKIE_NAME);
+  assert.equal(await getVaultKeyAction(member.userId), null);
+  const pendingVersion = row.session_version;
+  assert.equal((await reactivateAccountAction()).success, true);
+  assert.notEqual(row.session_version, pendingVersion);
+  assert.equal(await getVaultKeyAction(member.userId), key);
+
+  for (const token of [originalToken, pendingToken]) {
+    cookieValues.set(COOKIE_NAME, token);
+    assert.equal(await getCurrentUserAction(), null);
+    assert.equal(await getVaultKeyAction(member.userId), null);
+  }
 });
 
 test('recordAccountVisitAction updates last_login_at without touching updated_at', async () => {
@@ -290,10 +355,7 @@ test('recordAccountVisitAction updates last_login_at without touching updated_at
         eq: () => builder,
         maybeSingle: () => ({
           data: {
-            id: member.userId,
-            username: member.username,
-            role: member.role,
-            deactivated_at: null,
+            ...memberRow,
             pin_changed_at: null,
             updated_at: new Date().toISOString(),
           },

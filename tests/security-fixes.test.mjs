@@ -91,6 +91,9 @@ test('Finding 2: Insecure default secrets throw fatal error on startup in produc
     process.env = { ...secure, APP_SECRET_PIN: '1001' };
     await assert.rejects(import('../src/lib/server/auth-utils.ts?default-pin'), /FATAL SECURITY ERROR/);
 
+    process.env = { ...secure, APP_SECRET_PIN: '100100' };
+    await assert.rejects(import('../src/lib/server/auth-utils.ts?example-pin'), /FATAL SECURITY ERROR/);
+
     process.env = secure;
     const auth = await import('../src/lib/server/auth-utils.ts?configured');
     assert.equal(auth.SECRET_HMAC_KEY, secure.SESSION_SECRET);
@@ -104,6 +107,7 @@ test('Finding 3: Session token expiration enforcement and structural validation'
     userId: '11111111-1111-1111-1111-111111111111',
     username: 'testuser',
     role: 'member',
+    sessionVersion: crypto.randomUUID(),
   };
 
   assert.equal(SESSION_MAX_AGE_MS, 7 * 24 * 60 * 60 * 1000);
@@ -115,13 +119,17 @@ test('Finding 3: Session token expiration enforcement and structural validation'
   assert.equal(parsedUser.userId, user.userId);
   assert.equal(parsedUser.username, user.username);
   assert.equal(parsedUser.role, user.role);
+  assert.equal(parsedUser.sessionVersion, user.sessionVersion);
 
   // Helper to construct a token with arbitrary payload
   function makeTokenWithPayload(payloadObj) {
-    const payload = Buffer.from(JSON.stringify(payloadObj)).toString('base64url');
+    const payload = Buffer.from(JSON.stringify({ sv: user.sessionVersion, ...payloadObj })).toString('base64url');
     const sig = crypto.createHmac('sha256', SECRET_HMAC_KEY).update(payload).digest('hex');
     return `${payload}.${sig}`;
   }
+
+  const preMigrationSession = makeTokenWithPayload({ ...user, sv: undefined, ts: Date.now() });
+  assert.equal(getSessionUserFromToken(preMigrationSession), null);
 
   // 2. Expired token (older than 7 days) is rejected
   const eightDaysAgo = Date.now() - 8 * 24 * 60 * 60 * 1000;
@@ -380,7 +388,7 @@ test('Finding 5: PIN and username collision error messages are generic to preven
   // Generic normalized error message must be present
   assert.match(
     authCode,
-    /Unable to complete registration with the provided details\. Please choose a different PIN or display name\./
+    /Unable to complete registration with the provided details\. Please choose a different account name\./
   );
 });
 

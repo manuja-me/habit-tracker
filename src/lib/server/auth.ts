@@ -2,19 +2,18 @@
 
 import { cookies, headers } from 'next/headers';
 import crypto from 'crypto';
-import { getServerSupabase } from './supabase';
+import { getCleanSupabaseConfig, getServerSupabase } from './supabase';
 import { purgeUserData } from './user-management';
 import {
   OWNER_USER_ID,
   COOKIE_NAME,
-  RL_COOKIE_NAME,
   SECRET_HMAC_KEY,
+  deriveVaultKey,
+  isBlockedOwnerPin,
   type SessionUser,
-  getBackoffSeconds,
   checkRateLimit,
   recordFailedAttempt,
   resetFailedAttempts,
-  signRateLimitToken,
   hashPinScrypt,
   isScryptHash,
   verifyPinHash,
@@ -34,7 +33,16 @@ const COOKIE_OPTS = {
   path: '/',
 };
 
-const RATE_LIMIT_TTL_MS = 24 * 60 * 60 * 1000;
+const LOGIN_ERROR = 'Invalid account name or PIN.';
+const RETRY_ERROR = 'Authentication is temporarily unavailable. Please try again.';
+const OWNER_SEED_HASH = 'd4b1fb9e198b108cb929315ebfc003d15db47be352d126639c09d57a942ce293';
+const AUTH_FIELDS = 'id, username, role, pin_hash, deactivated_at, session_version';
+
+let localSessionVersion = crypto.randomUUID();
+
+function allowsLocalAuth() {
+  return process.env.NODE_ENV !== 'production' && !getCleanSupabaseConfig();
+}
 
 const INTENTIONAL_AUTH_ERRORS = new Set([
   'Unauthorized: Valid session required.',
@@ -52,115 +60,46 @@ function getSafeAuthError(err: unknown, context: string, defaultMessage: string)
   return defaultMessage;
 }
 
-async function getRateLimitContext() {
-  const headerList = await headers();
-  const clientIp = getClientIp(headerList);
-  const rateLimitKey = `pin_rl_${clientIp}`;
-  const cookieStore = await cookies();
-  const rlCookie = cookieStore.get(RL_COOKIE_NAME)?.value;
-  let rateCheck = checkRateLimit(rateLimitKey, rlCookie);
-
-  // Query persistent DB-backed rate limit (survives serverless cold starts & cookie clearing)
+async function reserveAttempt(accountName?: string) {
+  const ip = getClientIp(await headers());
   const supabase = getServerSupabase();
-  if (supabase) {
-    try {
-      const { data } = await supabase
-        .from('auth_rate_limits')
-        .select('count, locked_until, last_attempt')
-        .eq('key', rateLimitKey)
-        .maybeSingle();
-
-      if (data) {
-        const now = Date.now();
-        const lastAttemptMs = data.last_attempt ? new Date(data.last_attempt).getTime() : 0;
-        const isExpired = lastAttemptMs > 0 && now - lastAttemptMs > RATE_LIMIT_TTL_MS;
-        if (!isExpired) {
-          const dbCount = Number(data.count) || 0;
-          const dbLockedUntil = data.locked_until ? new Date(data.locked_until).getTime() : 0;
-          const effectiveCount = Math.max(rateCheck.currentCount, dbCount);
-          const effectiveLockedUntil = Math.max(rateCheck.lockedUntil, dbLockedUntil);
-          if (effectiveLockedUntil > now) {
-            rateCheck = {
-              allowed: false,
-              waitSeconds: Math.ceil((effectiveLockedUntil - now) / 1000),
-              currentCount: effectiveCount,
-              lockedUntil: effectiveLockedUntil,
-            };
-          } else {
-            rateCheck = {
-              allowed: true,
-              currentCount: effectiveCount,
-              lockedUntil: 0,
-            };
-          }
-        }
-      }
-    } catch {
-      // Graceful fallback if auth_rate_limits table is not migrated yet
-    }
+  if (!supabase) {
+    if (!allowsLocalAuth()) throw new Error(RETRY_ERROR);
+    const key = `local-pin:${ip}`;
+    const check = checkRateLimit(key);
+    if (!check.allowed) return { waitSeconds: check.waitSeconds ?? 1 };
+    recordFailedAttempt(key);
+    return { waitSeconds: 0, localKey: key };
   }
 
-  return { rateLimitKey, cookieStore, rlCookie, rateCheck };
+  const { data, error } = await supabase.rpc('reserve_pin_attempt', {
+    client_key: ip,
+    account_key: accountName
+      ? crypto.createHmac('sha256', SECRET_HMAC_KEY).update(`rate-limit:${accountName.toLowerCase()}`).digest('hex')
+      : null,
+  });
+  if (error || typeof data !== 'number' || !Number.isInteger(data) || data < 0) {
+    throw error || new Error(RETRY_ERROR);
+  }
+  return { waitSeconds: data };
 }
 
-async function recordAndPersistFailure(
-  rateLimitKey: string,
-  rlCookie: string | undefined,
-  cookieStore: Awaited<ReturnType<typeof cookies>>,
-  priorCount = 0
-) {
-  const localFail = recordFailedAttempt(rateLimitKey, rlCookie);
-  const nextCount = Math.max(localFail.count, priorCount + 1);
-  const waitSeconds = getBackoffSeconds(nextCount);
-  const now = Date.now();
-  const lockedUntil = waitSeconds > 0 ? now + waitSeconds * 1000 : 0;
-  const token = signRateLimitToken(nextCount, lockedUntil);
+function lockoutError(waitSeconds: number) {
+  return { success: false as const, waitSeconds, error: `Try again in ${waitSeconds}s.` };
+}
 
-  cookieStore.set(RL_COOKIE_NAME, token, {
-    ...COOKIE_OPTS,
-    maxAge: Math.max(86400, waitSeconds || 3600),
-  });
-
-  const supabase = getServerSupabase();
-  if (supabase) {
-    try {
-      await supabase.from('auth_rate_limits').upsert({
-        key: rateLimitKey,
-        count: nextCount,
-        locked_until: lockedUntil > 0 ? new Date(lockedUntil).toISOString() : null,
-        last_attempt: new Date(now).toISOString(),
-      });
-    } catch {
-      // Ignore if auth_rate_limits table is not migrated yet
-    }
+async function matchesAccountPin(pin: string, account: { id: string; pin_hash: string }) {
+  if (account.id === OWNER_USER_ID) {
+    if (process.env.NODE_ENV === 'production' && isBlockedOwnerPin(pin.trim())) return false;
+    if (account.pin_hash === OWNER_SEED_HASH || account.pin_hash === 'unconfigured') return verifyMasterPin(pin);
   }
-
-  return { count: nextCount, lockedUntil, waitSeconds, token };
+  if (!isScryptHash(account.pin_hash)) await verifyMasterPin(pin);
+  return verifyPinHash(pin, account.pin_hash);
 }
 
 export type { SessionUser } from './auth-utils';
 
-async function clearRateLimits(
-  rateLimitKey: string,
-  cookieStore: Awaited<ReturnType<typeof cookies>>,
-  shouldClearDb = true
-) {
-  resetFailedAttempts(rateLimitKey);
-  cookieStore.delete(RL_COOKIE_NAME);
-  if (shouldClearDb) {
-    const supabase = getServerSupabase();
-    if (supabase) {
-      try {
-        await supabase.from('auth_rate_limits').delete().eq('key', rateLimitKey);
-      } catch {}
-    }
-  }
-}
-
-/**
- * Server Action: Verify 6-digit PIN (or legacy 4-digit PIN for zero-data-loss migration)
- */
-export async function verifyPinAction(enteredPin: string): Promise<{
+export async function verifyPinAction(enteredPin: string, username: string, expectedUserId?: string): Promise<{
   success: boolean;
   error?: string;
   waitSeconds?: number;
@@ -171,206 +110,87 @@ export async function verifyPinAction(enteredPin: string): Promise<{
   remainingMs?: number;
 }> {
   try {
-    const { rateLimitKey, cookieStore, rlCookie, rateCheck } = await getRateLimitContext();
-
-    if (!rateCheck.allowed) {
-      return {
-        success: false,
-        error: `SECURITY LOCKOUT ACTIVE // ${rateCheck.waitSeconds}s remaining.`,
-        waitSeconds: rateCheck.waitSeconds,
-      };
+    const name = typeof username === 'string' ? username.trim() : '';
+    if (!name || name.length > 80 || !isValidPinFormat(enteredPin, true)) {
+      return { success: false, error: LOGIN_ERROR };
     }
 
-    if (!isValidPinFormat(enteredPin, true)) {
-      const fail = await recordAndPersistFailure(rateLimitKey, rlCookie, cookieStore, rateCheck.currentCount);
-      return {
-        success: false,
-        error: fail.waitSeconds > 0
-          ? `TOO MANY FAILED ATTEMPTS // Locked out for ${fail.waitSeconds}s.`
-          : 'PIN must be 6 digits (or 4-digit legacy PIN).',
-        waitSeconds: fail.waitSeconds > 0 ? fail.waitSeconds : undefined,
-      };
-    }
+    const attempt = await reserveAttempt(name);
+    if (attempt.waitSeconds) return lockoutError(attempt.waitSeconds);
 
     const cleanPin = enteredPin.trim();
-    let matchedUser: SessionUser | null = null;
-    let matchedPinHash: string | null = null;
-    let userDeactivatedAt: string | null = null;
-    let ownerHasCustomDbPin = false;
-
-    // 1. Query app_users table in Supabase (supports Scrypt per-user salt & legacy SHA-256)
     const supabase = getServerSupabase();
-    if (supabase) {
-      try {
-        let rows: Array<{
-          id: string;
-          username: string;
-          role?: string;
-          pin_hash: string;
-          deactivated_at?: string | null;
-        }> = [];
+    let user: SessionUser;
+    let deactivatedAt: string | null = null;
 
-        const { data, error } = await supabase
-          .from('app_users')
-          .select('id, username, role, pin_hash, deactivated_at');
+    if (!supabase) {
+      if (!allowsLocalAuth()) throw new Error(RETRY_ERROR);
+      if (expectedUserId !== undefined && expectedUserId !== OWNER_USER_ID) return { success: false, error: LOGIN_ERROR };
+      const version = localSessionVersion;
+      if (name !== 'owner' || !(await verifyMasterPin(cleanPin))) {
+        return { success: false, error: LOGIN_ERROR };
+      }
+      user = { userId: OWNER_USER_ID, username: 'owner', role: 'owner', sessionVersion: version };
+    } else {
+      const { data: row, error } = await supabase.from('app_users')
+        .select(AUTH_FIELDS).eq('username', name).maybeSingle();
+      if (error) throw error;
+      if (!row) {
+        // Keep nonexistent accounts on the same expensive verification path.
+        await verifyMasterPin(cleanPin);
+        return { success: false, error: LOGIN_ERROR };
+      }
+      if ((expectedUserId !== undefined && expectedUserId !== row.id) ||
+          !isValidUuid(row.session_version) || !(await matchesAccountPin(cleanPin, row))) {
+        return { success: false, error: LOGIN_ERROR };
+      }
 
-        if (error && (error.message?.includes('deactivated_at') || error.code === '42703')) {
-          const fallback = await supabase
-            .from('app_users')
-            .select('id, username, role, pin_hash');
+      deactivatedAt = row.deactivated_at;
+      user = {
+        userId: row.id,
+        username: row.username,
+        role: row.role === 'owner' ? 'owner' : 'member',
+        isDeactivated: Boolean(deactivatedAt),
+        // Use the version of the row whose credential was verified.
+        sessionVersion: row.session_version,
+      };
 
-          if (fallback.error) {
-            console.error('Supabase app_users query error:', fallback.error.message);
-            return { success: false, error: 'Database connection error. Please try again.' };
-          }
-          rows = (fallback.data || []).map((r) => ({ ...r, deactivated_at: null }));
-        } else if (error) {
-          console.error('Supabase app_users query error:', error.message);
-          return { success: false, error: 'Database connection error. Please try again.' };
-        } else {
-          rows = (data as typeof rows) || [];
+      if (!deactivatedAt) {
+        const updates: Record<string, string> = { last_login_at: new Date().toISOString() };
+        if (cleanPin.length === 6 && !isScryptHash(row.pin_hash) &&
+          row.pin_hash !== OWNER_SEED_HASH && row.pin_hash !== 'unconfigured') {
+          updates.pin_hash = await hashPinScrypt(cleanPin);
         }
-
-        const ownerRow = rows.find((r) => r.id === OWNER_USER_ID || r.role === 'owner');
-        if (ownerRow && isScryptHash(ownerRow.pin_hash)) {
-          ownerHasCustomDbPin = true;
-        }
-
-        for (const row of rows) {
-          if (await verifyPinHash(cleanPin, row.pin_hash)) {
-            matchedUser = {
-              userId: row.id,
-              username: row.username,
-              role: (row.role as 'owner' | 'member') || 'member',
-            };
-            matchedPinHash = row.pin_hash;
-            userDeactivatedAt = row.deactivated_at || null;
-            break;
-          }
-        }
-      } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : String(err);
-        console.error('app_users table lookup exception:', message);
-        return { success: false, error: 'Database connection failed. Please retry in a moment.' };
+        const { data: current, error: updateError } = await supabase.from('app_users').update(updates)
+          .eq('id', row.id).eq('session_version', row.session_version)
+          .eq('pin_hash', row.pin_hash).select('id').maybeSingle();
+        if (updateError) throw updateError;
+        if (!current) return { success: false, error: LOGIN_ERROR };
       }
     }
 
-    // 2. Fallback to Master Owner PIN from environment if not overridden by a custom Scrypt DB PIN
-    if (!matchedUser && !ownerHasCustomDbPin && (await verifyMasterPin(cleanPin))) {
-      matchedUser = {
-        userId: OWNER_USER_ID,
-        username: 'owner',
-        role: 'owner',
-      };
-    }
-
-    if (!matchedUser) {
-      // Artificial delay to prevent automated high-speed brute-forcing
-      await new Promise((resolve) => setTimeout(resolve, 250));
-
-      const fail = await recordAndPersistFailure(rateLimitKey, rlCookie, cookieStore, rateCheck.currentCount);
-
-      if (fail.waitSeconds > 0) {
-        return {
-          success: false,
-          error: `TOO MANY FAILED ATTEMPTS // Locked out for ${fail.waitSeconds}s.`,
-          waitSeconds: fail.waitSeconds,
-        };
-      }
-
-      const attemptsLeft = Math.max(0, 3 - fail.count);
-      return {
-        success: false,
-        error: attemptsLeft > 0
-          ? `INVALID PIN // ACCESS DENIED (${attemptsLeft} attempt${attemptsLeft === 1 ? '' : 's'} before lockout)`
-          : 'INVALID PIN // ACCESS DENIED',
-      };
-    }
-
-    // Check if account has been soft-deleted / deactivated
-    if (userDeactivatedAt) {
-      const supabaseClient = getServerSupabase();
-      const deactivatedTime = new Date(userDeactivatedAt).getTime();
+    const cookieStore = await cookies();
+    if (deactivatedAt) {
+      const gracePeriod = 7 * 24 * 60 * 60 * 1000;
       const now = Date.now();
-      const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
-      const remainingMs = SEVEN_DAYS_MS - (now - deactivatedTime);
-
+      const remainingMs = gracePeriod - (now - new Date(deactivatedAt).getTime());
       if (remainingMs <= 0) {
-        const purged = supabaseClient
-          && await purgeUserData(supabaseClient, matchedUser.userId, new Date(now - SEVEN_DAYS_MS).toISOString());
-        const fail = await recordAndPersistFailure(rateLimitKey, rlCookie, cookieStore, rateCheck.currentCount);
+        const purged = supabase &&
+          await purgeUserData(supabase, user.userId, new Date(now - gracePeriod).toISOString());
         return {
           success: false,
-          error: purged
-            ? 'ACCOUNT EXPIRED // This account was permanently deleted after the 7-day grace period.'
-            : 'Could not confirm the account status. Please sign in again.',
-          waitSeconds: fail.waitSeconds > 0 ? fail.waitSeconds : undefined,
+          error: purged ? 'This account was permanently deleted after the 7-day grace period.' : LOGIN_ERROR,
         };
       }
-
-      await clearRateLimits(rateLimitKey, cookieStore, rateCheck.currentCount > 0);
-      cookieStore.set(COOKIE_NAME, createSessionToken({ ...matchedUser, isDeactivated: true }), COOKIE_OPTS);
-
-      return {
-        success: true,
-        requiresReactivation: true,
-        deactivatedAt: userDeactivatedAt,
-        remainingMs,
-        user: matchedUser,
-        isLegacyPin: cleanPin.length === 4,
-      };
+      cookieStore.set(COOKIE_NAME, createSessionToken(user), COOKIE_OPTS);
+      return { success: true, user, requiresReactivation: true, deactivatedAt, remainingMs };
     }
 
-    // Normal active login: Reset rate limits and issue secure HttpOnly cookie
-    const token = createSessionToken(matchedUser);
-    cookieStore.set(COOKIE_NAME, token, COOKIE_OPTS);
-
-    const postAuthTasks: Promise<unknown>[] = [
-      clearRateLimits(rateLimitKey, cookieStore, rateCheck.currentCount > 0),
-    ];
-
-    // Record last login timestamp & transparently upgrade 6-digit SHA-256 hash to Scrypt if needed
-    const supabaseClient = getServerSupabase();
-    if (supabaseClient) {
-      postAuthTasks.push(
-        (async () => {
-          try {
-            const updateFields: Record<string, unknown> = {
-              last_login_at: new Date().toISOString(),
-            };
-            if (cleanPin.length === 6 && matchedPinHash && !isScryptHash(matchedPinHash)) {
-              updateFields.pin_hash = await hashPinScrypt(cleanPin);
-            }
-            const update = supabaseClient
-              .from('app_users')
-              .update(updateFields)
-              .eq('id', matchedUser.userId);
-            if (updateFields.pin_hash) {
-              await update.eq('pin_hash', matchedPinHash);
-            } else {
-              await update;
-            }
-          } catch (logErr) {
-            console.warn('Could not record last_login_at:', logErr);
-          }
-        })()
-      );
-    }
-
-    await Promise.allSettled(postAuthTasks);
-
-    return {
-      success: true,
-      user: matchedUser,
-      isLegacyPin: cleanPin.length === 4,
-    };
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
-    console.error('Unhandled verifyPinAction error:', message);
-    return {
-      success: false,
-      error: 'Internal authentication error. Please try again.',
-    };
+    if (attempt.localKey) resetFailedAttempts(attempt.localKey);
+    cookieStore.set(COOKIE_NAME, createSessionToken(user), COOKIE_OPTS);
+    return { success: true, user, isLegacyPin: cleanPin.length === 4 && Boolean(supabase) };
+  } catch (error) {
+    return { success: false, error: getSafeAuthError(error, 'verifyPinAction error', RETRY_ERROR) };
   }
 }
 
@@ -406,66 +226,53 @@ export async function getCurrentUserAction(): Promise<SessionUser | null> {
   const user = getSessionUserFromToken(sessionCookie.value);
   if (!user) return null;
   const supabase = getServerSupabase();
-  if (!supabase) return user;
+  if (!supabase) {
+    return allowsLocalAuth() && user.userId === OWNER_USER_ID &&
+      user.sessionVersion === localSessionVersion && !user.isDeactivated ? user : null;
+  }
 
   const { data, error } = await supabase.from('app_users')
-    .select('id, username, role, deactivated_at, updated_at, pin_changed_at')
+    .select('id, username, role, deactivated_at, session_version')
     .eq('id', user.userId)
     .maybeSingle();
 
-  if (error?.code === '42703' && (error.message.includes('deactivated_at') || error.message.includes('pin_changed_at'))) {
-    const legacy = await supabase.from('app_users').select('id, username, role, updated_at').eq('id', user.userId).maybeSingle();
-    if (legacy.error || !legacy.data || user.isDeactivated) {
-      if (user.userId === OWNER_USER_ID && !legacy.error && !legacy.data && !user.isDeactivated) return user;
-      return null;
-    }
-    if (user.issuedAt && legacy.data.updated_at) {
-      const updatedMs = new Date(legacy.data.updated_at).getTime();
-      if (user.issuedAt < updatedMs - 5000) return null;
-    }
-    return { ...user, username: legacy.data.username, role: legacy.data.role === 'owner' ? 'owner' : 'member' };
-  }
-
-  if (error || !data || Boolean(data.deactivated_at) !== Boolean(user.isDeactivated)) {
-    if (user.userId === OWNER_USER_ID && !error && !data && !user.isDeactivated) return user;
-    return null;
-  }
-
-  // Revoke session if credentials were changed after token was issued.
-  // Prefer explicit pin_changed_at (null = PIN never changed, preserving active sessions across visit pings).
-  // Fall back to updated_at when pin_changed_at is undefined in test/legacy context.
-  const pinChangedAt = (data as { pin_changed_at?: string | null }).pin_changed_at;
-  const revocationTimestamp = pinChangedAt !== undefined ? pinChangedAt : data.updated_at;
-  if (user.issuedAt && revocationTimestamp) {
-    const updatedMs = new Date(revocationTimestamp).getTime();
-    if (user.issuedAt < updatedMs - 5000) return null;
-  }
+  if (error || !data || !isValidUuid(data.session_version) || data.session_version !== user.sessionVersion ||
+      Boolean(data.deactivated_at) !== Boolean(user.isDeactivated)) return null;
 
   return { ...user, username: data.username, role: data.role === 'owner' ? 'owner' : 'member' };
 }
 
+export async function getVaultKeyAction(expectedUserId: string): Promise<string | null> {
+  const user = await getCurrentUserAction();
+  return user?.userId === expectedUserId && !user.isDeactivated ? deriveVaultKey(user.userId) : null;
+}
+
 /**
- * Server Action: Lock device / Sign out
+ * Revoke the current account's sessions and clear its cookie.
  */
-export async function lockSessionAction(expectedUserId: string): Promise<void> {
+export async function lockSessionAction(expectedUserId: string): Promise<{ success: boolean }> {
   const cookieStore = await cookies();
   const session = cookieStore.get(COOKIE_NAME)?.value;
-  if (session && isValidUuid(expectedUserId) && getSessionUserFromToken(session)?.userId === expectedUserId) {
-    cookieStore.delete(COOKIE_NAME);
-    const supabase = getServerSupabase();
-    if (supabase) {
-      try {
-        // Offset past the 5000ms clock-skew window in getCurrentUserAction so tokens
-        // issued at or before lock are immediately rejected while subsequent logins work.
-        const revokedAt = new Date(Date.now() + 5001).toISOString();
-        await supabase
-          .from('app_users')
-          .update({ pin_changed_at: revokedAt })
-          .eq('id', expectedUserId);
-      } catch {
-        // Cookie is already cleared; ignore best-effort DB revocation failure
-      }
-    }
+  const user = session && getSessionUserFromToken(session);
+  if (!user || user.userId !== expectedUserId) return { success: true };
+
+  cookieStore.delete(COOKIE_NAME);
+  const supabase = getServerSupabase();
+  if (!supabase) {
+    if (!allowsLocalAuth()) return { success: false };
+    if (localSessionVersion === user.sessionVersion) localSessionVersion = crypto.randomUUID();
+    return { success: true };
+  }
+
+  try {
+    const { error } = await supabase.from('app_users')
+      .update({ session_version: crypto.randomUUID() })
+      .eq('id', user.userId).eq('session_version', user.sessionVersion);
+    if (error) throw error;
+    return { success: true };
+  } catch (error) {
+    getSafeAuthError(error, 'lockSessionAction error', 'Could not revoke the server session.');
+    return { success: false };
   }
 }
 
@@ -585,71 +392,23 @@ export async function completeInviteSetupAction(
   error?: string;
   user?: SessionUser;
 }> {
-  const { rateLimitKey, cookieStore, rlCookie, rateCheck } = await getRateLimitContext();
-  if (!rateCheck.allowed) {
-    return {
-      success: false,
-      error: `SECURITY LOCKOUT ACTIVE // ${rateCheck.waitSeconds}s remaining.`,
-    };
-  }
-
-  const tokenValidation = await validateInviteTokenAction(fullToken);
-  if (!tokenValidation.valid) {
-    return { success: false, error: tokenValidation.error };
-  }
-
   const cleanUsername = typeof username === 'string' ? username.trim() : '';
   if (cleanUsername.length < 2 || cleanUsername.length > 80) {
     return { success: false, error: 'Please enter a display name between 2 and 80 characters.' };
   }
-
-  if (!isValidPinFormat(pin, false)) {
+  if (!isValidPinFormat(pin)) {
     return { success: false, error: 'PIN must be exactly 6 numeric digits.' };
   }
 
-  // Prevent duplicate PIN with Master Owner
-  if (await verifyMasterPin(pin)) {
-    await recordAndPersistFailure(rateLimitKey, rlCookie, cookieStore, rateCheck.currentCount);
-    return {
-      success: false,
-      error: 'Unable to complete registration with the provided details. Please choose a different PIN or display name.',
-    };
-  }
-
-  const supabase = getServerSupabase();
-  if (!supabase) {
-    return { success: false, error: 'Database is not configured to register users.' };
-  }
-
   try {
-    // Check if username or PIN already exists across app_users
-    const { data: existingUsers, error: lookupError } = await supabase
-      .from('app_users')
-      .select('id, username, pin_hash');
+    const attempt = await reserveAttempt();
+    if (attempt.waitSeconds) return lockoutError(attempt.waitSeconds);
+    const tokenValidation = await validateInviteTokenAction(fullToken);
+    if (!tokenValidation.valid) return { success: false, error: tokenValidation.error };
 
-    if (lookupError) {
-      console.error('completeInviteSetupAction lookupError:', lookupError.message);
-      return { success: false, error: 'Could not verify registration details. Please try again.' };
-    }
-    const normalizedName = cleanUsername.toLowerCase();
-    let hasCollision = false;
-    for (const u of existingUsers || []) {
-      if (
-        u.username?.trim().toLowerCase() === normalizedName ||
-        (await verifyPinHash(pin, u.pin_hash))
-      ) {
-        hasCollision = true;
-        break;
-      }
-    }
-
-    if (hasCollision) {
-      await recordAndPersistFailure(rateLimitKey, rlCookie, cookieStore, rateCheck.currentCount);
-      return {
-        success: false,
-        error: 'Unable to complete registration with the provided details. Please choose a different PIN or display name.',
-      };
-    }
+    const supabase = getServerSupabase();
+    if (!supabase) return { success: false, error: RETRY_ERROR };
+    const cookieStore = await cookies();
 
     const hashedPin = await hashPinScrypt(pin);
     const [rawToken] = fullToken.split('.');
@@ -670,26 +429,18 @@ export async function completeInviteSetupAction(
     }
 
     // Insert new user with per-user salted Scrypt hash
-    const newUserPayload: Record<string, unknown> = {
+    const newUserPayload = {
       username: cleanUsername,
       pin_hash: hashedPin,
       role: 'member' as const,
       last_login_at: nowIso,
     };
 
-    let { data: newUser, error: insertErr } = await supabase
+    const { data: newUser, error: insertErr } = await supabase
       .from('app_users')
       .insert(newUserPayload)
-      .select()
+      .select('id, username, session_version')
       .single();
-
-    if (insertErr && (insertErr.code === '42703' || insertErr.message?.includes('last_login_at'))) {
-      const fallbackPayload: Record<string, unknown> = { ...newUserPayload };
-      delete fallbackPayload.last_login_at;
-      const retry = await supabase.from('app_users').insert(fallbackPayload).select().single();
-      newUser = retry.data;
-      insertErr = retry.error;
-    }
 
     if (insertErr || !newUser) {
       // Revert the atomic claim if user creation failed
@@ -700,7 +451,7 @@ export async function completeInviteSetupAction(
       if (insertErr?.code === '23505') {
         return {
           success: false,
-          error: 'Unable to complete registration with the provided details. Please choose a different PIN or display name.',
+          error: 'Unable to complete registration with the provided details. Please choose a different account name.',
         };
       }
       throw insertErr || new Error('Failed to create user');
@@ -717,9 +468,8 @@ export async function completeInviteSetupAction(
       userId: newUser.id,
       username: newUser.username,
       role: 'member',
+      sessionVersion: newUser.session_version,
     };
-
-    await clearRateLimits(rateLimitKey, cookieStore);
     cookieStore.set(COOKIE_NAME, createSessionToken(sessionUser), COOKIE_OPTS);
 
     return { success: true, user: sessionUser };
@@ -740,137 +490,36 @@ export async function changePinAction(
 }> {
   try {
     const user = await requireAuth();
-    const { rateLimitKey, cookieStore, rlCookie, rateCheck } = await getRateLimitContext();
-    if (!rateCheck.allowed) {
-      return {
-        success: false,
-        error: `SECURITY LOCKOUT ACTIVE // ${rateCheck.waitSeconds}s remaining.`,
-      };
+    if (!isValidPinFormat(currentPin, true) || !isValidPinFormat(newPin)) {
+      return { success: false, error: 'Enter your current PIN and a new 6-digit PIN.' };
     }
-
-    if (!isValidPinFormat(currentPin, true)) {
-      return { success: false, error: 'Current PIN must be 4 or 6 numeric digits.' };
-    }
-
-    if (!isValidPinFormat(newPin, false)) {
-      return { success: false, error: 'New PIN must be exactly 6 numeric digits.' };
+    if (isOwnerUser(user) && isBlockedOwnerPin(newPin.trim())) {
+      return { success: false, error: 'Choose a different owner PIN.' };
     }
 
     const supabase = getServerSupabase();
-    if (!supabase) {
-      return { success: false, error: 'Database connection required to update PIN.' };
+    if (!supabase) return { success: false, error: 'Database connection required to update PIN.' };
+    const attempt = await reserveAttempt(user.username);
+    if (attempt.waitSeconds) return lockoutError(attempt.waitSeconds);
+
+    const { data: row, error: lookupError } = await supabase.from('app_users')
+      .select('id, pin_hash').eq('id', user.userId).eq('session_version', user.sessionVersion).maybeSingle();
+    if (lookupError) throw lookupError;
+    if (!row || !(await matchesAccountPin(currentPin, row))) {
+      return { success: false, error: 'Current PIN is incorrect.' };
     }
 
-    const { data: allUsers, error: fetchErr } = await supabase
-      .from('app_users')
-      .select('id, username, role, pin_hash');
+    const sessionVersion = crypto.randomUUID();
+    const now = new Date().toISOString();
+    const { data: updated, error } = await supabase.from('app_users')
+      .update({ pin_hash: await hashPinScrypt(newPin), updated_at: now, pin_changed_at: now, session_version: sessionVersion })
+      .eq('id', user.userId).eq('session_version', user.sessionVersion).eq('pin_hash', row.pin_hash)
+      .select('id').maybeSingle();
+    if (error) throw error;
+    if (!updated) return { success: false, error: 'Account credentials changed. Please try again.' };
 
-    if (fetchErr) {
-      console.error('changePinAction fetchErr:', fetchErr.message);
-      return { success: false, error: 'Failed to verify current credentials.' };
-    }
-
-    const rows = allUsers || [];
-    const currentRow = rows.find((r) => r.id === user.userId);
-    const isOwner = isOwnerUser(user);
-
-    let currentPinValid = false;
-    if (currentRow && (await verifyPinHash(currentPin, currentRow.pin_hash))) {
-      currentPinValid = true;
-    } else if (isOwner && (!currentRow || !isScryptHash(currentRow.pin_hash)) && (await verifyMasterPin(currentPin))) {
-      currentPinValid = true;
-    }
-
-    if (!currentPinValid) {
-      const fail = await recordAndPersistFailure(rateLimitKey, rlCookie, cookieStore, rateCheck.currentCount);
-      return {
-        success: false,
-        error: fail.waitSeconds > 0
-          ? `TOO MANY FAILED ATTEMPTS // Locked out for ${fail.waitSeconds}s.`
-          : 'Current PIN is incorrect.',
-      };
-    }
-
-    // Ensure new PIN does not collide with another user's PIN
-    let pinTakenByOther = false;
-    for (const r of rows) {
-      if (r.id !== user.userId && (await verifyPinHash(newPin, r.pin_hash))) {
-        pinTakenByOther = true;
-        break;
-      }
-    }
-    if (pinTakenByOther || (!isOwner && (await verifyMasterPin(newPin)))) {
-      await recordAndPersistFailure(rateLimitKey, rlCookie, cookieStore, rateCheck.currentCount);
-      return {
-        success: false,
-        error: 'Please choose a different 6-digit PIN.',
-      };
-    }
-
-    const newScryptHash = await hashPinScrypt(newPin);
-    const nowIso = new Date().toISOString();
-
-    if (currentRow) {
-      let { data: updated, error: updateErr } = await supabase
-        .from('app_users')
-        .update({ pin_hash: newScryptHash, updated_at: nowIso, pin_changed_at: nowIso })
-        .eq('id', user.userId)
-        .eq('pin_hash', currentRow.pin_hash)
-        .select('id')
-        .maybeSingle();
-
-      if (updateErr && (updateErr.code === '42703' || updateErr.message?.includes('pin_changed_at'))) {
-        const retry = await supabase
-          .from('app_users')
-          .update({ pin_hash: newScryptHash, updated_at: nowIso })
-          .eq('id', user.userId)
-          .eq('pin_hash', currentRow.pin_hash)
-          .select('id')
-          .maybeSingle();
-        updated = retry.data;
-        updateErr = retry.error;
-      }
-
-      if (updateErr) {
-        if (updateErr.code === '23505') {
-          return { success: false, error: 'Please choose a different 6-digit PIN.' };
-        }
-        console.error('changePinAction updateErr:', updateErr.message);
-        return { success: false, error: 'Failed to update PIN. Please try again.' };
-      }
-      if (!updated) return { success: false, error: 'Account credentials changed. Please try again.' };
-    } else if (isOwner) {
-      let { error: insertErr } = await supabase.from('app_users').insert({
-        id: OWNER_USER_ID,
-        username: 'owner',
-        pin_hash: newScryptHash,
-        role: 'owner',
-        updated_at: nowIso,
-        pin_changed_at: nowIso,
-      });
-      if (insertErr && (insertErr.code === '42703' || insertErr.message?.includes('pin_changed_at'))) {
-        const retry = await supabase.from('app_users').insert({
-          id: OWNER_USER_ID,
-          username: 'owner',
-          pin_hash: newScryptHash,
-          role: 'owner',
-          updated_at: nowIso,
-        });
-        insertErr = retry.error;
-      }
-      if (insertErr) {
-        if (insertErr.code === '23505') {
-          return { success: false, error: 'Please choose a different 6-digit PIN.' };
-        }
-        console.error('changePinAction insertErr:', insertErr.message);
-        return { success: false, error: 'Failed to create the owner credentials. Please try again.' };
-      }
-    } else {
-      return { success: false, error: 'User account record not found.' };
-    }
-
-    await clearRateLimits(rateLimitKey, cookieStore);
-    cookieStore.set(COOKIE_NAME, createSessionToken({ ...user, issuedAt: Date.now() }), COOKIE_OPTS);
+    const cookieStore = await cookies();
+    cookieStore.set(COOKIE_NAME, createSessionToken({ ...user, issuedAt: Date.now(), sessionVersion }), COOKIE_OPTS);
     return { success: true };
   } catch (err: unknown) {
     return { success: false, error: getSafeAuthError(err, 'changePinAction error', 'Failed to update PIN.') };
@@ -899,14 +548,17 @@ export async function reactivateAccountAction(): Promise<{
     }
 
     const nowIso = new Date().toISOString();
+    const sessionVersion = crypto.randomUUID();
     const { data: updatedUser, error } = await supabase
       .from('app_users')
       .update({
         deactivated_at: null,
+        session_version: sessionVersion,
         last_login_at: nowIso,
         updated_at: nowIso,
       })
       .eq('id', targetId)
+      .eq('session_version', currentUser.sessionVersion)
       .gt('deactivated_at', new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString())
       .select('id, username, role')
       .maybeSingle();
@@ -921,6 +573,7 @@ export async function reactivateAccountAction(): Promise<{
       username: updatedUser.username,
       role: updatedUser.role,
       isDeactivated: false,
+      sessionVersion,
     };
 
     const cookieStore = await cookies();
@@ -947,18 +600,11 @@ export async function deactivateAccountAction(enteredPin: string): Promise<{
       return { success: false, error: 'The Master Owner account cannot be deactivated.' };
     }
 
-    const { rateLimitKey, cookieStore, rlCookie, rateCheck } = await getRateLimitContext();
-    if (!rateCheck.allowed) {
-      return {
-        success: false,
-        error: `SECURITY LOCKOUT ACTIVE // ${rateCheck.waitSeconds}s remaining.`,
-      };
-    }
-
     if (!isValidPinFormat(enteredPin, true)) {
-      await recordAndPersistFailure(rateLimitKey, rlCookie, cookieStore, rateCheck.currentCount);
       return { success: false, error: 'PIN must be 6 digits (or 4-digit legacy PIN).' };
     }
+    const attempt = await reserveAttempt(user.username);
+    if (attempt.waitSeconds) return lockoutError(attempt.waitSeconds);
 
     const cleanPin = enteredPin.trim();
 
@@ -981,13 +627,7 @@ export async function deactivateAccountAction(enteredPin: string): Promise<{
     const isPinValid = await verifyPinHash(cleanPin, userRecord.pin_hash);
 
     if (!isPinValid) {
-      const fail = await recordAndPersistFailure(rateLimitKey, rlCookie, cookieStore, rateCheck.currentCount);
-      return {
-        success: false,
-        error: fail.waitSeconds > 0
-          ? `TOO MANY FAILED ATTEMPTS // Locked out for ${fail.waitSeconds}s.`
-          : 'Incorrect PIN. Deactivation cancelled.',
-      };
+      return { success: false, error: 'Incorrect PIN. Deactivation cancelled.' };
     }
 
     const nowIso = new Date().toISOString();
@@ -995,9 +635,11 @@ export async function deactivateAccountAction(enteredPin: string): Promise<{
       .from('app_users')
       .update({
         deactivated_at: nowIso,
+        session_version: crypto.randomUUID(),
         updated_at: nowIso,
       })
       .eq('id', user.userId)
+      .eq('session_version', user.sessionVersion)
       .eq('pin_hash', userRecord.pin_hash)
       .is('deactivated_at', null)
       .select('id')
@@ -1015,7 +657,7 @@ export async function deactivateAccountAction(enteredPin: string): Promise<{
     }
     if (!updated) return { success: false, error: 'Account credentials changed. Please try again.' };
 
-    await clearRateLimits(rateLimitKey, cookieStore);
+    const cookieStore = await cookies();
     cookieStore.delete(COOKIE_NAME);
 
     return { success: true };

@@ -1,13 +1,8 @@
 import type { Habit, HabitLog } from '../types';
-import { OWNER_USER_ID } from '../types';
 import { isPlannerNoteExpired } from './date';
+import { readVaultField, saveVaultFields } from './vault-cache';
 
-export const HABITS_STORAGE_KEY = 'zenith_habits_v1';
-export const LOGS_STORAGE_KEY = 'zenith_logs_v1';
-export const DAY_NOTES_STORAGE_KEY = 'zenith_day_notes_v1';
-export const DAY_NOTES_META_STORAGE_KEY = 'zenith_day_notes_meta_v1';
 export const INITIALIZED_KEY = 'zenith_initialized_v1';
-export const LAST_USER_KEY = 'zenith_last_user_id';
 
 export function generateId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -23,22 +18,6 @@ export function generateId(): string {
   bytes[8] = (bytes[8] & 0x3f) | 0x80;
   const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-}
-
-export function getHabitsStorageKey(userId?: string): string {
-  return userId ? `zenith_habits_${userId}` : HABITS_STORAGE_KEY;
-}
-
-export function getLogsStorageKey(userId?: string): string {
-  return userId ? `zenith_logs_${userId}` : LOGS_STORAGE_KEY;
-}
-
-export function getDayNotesStorageKey(userId?: string): string {
-  return userId ? `zenith_day_notes_${userId}` : DAY_NOTES_STORAGE_KEY;
-}
-
-export function getDayNotesMetaStorageKey(userId?: string): string {
-  return userId ? `zenith_day_notes_meta_${userId}` : DAY_NOTES_META_STORAGE_KEY;
 }
 
 export function pruneExpiredDayNotes(
@@ -72,69 +51,35 @@ export function persistLocalData(
   logs: Record<string, HabitLog>, 
   userId?: string
 ): void {
-  if (typeof window === 'undefined') return;
-  try {
-    const uid = userId;
-    if (userId) localStorage.setItem(LAST_USER_KEY, userId);
-    localStorage.setItem(getHabitsStorageKey(uid), JSON.stringify(habits));
-    localStorage.setItem(getLogsStorageKey(uid), JSON.stringify(logs));
-  } catch (e) {
-    console.error('Failed to save to localStorage', e);
-  }
+  void saveVaultFields(userId, { habits: JSON.stringify(habits), logs: JSON.stringify(logs) })
+    .catch((error) => console.error('Failed to save encrypted habits', error));
 }
 
 export function persistDayNotes(
   dayNotes: Record<string, string>,
   userId?: string
 ): Record<string, string> {
-  if (typeof window === 'undefined') return dayNotes;
+  let existingMeta: Record<string, string> = {};
   try {
-    const uid = userId;
-    if (userId) localStorage.setItem(LAST_USER_KEY, userId);
-    let existingMeta: Record<string, string> = {};
-    try {
-      const rawMeta = localStorage.getItem(getDayNotesMetaStorageKey(uid));
-      if (rawMeta) existingMeta = JSON.parse(rawMeta);
-    } catch {}
-    const { dayNotes: cleanNotes, meta: cleanMeta } = pruneExpiredDayNotes(dayNotes, existingMeta);
-    localStorage.setItem(getDayNotesStorageKey(uid), JSON.stringify(cleanNotes));
-    localStorage.setItem(getDayNotesMetaStorageKey(uid), JSON.stringify(cleanMeta));
-    return cleanNotes;
-  } catch (e) {
-    console.error('Failed to save day notes to localStorage', e);
-    return dayNotes;
-  }
+    const rawMeta = readVaultField(userId, 'noteDates');
+    if (rawMeta) existingMeta = JSON.parse(rawMeta);
+  } catch {}
+  const { dayNotes: cleanNotes, meta: cleanMeta } = pruneExpiredDayNotes(dayNotes, existingMeta);
+  void saveVaultFields(userId, { notes: JSON.stringify(cleanNotes), noteDates: JSON.stringify(cleanMeta) })
+    .catch((error) => console.error('Failed to save encrypted notes', error));
+  return cleanNotes;
 }
 
-export function loadLocalData(userId?: string): {
+export function loadLocalData(userId: string): {
   habits: Habit[];
   logs: Record<string, HabitLog>;
   dayNotes: Record<string, string>;
 } {
-  if (typeof window === 'undefined') {
-    return { habits: [], logs: {}, dayNotes: {} };
-  }
-
   try {
-    const uid = userId;
-    const legacyOwnerId = uid === OWNER_USER_ID ? 'owner' : undefined;
-    const allowLegacyFallback = !uid || uid === OWNER_USER_ID || uid === 'owner';
-    const storedHabits =
-      localStorage.getItem(getHabitsStorageKey(uid)) ??
-      (legacyOwnerId ? localStorage.getItem(getHabitsStorageKey(legacyOwnerId)) : null) ??
-      (allowLegacyFallback ? localStorage.getItem(HABITS_STORAGE_KEY) : null);
-    const storedLogs =
-      localStorage.getItem(getLogsStorageKey(uid)) ??
-      (legacyOwnerId ? localStorage.getItem(getLogsStorageKey(legacyOwnerId)) : null) ??
-      (allowLegacyFallback ? localStorage.getItem(LOGS_STORAGE_KEY) : null);
-    const storedDayNotes =
-      localStorage.getItem(getDayNotesStorageKey(uid)) ??
-      (legacyOwnerId ? localStorage.getItem(getDayNotesStorageKey(legacyOwnerId)) : null) ??
-      (allowLegacyFallback ? localStorage.getItem(DAY_NOTES_STORAGE_KEY) : null);
-    const storedDayNotesMeta =
-      localStorage.getItem(getDayNotesMetaStorageKey(uid)) ??
-      (legacyOwnerId ? localStorage.getItem(getDayNotesMetaStorageKey(legacyOwnerId)) : null) ??
-      (allowLegacyFallback ? localStorage.getItem(DAY_NOTES_META_STORAGE_KEY) : null);
+    const storedHabits = readVaultField(userId, 'habits');
+    const storedLogs = readVaultField(userId, 'logs');
+    const storedDayNotes = readVaultField(userId, 'notes');
+    const storedDayNotesMeta = readVaultField(userId, 'noteDates');
 
     let habits: Habit[] = [];
     if (storedHabits) {
@@ -170,15 +115,15 @@ export function loadLocalData(userId?: string): {
     const prunedResult = pruneExpiredDayNotes(dayNotes, dayNotesMeta);
     dayNotes = prunedResult.dayNotes;
     if (prunedResult.pruned) {
-      try {
-        localStorage.setItem(getDayNotesStorageKey(uid), JSON.stringify(prunedResult.dayNotes));
-        localStorage.setItem(getDayNotesMetaStorageKey(uid), JSON.stringify(prunedResult.meta));
-      } catch {}
+      void saveVaultFields(userId, {
+        notes: JSON.stringify(prunedResult.dayNotes),
+        noteDates: JSON.stringify(prunedResult.meta),
+      }).catch((error) => console.error('Failed to prune encrypted notes', error));
     }
 
     return { habits, logs, dayNotes };
   } catch (e) {
-    console.error('Failed to read from localStorage', e);
+    console.error('Failed to read encrypted cache', e);
     return { habits: [], logs: {}, dayNotes: {} };
   }
 }

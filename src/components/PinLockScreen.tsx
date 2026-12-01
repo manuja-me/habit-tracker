@@ -7,12 +7,16 @@ import { ReactivationModal } from './ReactivationModal';
 import { ZenithLogo } from './ui/ZenithLogo';
 
 interface PinLockScreenProps {
-  onUnlock: (user?: SessionUser) => void;
+  onUnlock: (user?: SessionUser) => void | Promise<void>;
   onCancel?: () => void;
   className?: string;
+  initialUsername?: string;
+  expectedUserId?: string;
+  lockError?: string | null;
 }
 
-export function PinLockScreen({ onUnlock, onCancel, className }: PinLockScreenProps) {
+export function PinLockScreen({ onUnlock, onCancel, className, initialUsername = '', expectedUserId, lockError }: PinLockScreenProps) {
+  const [username, setUsername] = useState(initialUsername);
   const [pin, setPin] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [lockoutSeconds, setLockoutSeconds] = useState<number | null>(null);
@@ -70,7 +74,7 @@ export function PinLockScreen({ onUnlock, onCancel, className }: PinLockScreenPr
     try {
       const res = await changePinAction(oldPin, newSixDigitPin);
       if (res.success) {
-        onUnlock(authenticatedUserRef.current);
+        await onUnlock(authenticatedUserRef.current);
       } else {
         setErrorMsg(res.error || 'FAILED TO UPGRADE PIN');
         pendingNewPinRef.current = null;
@@ -100,12 +104,18 @@ export function PinLockScreen({ onUnlock, onCancel, className }: PinLockScreenPr
     ) {
       return;
     }
+    if (!username.trim()) {
+      setErrorMsg('Enter your account name first.');
+      pinRef.current = '';
+      setPin('');
+      return;
+    }
     isVerifyingRef.current = true;
     setIsVerifying(true);
     setErrorMsg(null);
 
     try {
-      const result = await verifyPinAction(enteredPin);
+      const result = await verifyPinAction(enteredPin, username, expectedUserId);
       if (result.success) {
         authenticatedUserRef.current = result.user;
         if (result.requiresReactivation && result.deactivatedAt) {
@@ -123,7 +133,7 @@ export function PinLockScreen({ onUnlock, onCancel, className }: PinLockScreenPr
           setPin('');
           return;
         }
-        onUnlock(result.user);
+        await onUnlock(result.user);
       } else {
         setErrorMsg(result.error || 'INVALID PIN // ACCESS DENIED');
         if (result.waitSeconds) {
@@ -143,7 +153,7 @@ export function PinLockScreen({ onUnlock, onCancel, className }: PinLockScreenPr
       isVerifyingRef.current = false;
       setIsVerifying(false);
     }
-  }, [onUnlock]);
+  }, [onUnlock, username, expectedUserId]);
 
   const handleConfirmReactivation = async () => {
     if (isReactivating) return;
@@ -154,7 +164,7 @@ export function PinLockScreen({ onUnlock, onCancel, className }: PinLockScreenPr
         setReactivationInfo(null);
         pinRef.current = '';
         setPin('');
-        onUnlock(res.user || authenticatedUserRef.current);
+        await onUnlock(res.user || authenticatedUserRef.current);
       } else {
         setErrorMsg(res.error || 'Failed to reactivate account.');
         setReactivationInfo(null);
@@ -232,7 +242,7 @@ export function PinLockScreen({ onUnlock, onCancel, className }: PinLockScreenPr
   // Global window listener: allows immediate typing anywhere on the page without clicking
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.altKey || e.metaKey) return;
+      if (e.ctrlKey || e.altKey || e.metaKey || e.target instanceof HTMLInputElement) return;
       if (
         lockoutSecondsRef.current !== null ||
         isVerifyingRef.current ||
@@ -265,6 +275,7 @@ export function PinLockScreen({ onUnlock, onCancel, className }: PinLockScreenPr
   }, [handleDigitPress, handleBackspace, handleClear, verifyAndSubmit, onCancel]);
 
   const handlePaste = (e: React.ClipboardEvent) => {
+    if (e.target instanceof HTMLInputElement) return;
     const text = e.clipboardData.getData('text').trim();
     if (legacyPinRef.current) return;
     if (/^\d{4}$|^\d{6}$/.test(text) && lockoutSecondsRef.current === null && !isVerifyingRef.current) {
@@ -327,9 +338,29 @@ export function PinLockScreen({ onUnlock, onCancel, className }: PinLockScreenPr
               ? pendingNewPin
                 ? 'Re-enter your new 6-digit PIN to save Scrypt upgrade and unlock.'
                 : '4-digit PIN verified. Enter a new 6-digit PIN to upgrade your account.'
-              : 'Enter 6-digit protocol PIN to unlock your personal workspace.'}
+              : 'Enter the account name you chose at signup and your PIN. The owner account name is owner.'}
           </p>
         </div>
+
+        {!legacyPinToUpgrade && (
+          <label className="block space-y-1 text-xs">
+            <span>Account name</span>
+            <input
+              type="text"
+              value={username}
+              onChange={(event) => setUsername(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && username.trim()) containerRef.current?.focus();
+              }}
+              autoComplete="username"
+              autoCapitalize="none"
+              spellCheck={false}
+              maxLength={80}
+              disabled={isVerifying || Boolean(expectedUserId)}
+              className="w-full border border-main bg-main p-2 text-main"
+            />
+          </label>
+        )}
 
         {/* PIN Digits Display (Swiss Modular 6-Slot Grid) */}
         <div className="space-y-3">
@@ -372,7 +403,13 @@ export function PinLockScreen({ onUnlock, onCancel, className }: PinLockScreenPr
           {legacyPinToUpgrade && !isVerifying && (
             <button
               type="button"
-              onClick={() => onUnlock(authenticatedUserRef.current)}
+              onClick={async () => {
+                try {
+                  await onUnlock(authenticatedUserRef.current);
+                } catch (error) {
+                  setErrorMsg(error instanceof Error ? error.message : 'Could not open the workspace.');
+                }
+              }}
               className="w-full py-1.5 px-2.5 bg-subtle hover:bg-input border border-subtle text-[10px] font-mono font-bold uppercase tracking-wider text-sub hover:text-main transition-colors cursor-pointer"
             >
               SKIP FOR NOW // UPGRADE LATER IN SETTINGS →
@@ -380,10 +417,10 @@ export function PinLockScreen({ onUnlock, onCancel, className }: PinLockScreenPr
           )}
 
           {/* Feedback & Status Indicators */}
-          {errorMsg && (
+          {(errorMsg || lockError) && (
             <div className="p-2.5 bg-[#FF3B30]/10 border border-[#FF3B30] text-[#FF3B30] text-xs font-mono font-bold text-center flex items-center justify-center gap-1.5 animate-in fade-in">
               <ShieldAlert className="w-4 h-4 flex-shrink-0" />
-              <span>{errorMsg}</span>
+              <span>{errorMsg || lockError}</span>
             </div>
           )}
 

@@ -14,7 +14,7 @@ A fast, terminal-inspired habit tracker, daily planner, and addiction tapering s
 - **Addiction Tapering Engine**: Supports exponential, linear, rapid-fading, and cold-turkey interval spacing to progressively extend clean streaks.
 - **Planner & Projects**: Daily focus tasks, freeform planner notes (auto-pruned after 3 months), and project/group organization.
 - **Consistency Heatmaps & Milestones**: 52-week aggregate and per-habit consistency matrices with an 11-tier streak progression ladder.
-- **6-Digit Scrypt PIN Security**: Server-only Supabase architecture (RLS locked to `service_role`), per-user salted Scrypt PIN hashing, and database-backed brute-force lockout.
+- **Account and PIN Sign-in**: Server-only Supabase access, salted Scrypt PIN hashing, and atomic rate limits per IP and account.
 
 ---
 
@@ -66,8 +66,8 @@ SUPABASE_SERVICE_ROLE_KEY=your-supabase-service-role-secret-key
 PIN_SALT=replace-with-a-random-32-byte-hex-string
 SESSION_SECRET=replace-with-a-second-random-32-byte-hex-string
 
-# 3. Initial Owner PIN (6 digits recommended)
-APP_SECRET_PIN=100100
+# 3. Initial owner PIN (choose six random digits)
+APP_SECRET_PIN=<your-random-six-digit-pin>
 ```
 
 You can generate random strings for `PIN_SALT` and `SESSION_SECRET` in your terminal:
@@ -97,7 +97,7 @@ npm start
 
 ### 5. First Login & Managing Users
 
-1. On first launch, unlock the app using the `APP_SECRET_PIN` you configured (or default `1001` in local dev, which will prompt you to upgrade to a 6-digit Scrypt PIN on first login).
+1. On first launch, sign in as `owner` with your configured `APP_SECRET_PIN`. Invited members sign in with the exact account name they chose, including capitalization, and their PIN.
 2. To change your PIN later, open **Settings** → **Account & Security** → **6-DIGIT PIN**.
 3. To invite friends/members with isolated workspaces on the same deployment, open **Settings** → **Invite Friends** to generate a one-time signup link.
 

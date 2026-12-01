@@ -1,13 +1,14 @@
 'use client';
 
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { useHabitStore, clearLocalUserData, loadLocalDataFromStorage, setCurrentUser } from '../lib/store';
 import { Habit } from '../lib/types';
 import { calculateHabitStats, isDaySuccessful } from '../lib/utils/streaks';
 import { getTodayDateString, isHabitDueOnDate } from '../lib/utils/date';
 import { calculateGamificationProfile } from '../lib/utils/gamification';
-import { checkSessionUserAction, lockSessionAction, type SessionUser } from '../lib/server/auth';
+import { checkSessionUserAction, getVaultKeyAction, lockSessionAction, type SessionUser } from '../lib/server/auth';
 import { getUnlockedTabUserId, lockTab, unlockTab } from '../lib/utils/tab-session';
+import { openVaultCache } from '../lib/utils/vault-cache';
 import { useAppShortcuts } from '../lib/hooks/useAppShortcuts';
 import { useGamificationFeedback } from '../lib/hooks/useGamificationFeedback';
 
@@ -38,9 +39,13 @@ import {
   LAST_ACKNOWLEDGED_ABSENCE_KEY
 } from '../lib/utils/presence';
 
+const LOCK_EVENT_KEY = 'zenith_lock_event';
+
 export default function HabitTrackerPage() {
   const [isUnlocked, setIsUnlocked] = useState<boolean | null>(null);
   const [isVaultReady, setIsVaultReady] = useState<boolean>(false);
+  const [lockError, setLockError] = useState<string | null>(null);
+  const unlockAttempt = useRef(0);
   const [isReauthOpen, setIsReauthOpen] = useState<boolean>(false);
 
   const {
@@ -49,6 +54,7 @@ export default function HabitTrackerPage() {
     currentUser,
     lastAccountActiveAt,
     isInitialSyncDone,
+    syncError,
     toggleHabit,
     addHabit,
     updateHabit,
@@ -147,16 +153,25 @@ export default function HabitTrackerPage() {
     recordCurrentVisit(currentUser?.id, true);
   };
 
-  const handleUnlockSuccess = useCallback((sessionUser?: SessionUser) => {
+  const handleUnlockSuccess = useCallback(async (sessionUser?: SessionUser) => {
     if (!sessionUser) return;
-    unlockTab(sessionUser.userId);
+    const attempt = ++unlockAttempt.current;
+    const key = await getVaultKeyAction(sessionUser.userId);
+    if (attempt !== unlockAttempt.current) return;
+    if (!key) throw new Error('The session changed. Sign in again.');
+
+    if (getUnlockedTabUserId() !== sessionUser.userId) lockTab();
     setCurrentUser({
       id: sessionUser.userId,
       username: sessionUser.username,
       role: sessionUser.role,
     });
+    if (!(await openVaultCache(sessionUser.userId, key)) || attempt !== unlockAttempt.current) return;
+    unlockTab(sessionUser.userId);
     const localData = loadLocalDataFromStorage(sessionUser.userId);
     const hasCachedHabits = localData.habits.length > 0;
+    setLockError(null);
+    setIsReauthOpen(false);
     setIsVaultReady(hasCachedHabits);
     setIsUnlocked(true);
     void syncWithCloud(hasCachedHabits);
@@ -174,7 +189,7 @@ export default function HabitTrackerPage() {
           const { authenticated, user: sessionUser } = await checkSessionUserAction();
           if (!isMounted) return;
           if (authenticated && sessionUser?.userId === tabUserId) {
-            handleUnlockSuccess(sessionUser);
+            await handleUnlockSuccess(sessionUser);
             return;
           }
         }
@@ -198,14 +213,57 @@ export default function HabitTrackerPage() {
     setIsReauthOpen(true);
   }, []);
 
-  const handleLockApp = () => {
+  const lockLocally = useCallback(() => {
+    unlockAttempt.current++;
     lockTab();
     clearLocalUserData();
     setActiveTab('today');
+    setEditingHabit(null);
+    setIsHabitModalOpen(false);
+    setIsSettingsModalOpen(false);
+    setIsShareModalOpen(false);
+    setIsInviteModalOpen(false);
+    setAbsenceInfo(null);
+    setIsAbsenceModalOpen(false);
     setIsUnlocked(false);
     setIsVaultReady(false);
-    if (currentUser) void lockSessionAction(currentUser.id).catch(() => {});
+    setIsReauthOpen(false);
+  }, []);
+
+  const handleLockApp = () => {
+    lockLocally();
+    if (!currentUser) return;
+    try {
+      localStorage.setItem(LOCK_EVENT_KEY, currentUser.id);
+      localStorage.removeItem(LOCK_EVENT_KEY);
+    } catch {}
+    const lockedAt = unlockAttempt.current;
+    const reportLockError = () => {
+      if (lockedAt === unlockAttempt.current) {
+        setLockError('This tab is locked. The server could not confirm sign-out.');
+      }
+    };
+    void lockSessionAction(currentUser.id).then(({ success }) => {
+      if (!success) reportLockError();
+    }, reportLockError);
   };
+
+  useEffect(() => {
+    const handleLockEvent = (event: StorageEvent) => {
+      if (event.key === LOCK_EVENT_KEY && event.newValue && event.newValue === getUnlockedTabUserId()) lockLocally();
+    };
+    window.addEventListener('storage', handleLockEvent);
+    return () => window.removeEventListener('storage', handleLockEvent);
+  }, [lockLocally]);
+
+  useEffect(() => {
+    if (syncError !== 'Unauthorized: Valid session required.' &&
+      syncError !== 'ACCOUNT DEACTIVATED // Reactivation required to access application.' &&
+      syncError !== 'The signed-in account changed. Lock and unlock Zenith to continue.') return;
+
+    const timer = setTimeout(lockLocally, 0);
+    return () => clearTimeout(timer);
+  }, [syncError, lockLocally]);
 
   const dueHabits = useMemo(() => {
     return habits.filter((h) => isHabitDueOnDate(h, selectedDate));
@@ -341,7 +399,7 @@ export default function HabitTrackerPage() {
   });
 
   if (isUnlocked === false) {
-    return <PinLockScreen onUnlock={handleUnlockSuccess} />;
+    return <PinLockScreen onUnlock={handleUnlockSuccess} lockError={lockError} />;
   }
 
   if (isUnlocked === null || !isVaultReady) {
@@ -538,10 +596,9 @@ export default function HabitTrackerPage() {
       {isReauthOpen && (
         <PinLockScreen
           className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex flex-col items-center justify-center p-3.5 sm:p-6 font-mono select-none outline-none focus:outline-none"
-          onUnlock={(sessionUser) => {
-            setIsReauthOpen(false);
-            handleUnlockSuccess(sessionUser);
-          }}
+          initialUsername={currentUser?.username}
+          expectedUserId={currentUser?.id}
+          onUnlock={handleUnlockSuccess}
           onCancel={() => setIsReauthOpen(false)}
         />
       )}

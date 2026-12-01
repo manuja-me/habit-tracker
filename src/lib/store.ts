@@ -13,16 +13,12 @@ import {
 import {
   generateId,
   INITIALIZED_KEY,
-  LAST_USER_KEY,
-  getHabitsStorageKey,
-  getLogsStorageKey,
-  getDayNotesStorageKey,
-  getDayNotesMetaStorageKey,
   persistLocalData,
   persistDayNotes,
   pruneExpiredDayNotes,
   loadLocalData,
 } from './utils/storage';
+import { closeVaultCache, readVaultField, saveVaultFields } from './utils/vault-cache';
 import { isPlannerNoteExpired } from './utils/date';
 import { getUnlockedTabUserId } from './utils/tab-session';
 
@@ -105,32 +101,28 @@ function isUnlocked() {
 function recordPendingKey(userId: string, key: string) {
   if (typeof window === 'undefined' || !userId) return;
   try {
-    const raw = localStorage.getItem(`zenith_pending_keys_${userId}`);
+    const raw = readVaultField(userId, 'pending');
     const set = new Set(raw ? JSON.parse(raw) : []);
     set.add(key);
-    localStorage.setItem(`zenith_pending_keys_${userId}`, JSON.stringify([...set]));
+    void saveVaultFields(userId, { pending: JSON.stringify([...set]) }).catch(console.error);
   } catch {}
 }
 
 function removePendingKey(userId: string, key: string) {
   if (typeof window === 'undefined' || !userId) return;
   try {
-    const raw = localStorage.getItem(`zenith_pending_keys_${userId}`);
+    const raw = readVaultField(userId, 'pending');
     if (!raw) return;
     const set = new Set(JSON.parse(raw));
     set.delete(key);
-    if (set.size > 0) {
-      localStorage.setItem(`zenith_pending_keys_${userId}`, JSON.stringify([...set]));
-    } else {
-      localStorage.removeItem(`zenith_pending_keys_${userId}`);
-    }
+    void saveVaultFields(userId, { pending: set.size ? JSON.stringify([...set]) : null }).catch(console.error);
   } catch {}
 }
 
 function rehydratePendingWrites(userId: string) {
   if (typeof window === 'undefined' || !userId) return;
   try {
-    const raw = localStorage.getItem(`zenith_pending_keys_${userId}`);
+    const raw = readVaultField(userId, 'pending');
     if (!raw) return;
     const keys: string[] = JSON.parse(raw);
     for (const key of keys) {
@@ -251,8 +243,7 @@ function broadcastLocalUpdate() {
 }
 
 export function clearLocalUserData() {
-  const prevUserId = globalCurrentUser?.id;
-  const shouldPurgeVaultCache = Boolean(prevUserId && globalIsCloudReady && pendingWrites.size === 0);
+  closeVaultCache();
 
   sessionGeneration++;
   activeSyncPromise = null;
@@ -269,38 +260,12 @@ export function clearLocalUserData() {
   pendingWrites.clear();
   isStorageLoaded = false;
   isInitialSyncDone = false;
-  if (typeof window !== 'undefined') {
-    try {
-      localStorage.removeItem(LAST_USER_KEY);
-      if (shouldPurgeVaultCache && prevUserId) {
-        const keysToPurge = [
-          getHabitsStorageKey(prevUserId),
-          getLogsStorageKey(prevUserId),
-          getDayNotesStorageKey(prevUserId),
-          getDayNotesMetaStorageKey(prevUserId),
-          `zenith_projects_v1_${prevUserId}`,
-          `zenith_last_visit_at_${prevUserId}`,
-          `zenith_last_ack_absence_at_${prevUserId}`,
-          `zenith_pending_keys_${prevUserId}`,
-          'zenith_player_level',
-        ];
-        for (const key of keysToPurge) {
-          localStorage.removeItem(key);
-        }
-      }
-    } catch {}
-  }
   updateStoreSnapshot();
 }
 
 export function setCurrentUser(user: { id: string; username: string; role: string } | null) {
   if (globalCurrentUser?.id !== user?.id) clearLocalUserData();
   globalCurrentUser = user;
-  if (user && typeof window !== 'undefined') {
-    try {
-      localStorage.setItem(LAST_USER_KEY, user.id);
-    } catch {}
-  }
   updateStoreSnapshot();
 }
 

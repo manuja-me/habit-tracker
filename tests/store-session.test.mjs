@@ -62,11 +62,14 @@ registerHooks({
 const { useHabitStore, setCurrentUser, clearLocalUserData, loadLocalDataFromStorage } = await import('../src/lib/store.ts');
 const { getTodayDateString } = await import('../src/lib/utils/date.ts');
 const { OWNER_USER_ID } = await import('../src/lib/types.ts');
+const { openVaultCache, closeVaultCache, readVaultField, saveVaultFields } = await import('../src/lib/utils/vault-cache.ts');
+const key = 'ab'.repeat(32);
 
 test('habit store isolates accounts, deduplicates reads, and retries failed note writes', async () => {
   const user = { id: 'account-a', username: 'A', role: 'member' };
   const habit = { id: 'habit-a', title: 'Private habit' };
   setCurrentUser(user);
+  await openVaultCache(user.id, key);
   assert.deepEqual(loadLocalDataFromStorage('account-b').habits, []);
   receive({ data: { type: 'SYNC_STATE', userId: 'account-b', habits: [{ id: 'habit-b' }] } });
   assert.deepEqual(useHabitStore().habits, []);
@@ -83,6 +86,7 @@ test('habit store isolates accounts, deduplicates reads, and retries failed note
   assert.deepEqual(useHabitStore().habits, []);
 
   setCurrentUser(user);
+  await openVaultCache(user.id, key);
   const date = getTodayDateString();
   const oldSessionSave = useHabitStore().saveDayNote;
   oldSessionSave(date, 'draft');
@@ -90,7 +94,8 @@ test('habit store isolates accounts, deduplicates reads, and retries failed note
   assert.equal(reads, 1);
   assert.equal(useHabitStore().dayNotes[date], 'draft');
   assert.equal(useHabitStore().syncError, 'Cloud unavailable');
-  assert.equal(JSON.parse(storage.get('zenith_day_notes_account-a'))[date], 'draft');
+  assert.equal(JSON.parse(readVaultField(user.id, 'notes'))[date], 'draft');
+  assert.equal(storage.has('zenith_day_notes_account-a'), false);
 
   rejectNote = false;
   const retry = useHabitStore().syncWithCloud();
@@ -113,71 +118,50 @@ test('habit store isolates accounts, deduplicates reads, and retries failed note
   assert.deepEqual(loadLocalDataFromStorage(tabUserId).habits, []);
   tabUserId = OWNER_USER_ID;
   setCurrentUser({ id: tabUserId, username: 'Owner', role: 'owner' });
+  await openVaultCache(tabUserId, key);
   assert.deepEqual(loadLocalDataFromStorage(tabUserId).habits, [habit]);
 });
 
-test('clearLocalUserData purges user-scoped vault keys when synced and preserves them when pending writes remain or in local-only mode', async () => {
+test('locking clears vault access and preserves encrypted local data and unsynced changes', async () => {
   clearLocalUserData();
   storage.clear();
-  reads = 0;
-  writes = 0;
-  rejectNote = false;
   tabUserId = 'vault-user';
   const user = { id: tabUserId, username: 'Vault', role: 'member' };
-  const vaultKeys = [
-    `zenith_habits_${tabUserId}`,
-    `zenith_logs_${tabUserId}`,
-    `zenith_day_notes_${tabUserId}`,
-    `zenith_day_notes_meta_${tabUserId}`,
-    `zenith_projects_v1_${tabUserId}`,
-    `zenith_last_visit_at_${tabUserId}`,
-    `zenith_last_ack_absence_at_${tabUserId}`,
-    `zenith_pending_keys_${tabUserId}`,
-    'zenith_player_level',
-  ];
-  const seedVaultKeys = () => {
-    for (const key of vaultKeys) {
-      storage.set(key, JSON.stringify({ seeded: true }));
-    }
-    storage.set('zenith_habits_other-user', JSON.stringify([{ id: 'other-habit' }]));
-  };
+  const oldHabits = `zenith_habits_${user.id}`;
+  const oldProjects = `zenith_projects_v1_${user.id}`;
+  const encrypted = `zenith_encrypted_cache_v1_${user.id}`;
+  const habit = { id: 'habit-vault', title: 'Private habit' };
+  const board = { projects: [{ title: 'Private project' }] };
+  storage.set(oldHabits, JSON.stringify([habit]));
+  storage.set(oldProjects, JSON.stringify(board));
+  storage.set('zenith_habits_another-user', 'Other user cache');
 
-  // 1. Synced cloud mode: clearLocalUserData purges all user-scoped vault keys + level
   setCurrentUser(user);
-  const cloudSync = useHabitStore().syncWithCloud();
-  finishSync({ success: true, isConfigured: true, user, habits: [], logs: {}, dayNotes: {} });
-  await cloudSync;
-  seedVaultKeys();
-  clearLocalUserData();
-  for (const key of vaultKeys) {
-    assert.equal(storage.has(key), false, `expected ${key} to be purged on lock`);
-  }
-  assert.equal(storage.has('zenith_habits_other-user'), true);
+  await openVaultCache(user.id, key);
+  assert.equal(storage.has(oldHabits), false);
+  assert.equal(storage.has(oldProjects), false);
+  assert.equal(storage.get('zenith_habits_another-user'), 'Other user cache');
+  assert.deepEqual(loadLocalDataFromStorage(user.id).habits, [habit]);
+  assert.deepEqual(JSON.parse(readVaultField(user.id, 'projects')), board);
 
-  // 2. Pending writes remain: clearLocalUserData preserves vault keys to avoid data loss
-  setCurrentUser(user);
   rejectNote = true;
   const date = getTodayDateString();
   useHabitStore().saveDayNote(date, 'unsynced draft');
   await useHabitStore().syncWithCloud();
-  for (const key of vaultKeys) {
-    if (!storage.has(key)) storage.set(key, JSON.stringify({ seeded: true }));
-  }
+  await saveVaultFields(user.id, {});
   clearLocalUserData();
-  for (const key of vaultKeys) {
-    assert.equal(storage.has(key), true, `expected ${key} to be preserved when pending writes remain`);
-  }
 
-  // 3. Local-only / unconfigured mode: clearLocalUserData preserves vault keys
+  assert.equal(readVaultField(user.id, 'notes'), null);
+  assert.equal(readVaultField(user.id, 'projects'), null);
+  assert.doesNotMatch(storage.get(encrypted), /Private habit|Private project|unsynced draft/);
+  await assert.rejects(openVaultCache(user.id, 'cd'.repeat(32)));
+  assert.equal(readVaultField(user.id, 'notes'), null);
+
   setCurrentUser(user);
-  rejectNote = false;
-  const localSync = useHabitStore().syncWithCloud();
-  await new Promise(resolve => setImmediate(resolve));
-  finishSync({ success: true, isConfigured: false, user });
-  await localSync;
-  seedVaultKeys();
-  clearLocalUserData();
-  for (const key of vaultKeys) {
-    assert.equal(storage.has(key), true, `expected ${key} to be preserved in local-only mode`);
-  }
+  await openVaultCache(user.id, key);
+  const loaded = loadLocalDataFromStorage(user.id);
+  assert.equal(loaded.dayNotes[date], 'unsynced draft');
+  assert.deepEqual(loaded.habits, [habit]);
+  assert.ok(JSON.parse(readVaultField(user.id, 'pending')).includes(`note:${date}`));
+  closeVaultCache();
 });

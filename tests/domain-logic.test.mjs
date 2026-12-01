@@ -38,9 +38,6 @@ const {
 const { calculateWeaningStatus } = await import('../src/lib/utils/tapering.ts');
 const { calculateGamificationProfile } = await import('../src/lib/utils/gamification.ts');
 const {
-  getHabitsStorageKey,
-  getLogsStorageKey,
-  getDayNotesStorageKey,
   pruneExpiredDayNotes,
 } = await import('../src/lib/utils/storage.ts');
 
@@ -160,12 +157,6 @@ test('Gamification: calculateGamificationProfile produces identical results with
   assert.deepEqual(profileCached, profileDirect);
   assert.ok(profileCached.totalXp > 0);
   assert.equal(generateHeatmapData([habit], logs, 7).length, 7);
-});
-
-test('Storage keys: user-scoped keys isolate different users', () => {
-  assert.notEqual(getHabitsStorageKey('user-a'), getHabitsStorageKey('user-b'));
-  assert.notEqual(getLogsStorageKey('user-a'), getLogsStorageKey('user-b'));
-  assert.notEqual(getDayNotesStorageKey('user-a'), getDayNotesStorageKey('user-b'));
 });
 
 test('Planner retention: deletes planner content 3 months after creation date', () => {
