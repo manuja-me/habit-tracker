@@ -111,7 +111,7 @@ test('a PIN change requires the verified credential to still be current', async 
     const row = { ...memberRow, pin_hash: currentHash };
     return { data: single ? row : [row] };
   };
-  assert.deepEqual(await changePinAction('123456', '246802'), {
+  assert.deepEqual(await changePinAction('123456', '246802', member.userId), {
     success: false,
     error: 'Account credentials changed. Please try again.',
   });
@@ -185,7 +185,7 @@ test('VULN-01: verifyPinAction uses verifyPinHash without pin_lookup_hash bypass
 
   // Changing PIN must not store pin_lookup_hash
   cookieValues.set(COOKIE_NAME, createSessionToken(member));
-  const changeRes = await changePinAction('482910', '739182');
+  const changeRes = await changePinAction('482910', '739182', member.userId);
   assert.equal(changeRes.success, true);
   assert.equal('pin_lookup_hash' in capturedUpdatePayload, false);
 });
@@ -223,17 +223,17 @@ test('VULN-06: auth actions hide raw DB error strings and return generic safe er
     return { data: single ? row : [row] };
   };
 
-  const changeRes = await changePinAction('123456', '246802');
+  const changeRes = await changePinAction('123456', '246802', member.userId);
   assert.equal(changeRes.success, false);
   assert.doesNotMatch(changeRes.error, /PG_INTERNAL_SECRET_SCHEMA_DETAIL/);
 
-  const deactivateRes = await deactivateAccountAction('123456');
+  const deactivateRes = await deactivateAccountAction('123456', member.userId);
   assert.equal(deactivateRes.success, false);
   assert.doesNotMatch(deactivateRes.error, /PG_INTERNAL_SECRET_SCHEMA_DETAIL/);
 
   deactivatedAt = new Date().toISOString();
   cookieValues.set(COOKIE_NAME, createSessionToken({ ...member, isDeactivated: true }));
-  const reactivateRes = await reactivateAccountAction();
+  const reactivateRes = await reactivateAccountAction(member.userId);
   assert.equal(reactivateRes.success, false);
   assert.equal(reactivateRes.error, 'Failed to reactivate account.');
 });
@@ -309,6 +309,34 @@ test('login selects just the requested account and issues its verified version',
   assert.equal(cookieValues.has(COOKIE_NAME), false);
 });
 
+test('stale account changes are rejected before credential checks or mutations', async () => {
+  const previousUserId = '33333333-3333-3333-3333-333333333333';
+  const accountChanged = { success: false, error: 'The signed-in account changed. Lock and unlock Zenith to continue.' };
+  let activeRow = memberRow;
+  cookieValues.set(COOKIE_NAME, createSessionToken(member));
+  query = ({ table, operation, filters }) => {
+    assert.equal(table, 'app_users');
+    assert.equal(operation, 'select');
+    assert.deepEqual(filters, [['eq', 'id', member.userId]]);
+    return { data: activeRow };
+  };
+
+  const originalReserve = reserve;
+  reserve = () => assert.fail('Mismatched accounts must not reserve PIN attempts');
+  try {
+    assert.deepEqual(await changePinAction('482910', '237814', previousUserId), accountChanged);
+    assert.deepEqual(await deactivateAccountAction('482910', previousUserId), accountChanged);
+    assert.deepEqual(await changePinAction('482910', '237814'), accountChanged);
+    assert.deepEqual(await deactivateAccountAction('482910'), accountChanged);
+    activeRow = { ...memberRow, deactivated_at: new Date().toISOString() };
+    cookieValues.set(COOKIE_NAME, createSessionToken({ ...member, isDeactivated: true }));
+    assert.deepEqual(await reactivateAccountAction(previousUserId), accountChanged);
+    assert.deepEqual(await reactivateAccountAction(), accountChanged);
+  } finally {
+    reserve = originalReserve;
+  }
+});
+
 test('deactivation and reactivation invalidate earlier sessions and protect the cache key', async () => {
   const originalToken = createSessionToken(member);
   const row = { ...memberRow, pin_hash: hashPin('482910') };
@@ -326,7 +354,7 @@ test('deactivation and reactivation invalidate earlier sessions and protect the 
   const key = await getVaultKeyAction(member.userId);
   assert.match(key, /^[a-f0-9]{64}$/);
   assert.equal(await getVaultKeyAction('other-account'), null);
-  assert.equal((await deactivateAccountAction('482910')).success, true);
+  assert.equal((await deactivateAccountAction('482910', member.userId)).success, true);
   assert.notEqual(row.session_version, member.sessionVersion);
 
   const reactivation = await verifyPinAction('482910', member.username);
@@ -334,7 +362,7 @@ test('deactivation and reactivation invalidate earlier sessions and protect the 
   const pendingToken = cookieValues.get(COOKIE_NAME);
   assert.equal(await getVaultKeyAction(member.userId), null);
   const pendingVersion = row.session_version;
-  assert.equal((await reactivateAccountAction()).success, true);
+  assert.equal((await reactivateAccountAction(member.userId)).success, true);
   assert.notEqual(row.session_version, pendingVersion);
   assert.equal(await getVaultKeyAction(member.userId), key);
 

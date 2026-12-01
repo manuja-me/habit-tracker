@@ -28,6 +28,7 @@ import { useTheme, Theme, GruvboxAccent } from '../lib/theme';
 import { OWNER_USER_ID } from '../lib/types';
 import { LAST_VISIT_STORAGE_KEY, getLastVisitKey, formatLastVisitReadable } from '../lib/utils/presence';
 import { deactivateAccountAction, changePinAction } from '../lib/server/auth';
+import { readBrowserPreference } from '../lib/utils/storage';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -63,8 +64,8 @@ function SettingsModalDialog({
       const userId = currentUser?.id;
       const allowLegacyFallback = !userId || userId === OWNER_USER_ID || userId === 'owner';
       const stored =
-        localStorage.getItem(getLastVisitKey(userId)) ??
-        (allowLegacyFallback ? localStorage.getItem(LAST_VISIT_STORAGE_KEY) : null);
+        readBrowserPreference(getLastVisitKey(userId)) ??
+        (allowLegacyFallback ? readBrowserPreference(LAST_VISIT_STORAGE_KEY) : null);
       return formatLastVisitReadable(stored);
     }
     return 'First recorded session';
@@ -99,7 +100,7 @@ function SettingsModalDialog({
 
   const handleChangePinSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isChangingPin) return;
+    if (isChangingPin || !currentUser) return;
     setChangePinMsg(null);
     if (currentPinInput.length !== 4 && currentPinInput.length !== 6) {
       setChangePinMsg({ type: 'err', text: 'Enter your current 4 or 6-digit PIN.' });
@@ -111,7 +112,7 @@ function SettingsModalDialog({
     }
     setIsChangingPin(true);
     try {
-      const res = await changePinAction(currentPinInput, newPinInput);
+      const res = await changePinAction(currentPinInput, newPinInput, currentUser.id);
       if (res.success) {
         setChangePinMsg({ type: 'ok', text: '6-digit Scrypt PIN saved (zero data loss).' });
         setCurrentPinInput('');
@@ -128,12 +129,12 @@ function SettingsModalDialog({
   };
 
   const handleDeactivateConfirm = async () => {
-    if ((deactivatePin.length !== 6 && deactivatePin.length !== 4) || isDeactivating) return;
+    if (!currentUser || (deactivatePin.length !== 6 && deactivatePin.length !== 4) || isDeactivating) return;
     setIsDeactivating(true);
     setDeactivateError(null);
 
     try {
-      const res = await deactivateAccountAction(deactivatePin);
+      const res = await deactivateAccountAction(deactivatePin, currentUser.id);
       if (res.success) {
         setShowDeactivatePrompt(false);
         setDeactivatePin('');

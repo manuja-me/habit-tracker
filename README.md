@@ -14,7 +14,7 @@ A fast, terminal-inspired habit tracker, daily planner, and addiction tapering s
 - **Addiction Tapering Engine**: Supports exponential, linear, rapid-fading, and cold-turkey interval spacing to progressively extend clean streaks.
 - **Planner & Projects**: Daily focus tasks, freeform planner notes (auto-pruned after 3 months), and project/group organization.
 - **Consistency Heatmaps & Milestones**: 52-week aggregate and per-habit consistency matrices with an 11-tier streak progression ladder.
-- **Account and PIN Sign-in**: Server-only Supabase access, salted Scrypt PIN hashing, and atomic rate limits per IP and account.
+- **Account and PIN Sign-in**: Server-only Supabase access, salted Scrypt PIN hashing, and atomic rate limits per IP and per account within each IP.
 
 ---
 

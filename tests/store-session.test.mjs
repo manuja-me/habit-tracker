@@ -154,8 +154,15 @@ test('locking clears vault access and preserves encrypted local data and unsynce
   assert.equal(readVaultField(user.id, 'notes'), null);
   assert.equal(readVaultField(user.id, 'projects'), null);
   assert.doesNotMatch(storage.get(encrypted), /Private habit|Private project|unsynced draft/);
-  await assert.rejects(openVaultCache(user.id, 'cd'.repeat(32)));
+  const originalCiphertext = storage.get(encrypted);
+  const rotatedKey = 'cd'.repeat(32);
+  assert.equal(await openVaultCache(user.id, rotatedKey), 'recovered');
   assert.equal(readVaultField(user.id, 'notes'), null);
+  await saveVaultFields(user.id, { notes: JSON.stringify({ [date]: 'new-key draft' }) });
+  assert.equal(storage.get(encrypted), originalCiphertext);
+  closeVaultCache();
+  assert.equal(await openVaultCache(user.id, rotatedKey), 'recovered');
+  assert.equal(JSON.parse(readVaultField(user.id, 'notes'))[date], 'new-key draft');
 
   setCurrentUser(user);
   await openVaultCache(user.id, key);
@@ -164,4 +171,41 @@ test('locking clears vault access and preserves encrypted local data and unsynce
   assert.deepEqual(loaded.habits, [habit]);
   assert.ok(JSON.parse(readVaultField(user.id, 'pending')).includes(`note:${date}`));
   closeVaultCache();
+});
+
+test('a malformed encrypted cache opens a separate cache and preserves the original bytes', async () => {
+  const userId = 'damaged-cache-user';
+  const primary = `zenith_encrypted_cache_v1_${userId}`;
+  storage.set(primary, 'malformed');
+  assert.equal(await openVaultCache(userId, key), 'recovered');
+  assert.equal(readVaultField(userId, 'projects'), null);
+  await saveVaultFields(userId, { projects: 'new project draft' });
+  assert.equal(storage.get(primary), 'malformed');
+  assert.ok([...storage.keys()].some((entry) => entry.startsWith(`${primary}_recovery_`)));
+  closeVaultCache();
+});
+
+test('authenticated data can still load when the browser denies local storage', async () => {
+  const userId = 'denied-storage-user';
+  const browserStorage = globalThis.localStorage;
+  globalThis.localStorage = {
+    getItem() { throw new DOMException('Storage denied', 'SecurityError'); },
+  };
+  try {
+    tabUserId = userId;
+    const user = { id: userId, username: 'Cloud', role: 'member' };
+    setCurrentUser(user);
+    assert.equal(await openVaultCache(userId, key), 'memory-only');
+    assert.equal(readVaultField(userId, 'notes'), null);
+    const date = getTodayDateString();
+    const sync = useHabitStore().syncWithCloud();
+    finishSync({ success: true, isConfigured: true, user, dayNotes: { [date]: 'Cloud note' } });
+    await sync;
+    assert.equal(useHabitStore().syncError, null);
+    assert.equal(useHabitStore().dayNotes[date], 'Cloud note');
+    assert.equal(JSON.parse(readVaultField(userId, 'notes'))[date], 'Cloud note');
+  } finally {
+    clearLocalUserData();
+    globalThis.localStorage = browserStorage;
+  }
 });

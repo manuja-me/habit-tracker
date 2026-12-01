@@ -13,6 +13,8 @@ import {
 import {
   generateId,
   INITIALIZED_KEY,
+  readBrowserPreference,
+  writeBrowserPreference,
   persistLocalData,
   persistDayNotes,
   pruneExpiredDayNotes,
@@ -331,8 +333,8 @@ async function executeCloudSync(isBackground = false): Promise<void> {
       const initializedKey = `${INITIALIZED_KEY}_${user.id}`;
 
       // Only the built-in owner may migrate older browser-only data into an empty vault.
-      if (user.id === OWNER_USER_ID && localStorage.getItem(initializedKey) !== 'true' &&
-          localStorage.getItem(INITIALIZED_KEY) !== 'true' &&
+      if (user.id === OWNER_USER_ID && readBrowserPreference(initializedKey) !== 'true' &&
+          readBrowserPreference(INITIALIZED_KEY) !== 'true' &&
           !serverHabits.length && !Object.keys(serverNotes).length) {
         for (const habit of globalHabits) {
           pendingWrites.set(`habit:${habit.id}`, () => saveHabitAction(habit, user.id));
@@ -344,11 +346,11 @@ async function executeCloudSync(isBackground = false): Promise<void> {
           pendingWrites.set(`note:${date}`, () => saveDayNoteAction(date, content, user.id));
         }
         if (!(await flushPendingWrites()) || generation !== sessionGeneration) return;
-        localStorage.setItem(initializedKey, 'true');
+        writeBrowserPreference(initializedKey, 'true');
         return;
       }
 
-      localStorage.setItem(initializedKey, 'true');
+      writeBrowserPreference(initializedKey, 'true');
       const habitsChanged = JSON.stringify(serverHabits) !== JSON.stringify(globalHabits);
       const logsChanged = JSON.stringify(serverLogs) !== JSON.stringify(globalLogs);
       const notesChanged = JSON.stringify(serverNotes) !== JSON.stringify(globalDayNotes);

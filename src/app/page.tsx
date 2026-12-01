@@ -44,6 +44,7 @@ const LOCK_EVENT_KEY = 'zenith_lock_event';
 export default function HabitTrackerPage() {
   const [isUnlocked, setIsUnlocked] = useState<boolean | null>(null);
   const [isVaultReady, setIsVaultReady] = useState<boolean>(false);
+  const [cacheWarning, setCacheWarning] = useState<string | null>(null);
   const [lockError, setLockError] = useState<string | null>(null);
   const unlockAttempt = useRef(0);
   const [isReauthOpen, setIsReauthOpen] = useState<boolean>(false);
@@ -166,7 +167,15 @@ export default function HabitTrackerPage() {
       username: sessionUser.username,
       role: sessionUser.role,
     });
-    if (!(await openVaultCache(sessionUser.userId, key)) || attempt !== unlockAttempt.current) return;
+    const cacheStatus = await openVaultCache(sessionUser.userId, key);
+    if (!cacheStatus || attempt !== unlockAttempt.current) return;
+    setCacheWarning(
+      cacheStatus === 'recovered'
+        ? 'Some saved drafts on this device could not be opened. New edits use a separate encrypted cache.'
+        : cacheStatus === 'memory-only'
+          ? 'Offline storage is unavailable. Unsynced edits may be lost when you lock or close this tab.'
+          : null,
+    );
     unlockTab(sessionUser.userId);
     const localData = loadLocalDataFromStorage(sessionUser.userId);
     const hasCachedHabits = localData.habits.length > 0;
@@ -227,6 +236,7 @@ export default function HabitTrackerPage() {
     setIsAbsenceModalOpen(false);
     setIsUnlocked(false);
     setIsVaultReady(false);
+    setCacheWarning(null);
     setIsReauthOpen(false);
   }, []);
 
@@ -415,6 +425,11 @@ export default function HabitTrackerPage() {
 
   return (
     <div className="min-h-screen bg-main text-main pb-16 transition-colors font-mono">
+      {cacheWarning && (
+        <p role="status" className="border-b border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm">
+          {cacheWarning}
+        </p>
+      )}
       {/* Top Header */}
       <Header
         selectedDate={selectedDate}

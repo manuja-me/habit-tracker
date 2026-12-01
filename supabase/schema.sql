@@ -344,8 +344,8 @@ SET pin_hash = 'unconfigured', session_version = gen_random_uuid()
 WHERE id = '00000000-0000-0000-0000-000000000001'
   AND pin_hash = 'd4b1fb9e198b108cb929315ebfc003d15db47be352d126639c09d57a942ce293';
 
--- Uses separate namespaces from the previous failed-attempt records.
--- The IP budget also applies when the selected account is already throttled.
+-- Combine the IP and account for the second budget so one source cannot lock
+-- the same account for other networks. Keep the existing IP-wide bucket.
 CREATE OR REPLACE FUNCTION public.reserve_pin_attempt(client_key TEXT, account_key TEXT DEFAULT NULL)
 RETURNS INTEGER
 LANGUAGE plpgsql
@@ -365,7 +365,7 @@ BEGIN
             duration := INTERVAL '1 minute';
             attempt_limit := 30;
         ELSIF account_key IS NOT NULL THEN
-            bucket := 'pin-v2:account:' || account_key;
+            bucket := 'pin-v3:account-client:' || client_key || ':' || account_key;
             duration := INTERVAL '15 minutes';
             attempt_limit := 10;
         ELSE

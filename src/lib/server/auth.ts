@@ -35,6 +35,7 @@ const COOKIE_OPTS = {
 
 const LOGIN_ERROR = 'Invalid account name or PIN.';
 const RETRY_ERROR = 'Authentication is temporarily unavailable. Please try again.';
+const ACCOUNT_CHANGED = 'The signed-in account changed. Lock and unlock Zenith to continue.';
 const OWNER_SEED_HASH = 'd4b1fb9e198b108cb929315ebfc003d15db47be352d126639c09d57a942ce293';
 const AUTH_FIELDS = 'id, username, role, pin_hash, deactivated_at, session_version';
 
@@ -45,6 +46,7 @@ function allowsLocalAuth() {
 }
 
 const INTENTIONAL_AUTH_ERRORS = new Set([
+  ACCOUNT_CHANGED,
   'Unauthorized: Valid session required.',
   'ACCOUNT DEACTIVATED // Reactivation required to access application.',
 ]);
@@ -95,6 +97,10 @@ async function matchesAccountPin(pin: string, account: { id: string; pin_hash: s
   }
   if (!isScryptHash(account.pin_hash)) await verifyMasterPin(pin);
   return verifyPinHash(pin, account.pin_hash);
+}
+
+function assertExpectedAccount(user: SessionUser, expectedUserId: string) {
+  if (user.userId !== expectedUserId) throw new Error(ACCOUNT_CHANGED);
 }
 
 export type { SessionUser } from './auth-utils';
@@ -483,13 +489,15 @@ export async function completeInviteSetupAction(
  */
 export async function changePinAction(
   currentPin: string,
-  newPin: string
+  newPin: string,
+  expectedUserId: string,
 ): Promise<{
   success: boolean;
   error?: string;
 }> {
   try {
     const user = await requireAuth();
+    assertExpectedAccount(user, expectedUserId);
     if (!isValidPinFormat(currentPin, true) || !isValidPinFormat(newPin)) {
       return { success: false, error: 'Enter your current PIN and a new 6-digit PIN.' };
     }
@@ -530,7 +538,7 @@ export async function changePinAction(
  * Server Action: Reactivate account during the 7-day deactivation grace period
  * Clears deactivated_at = NULL in app_users, updates last_login_at = NOW(), sets standard session cookie.
  */
-export async function reactivateAccountAction(): Promise<{
+export async function reactivateAccountAction(expectedUserId: string): Promise<{
   success: boolean;
   error?: string;
   user?: SessionUser;
@@ -540,6 +548,7 @@ export async function reactivateAccountAction(): Promise<{
     if (!currentUser?.isDeactivated) {
       return { success: false, error: 'Unauthorized: Valid session required.' };
     }
+    assertExpectedAccount(currentUser, expectedUserId);
     const targetId = currentUser.userId;
 
     const supabase = getServerSupabase();
@@ -589,12 +598,13 @@ export async function reactivateAccountAction(): Promise<{
  * Server Action: Deactivate current user account (Start 7-day countdown toward permanent hard delete)
  * Verifies caller PIN, verifies user is not owner, sets deactivated_at = NOW(), clears session cookie.
  */
-export async function deactivateAccountAction(enteredPin: string): Promise<{
+export async function deactivateAccountAction(enteredPin: string, expectedUserId: string): Promise<{
   success: boolean;
   error?: string;
 }> {
   try {
     const user = await requireAuth();
+    assertExpectedAccount(user, expectedUserId);
 
     if (isOwnerUser(user)) {
       return { success: false, error: 'The Master Owner account cannot be deactivated.' };

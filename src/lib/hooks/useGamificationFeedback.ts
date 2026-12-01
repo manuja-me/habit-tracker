@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { triggerDailyCelebration } from '../utils/confetti';
 import { GamificationProfile } from '../utils/gamification';
+import { readBrowserPreference, writeBrowserPreference } from '../utils/storage';
 
 interface UseGamificationFeedbackOptions {
   isUnlocked: boolean | null;
@@ -34,17 +35,17 @@ export function useGamificationFeedback({
   useEffect(() => {
     if (!isUnlocked || typeof window === 'undefined') return;
 
-    const storedLevelStr = localStorage.getItem('zenith_player_level');
+    const storedLevelStr = readBrowserPreference('zenith_player_level');
     const currentLevel = gamificationProfile.level;
 
     if (storedLevelStr === null) {
-      localStorage.setItem('zenith_player_level', String(currentLevel));
+      writeBrowserPreference('zenith_player_level', String(currentLevel));
       return;
     }
 
     const prevLevel = parseInt(storedLevelStr, 10);
     if (!isNaN(prevLevel) && currentLevel > prevLevel) {
-      localStorage.setItem('zenith_player_level', String(currentLevel));
+      writeBrowserPreference('zenith_player_level', String(currentLevel));
       triggerDailyCelebration();
       const toastTimer = setTimeout(() => {
         setLevelUpToast({
@@ -61,7 +62,7 @@ export function useGamificationFeedback({
         clearTimeout(hideTimer);
       };
     } else if (!isNaN(prevLevel) && currentLevel !== prevLevel) {
-      localStorage.setItem('zenith_player_level', String(currentLevel));
+      writeBrowserPreference('zenith_player_level', String(currentLevel));
     }
   }, [gamificationProfile.level, gamificationProfile.tier.name, isUnlocked]);
 

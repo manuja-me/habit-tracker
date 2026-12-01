@@ -86,7 +86,7 @@ test('Optimistic local-first unlock and session check guard in PinLockScreen, Lo
   // PinLockScreen propagates SessionUser to onUnlock callback across standard, upgrade, and reactivation flows
   assert.match(pinLockCode, /onUnlock\(result\.user\)/);
   assert.match(pinLockCode, /onUnlock\(authenticatedUserRef\.current\)/);
-  assert.match(pinLockCode, /onUnlock\(res\.user \|\| authenticatedUserRef\.current\)/);
+  assert.match(pinLockCode, /onUnlock\(res\.user \|\| user\)/);
 
   // LoadingScreen triggers onComplete immediately when isReady is true without 40ms interval loop
   assert.match(loadingScreenCode, /if \(isReady\) \{\s*onCompleteRef\.current\?\.\(\);\s*\}/);

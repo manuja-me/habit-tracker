@@ -1,6 +1,7 @@
 import { differenceInHours, differenceInCalendarDays, format, parseISO, subDays } from 'date-fns';
 import { getTodayDateString } from './date';
 import { getUnlockedTabUserId } from './tab-session';
+import { readBrowserPreference } from './storage';
 import { recordAccountVisitAction } from '../server/actions';
 
 export const LAST_VISIT_STORAGE_KEY = 'zenith_last_visit_at';
@@ -53,8 +54,8 @@ export function checkInactivity(
   const uid = resolveUid(userId);
   const allowLegacyFallback = !uid || uid === 'owner';
   const localVisit =
-    localStorage.getItem(getLastVisitKey(uid)) ??
-    (allowLegacyFallback ? localStorage.getItem(LAST_VISIT_STORAGE_KEY) : null);
+    readBrowserPreference(getLastVisitKey(uid)) ??
+    (allowLegacyFallback ? readBrowserPreference(LAST_VISIT_STORAGE_KEY) : null);
 
   const localMs = localVisit ? Date.parse(localVisit) : 0;
   const cloudMs = cloudLastActiveIso ? Date.parse(cloudLastActiveIso) : 0;
@@ -91,8 +92,8 @@ export function checkInactivity(
 
     // If an absence was already acknowledged recently for this gap, don't re-trigger
     const lastAck =
-      localStorage.getItem(getLastAckKey(uid)) ??
-      (allowLegacyFallback ? localStorage.getItem(LAST_ACKNOWLEDGED_ABSENCE_KEY) : null);
+      readBrowserPreference(getLastAckKey(uid)) ??
+      (allowLegacyFallback ? readBrowserPreference(LAST_ACKNOWLEDGED_ABSENCE_KEY) : null);
     if (lastAck && parseISO(lastAck) >= lastVisitDate) {
       return {
         wasAway: false,

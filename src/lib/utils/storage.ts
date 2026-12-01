@@ -4,6 +4,22 @@ import { readVaultField, saveVaultFields } from './vault-cache';
 
 export const INITIALIZED_KEY = 'zenith_initialized_v1';
 
+export function readBrowserPreference(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+export function writeBrowserPreference(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Preferences are optional when storage is unavailable.
+  }
+}
+
 export function generateId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();

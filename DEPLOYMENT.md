@@ -35,9 +35,9 @@ This guide walks you through deploying your personal habit tracker completely fo
 ### Upgrade an existing deployment
 
 1. If the owner uses a PIN from an earlier setup guide, change it in Settings and update `APP_SECRET_PIN` in Vercel before deploying this release.
-2. Apply [the auth migration](supabase/migrations/20261201000100_harden_pin_auth.sql) to the existing Supabase database before deploying the app. Run that file in the Supabase SQL Editor, or use `supabase db push` from a checkout linked to the intended project. For a new database, `supabase/schema.sql` already includes these changes.
+2. Apply [the auth migration](supabase/migrations/20261201000100_harden_pin_auth.sql) followed by [the rate-limit migration](supabase/migrations/20261201000200_scope_pin_limits_to_client.sql) to the existing Supabase database before deploying the app. Run both files in order in the Supabase SQL Editor, or use `supabase db push` from a checkout linked to the intended project. For a new database, `supabase/schema.sql` already includes these changes.
 3. Deploy the app. Everyone signs in again with their existing account name and PIN. The built-in owner's account name is `owner`.
-4. On each browser profile, sign in once to migrate that account's existing local drafts from plaintext to encrypted storage. Keep `PIN_SALT` stable across instances and releases. It is used to derive the cache key, and rotating it makes previously saved local drafts unreadable.
+4. On each browser profile, sign in once to migrate that account's existing local drafts from plaintext to encrypted storage. Keep `PIN_SALT` stable across instances and releases because PIN verification and cache encryption depend on it. If the browser cannot open the existing cache, an authenticated session can still load cloud data. The browser preserves the old encrypted drafts and opens a separate cache for new edits when storage is available.
 
 Browser-only development without Supabase uses process-local sessions. Set a private random `PIN_SALT` in `.env.local` before relying on persistent local drafts across development server restarts.
 

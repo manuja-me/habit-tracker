@@ -68,11 +68,13 @@ export function PinLockScreen({ onUnlock, onCancel, className, initialUsername =
   }, [lockoutSeconds]);
 
   const submitPinUpgrade = useCallback(async (oldPin: string, newSixDigitPin: string) => {
+    const user = authenticatedUserRef.current;
+    if (!user) return;
     isVerifyingRef.current = true;
     setIsVerifying(true);
     setErrorMsg(null);
     try {
-      const res = await changePinAction(oldPin, newSixDigitPin);
+      const res = await changePinAction(oldPin, newSixDigitPin, user.userId);
       if (res.success) {
         await onUnlock(authenticatedUserRef.current);
       } else {
@@ -156,15 +158,16 @@ export function PinLockScreen({ onUnlock, onCancel, className, initialUsername =
   }, [onUnlock, username, expectedUserId]);
 
   const handleConfirmReactivation = async () => {
-    if (isReactivating) return;
+    const user = authenticatedUserRef.current;
+    if (isReactivating || !user) return;
     setIsReactivating(true);
     try {
-      const res = await reactivateAccountAction();
+      const res = await reactivateAccountAction(user.userId);
       if (res.success) {
         setReactivationInfo(null);
         pinRef.current = '';
         setPin('');
-        await onUnlock(res.user || authenticatedUserRef.current);
+        await onUnlock(res.user || user);
       } else {
         setErrorMsg(res.error || 'Failed to reactivate account.');
         setReactivationInfo(null);
