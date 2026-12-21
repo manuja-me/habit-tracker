@@ -1,28 +1,33 @@
 'use client';
 
 import React, { useState } from 'react';
-import { 
-  Check, 
-  Flame, 
-  Edit3, 
-  Trash2, 
-  Minus, 
+import {
+  Check,
+  Flame,
+  Edit3,
+  Trash2,
+  Minus,
+  Plus,
   GripVertical,
   ShieldCheck,
   ShieldAlert,
   Wind,
-  Sparkles
 } from 'lucide-react';
 import { Habit, HabitLog, HabitStats } from '../lib/types';
-import { AVAILABLE_ICONS, COLOR_PALETTES } from '../lib/utils/icons';
-import { getHabitStep, getSteppedLog, getToggledLog, isHabitChecked } from '../lib/utils/habit-input';
+import { AVAILABLE_ICONS } from '../lib/utils/icons';
+import {
+  getHabitStep,
+  getSteppedLog,
+  getToggledLog,
+  isHabitChecked,
+} from '../lib/utils/habit-input';
 import { calculateWeaningStatus } from '../lib/utils/tapering';
 import { Progress } from './ui/progress';
 import { UrgeSurferModal } from './UrgeSurferModal';
 
 function HabitIconDisplay({ iconName, className }: { iconName: string; className?: string }) {
   const Icon = AVAILABLE_ICONS[iconName] || Flame;
-  return <Icon className={className} />;
+  return <Icon className={className} aria-hidden="true" />;
 }
 
 interface MinimalHabitItemProps {
@@ -67,19 +72,19 @@ export function MinimalHabitItem({
   const isCompleted = isHabitChecked(habit, log);
   const isSlippedUp = isDont && !isCompleted;
 
-  const replacementHabit = isDont && habit.replacement_habit_id
-    ? allHabits.find((h) => h.id === habit.replacement_habit_id)
-    : null;
+  const replacementHabit =
+    isDont && habit.replacement_habit_id
+      ? allHabits.find((h) => h.id === habit.replacement_habit_id)
+      : null;
 
   const isReplacementCompleted = replacementHabit
     ? Boolean(allLogs[`${replacementHabit.id}_${dateStr}`]?.completed)
     : false;
 
   const weaningStatus = calculateWeaningStatus(habit, allLogs);
-  const currentValue = log?.value ?? (isDont ? 0 : (isCompleted ? habit.target_value : 0));
-  const colorConfig = COLOR_PALETTES.find(c => c.hex.toLowerCase() === habit.color.toLowerCase()) || COLOR_PALETTES[0];
+  const currentValue = log?.value ?? (isDont ? 0 : isCompleted ? habit.target_value : 0);
 
-  const handleCheckboxClick = (e: React.MouseEvent) => {
+  const handleToggleClick = (e: React.MouseEvent) => {
     e.stopPropagation();
     const { completed, value } = getToggledLog(habit, log);
     onToggle(habit.id, dateStr, completed, value);
@@ -92,230 +97,226 @@ export function MinimalHabitItem({
   };
 
   const stepAmount = getHabitStep(habit);
-  const progressPercent = habit.type === 'number' 
-    ? Math.min(100, Math.round((currentValue / Math.max(1, habit.target_value || 1)) * 100))
-    : (isCompleted ? 100 : 0);
+  const progressPercent =
+    habit.type === 'number'
+      ? Math.min(100, Math.round((currentValue / Math.max(1, habit.target_value || 1)) * 100))
+      : isCompleted
+      ? 100
+      : 0;
+
+  const daysRemaining = Math.max(0, weaningStatus.targetDaysClean - weaningStatus.daysClean);
 
   return (
     <div
+      role="listitem"
       draggable={isDraggable}
       onDragStart={onDragStart}
       onDragOver={onDragOver}
       onDrop={onDrop}
       onDragEnd={onDragEnd}
-      className={`group relative flex flex-col p-3.5 sm:p-4 rounded-none transition-all duration-150 border ${isFocused ? 'outline outline-1 outline-offset-1 outline-[var(--border-main)]' : ''} ${
-        isDont
-          ? isSlippedUp
-            ? 'bg-[#FF3B30]/10 border-[#FF3B30]/30'
-            : 'bg-card border-main hover:border-subtle'
-          : isCompleted
-          ? 'bg-card/70 border-main'
-          : 'bg-card border-main hover:border-subtle'
+      className={`group relative px-2.5 sm:px-3.5 py-2.5 sm:py-3 transition-colors ${
+        isFocused
+          ? 'bg-subtle/55 shadow-[inset_3px_0_0_var(--accent)]'
+          : isSlippedUp
+          ? 'bg-destructive-soft/55 hover:bg-destructive-soft/75'
+          : 'hover:bg-subtle/35'
       }`}
     >
-      {/* Main Row */}
-      <div className="flex items-center justify-between gap-3">
-        {/* Left Side */}
-        <div className="flex items-center gap-3 min-w-0 flex-1">
-          {/* Drag Handle */}
-          <div 
-            className="cursor-grab active:cursor-grabbing text-sub/30 group-hover:text-sub transition-colors flex items-center justify-center p-0.5"
-            title="Drag to reorder"
-          >
-            <GripVertical className="w-3.5 h-3.5" />
-          </div>
-
-          {/* Checkbox / Status Button */}
-          {isDont ? (
-            <button
-              onClick={handleCheckboxClick}
-              className={`relative flex-shrink-0 w-8 h-8 rounded-none flex items-center justify-center transition-all duration-100 active:scale-95 cursor-pointer touch-manipulation border ${
-                isSlippedUp
-                  ? 'bg-[#FF3B30] text-white border-[#FF3B30]'
-                  : 'bg-input text-[#FF3B30] border-main hover:border-[#FF3B30]'
-              }`}
-              title={isSlippedUp ? 'Slipped up (Click to reset)' : 'Clean today'}
-              aria-label={isSlippedUp ? 'Slipped up' : 'Clean'}
+      {/* Main Ledger Row */}
+      <div className="flex items-start sm:items-center justify-between gap-2">
+        {/* Left: Drag Handle, 44x44 Toggle, Title & Metadata */}
+        <div className="flex items-start sm:items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
+          {isDraggable && (
+            <div
+              className="hidden sm:flex items-center justify-center w-5 h-11 text-muted/60 hover:text-sub cursor-grab active:cursor-grabbing flex-shrink-0"
+              title="Drag to reorder"
+              aria-hidden="true"
             >
-              {isSlippedUp ? (
-                <ShieldAlert className="w-4 h-4 stroke-[2.5]" />
-              ) : (
-                <ShieldCheck className="w-4 h-4 stroke-[2.5]" />
-              )}
-            </button>
-          ) : (
-            <button
-              onClick={handleCheckboxClick}
-              className={`relative flex-shrink-0 w-8 h-8 rounded-none flex items-center justify-center transition-all duration-100 active:scale-95 cursor-pointer touch-manipulation border ${
-                isCompleted
-                  ? 'bg-[#FF3B30] text-white border-[#FF3B30]'
-                  : 'border border-main hover:border-neutral-400 bg-input'
-              }`}
-              aria-label={isCompleted ? 'Mark incomplete' : 'Mark complete'}
-            >
-              {isCompleted && (
-                <Check className="w-4 h-4 stroke-[3]" />
-              )}
-            </button>
+              <GripVertical className="w-3.5 h-3.5" aria-hidden="true" />
+            </div>
           )}
 
-          {/* Category Icon */}
-          <div 
-            className="flex-shrink-0 w-8 h-8 rounded-none flex items-center justify-center border border-subtle"
-            style={{ 
-              backgroundColor: isDont 
-                ? isSlippedUp ? 'rgba(255, 59, 48, 0.15)' : 'rgba(255, 59, 48, 0.08)'
-                : isCompleted ? 'rgba(255, 59, 48, 0.08)' : colorConfig.bg,
-              color: isDont
-                ? isSlippedUp ? '#FF3B30' : '#FF3B30'
-                : isCompleted ? '#FF3B30' : colorConfig.hex 
-            }}
+          {/* 44x44px Completion / Status Control */}
+          <button
+            type="button"
+            onClick={handleToggleClick}
+            aria-pressed={isCompleted}
+            aria-label={
+              isDont
+                ? isSlippedUp
+                  ? `${habit.title}: slipped today. Mark as clean`
+                  : `${habit.title}: clean today. Mark as slipped`
+                : isCompleted
+                ? `Mark ${habit.title} incomplete`
+                : `Mark ${habit.title} complete`
+            }
+            className="flex-shrink-0 w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-[8px] hover:bg-subtle/60 transition-colors touch-manipulation"
+          >
+            <span
+              className={`w-6 h-6 rounded-[6px] flex items-center justify-center border transition-colors ${
+                isDont
+                  ? isSlippedUp
+                    ? 'bg-destructive border-[var(--destructive)] text-[var(--destructive-fg)]'
+                    : 'bg-positive border-[var(--positive)] text-[var(--positive-fg)]'
+                  : isCompleted
+                  ? 'bg-positive border-[var(--positive)] text-[var(--positive-fg)]'
+                  : 'bg-input border-strong hover:border-accent'
+              }`}
+            >
+              {isDont ? (
+                isSlippedUp ? (
+                  <ShieldAlert className="w-3.5 h-3.5" aria-hidden="true" />
+                ) : (
+                  <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                )
+              ) : isCompleted ? (
+                <Check className="w-4 h-4 stroke-[2.5]" aria-hidden="true" />
+              ) : null}
+            </span>
+          </button>
+
+          {/* Subtle Category Icon */}
+          <div
+            className="hidden sm:flex flex-shrink-0 w-7 h-7 rounded-[6px] items-center justify-center bg-subtle/70 text-sub"
+            aria-hidden="true"
           >
             <HabitIconDisplay iconName={habit.icon} className="w-3.5 h-3.5" />
           </div>
 
-          {/* Title & Streak */}
-          <div className="min-w-0 flex-1 flex flex-col justify-center">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span 
-                onClick={handleCheckboxClick}
-                className={`text-sm sm:text-sm font-bold font-sans tracking-tight uppercase truncate cursor-pointer select-none transition-colors ${
+          {/* Title & Metadata */}
+          <div className="min-w-0 flex-1 pt-2 sm:pt-0">
+            <div className="flex items-center gap-x-2 gap-y-1 flex-wrap">
+              <button
+                type="button"
+                onClick={handleToggleClick}
+                className={`text-left text-[15px] font-sans font-medium leading-snug break-words transition-colors ${
                   isDont
-                    ? isSlippedUp ? 'text-[#FF3B30] line-through' : 'text-main'
-                    : isCompleted ? 'text-sub line-through opacity-70' : 'text-main'
+                    ? isSlippedUp
+                      ? 'text-destructive line-through decoration-[var(--destructive)]/60'
+                      : 'text-main'
+                    : isCompleted
+                    ? 'text-sub line-through decoration-[var(--border-strong)]'
+                    : 'text-main'
                 }`}
               >
                 {habit.title}
-              </span>
+              </button>
 
-              {/* Status Badge for DONT habits */}
-              {isDont && (
-                <span className={`inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono border ${
-                  isSlippedUp 
-                    ? 'bg-[#FF3B30]/20 text-[#FF3B30] border-[#FF3B30]/40' 
-                    : 'bg-input text-sub border-subtle'
-                }`}>
-                  {isSlippedUp ? 'Slipped Up' : 'Clean'}
-                </span>
-              )}
-              
-              {/* Rolling 30d clean rate (reduces Abstinence Violation Effect) */}
               {isDont && (
                 <span
-                  className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-mono text-emerald-400 bg-emerald-500/10 border border-emerald-500/30"
-                  title="Rolling 30-day clean adherence"
+                  className={`inline-flex items-center rounded-[4px] px-1.5 py-0.5 text-xs font-medium ${
+                    isSlippedUp
+                      ? 'bg-destructive-soft text-destructive'
+                      : 'bg-positive-soft text-positive'
+                  }`}
                 >
-                  <span>{stats.completionRate30Days}% 30d clean</span>
+                  {isSlippedUp ? 'Slipped' : 'Clean'}
                 </span>
               )}
 
-              {/* Surf Urge button for DONT habits */}
               {isDont && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setIsUrgeSurferOpen(true);
-                  }}
-                  className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-mono font-bold text-sky-400 bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 transition-colors cursor-pointer"
-                  title="ACT 3-minute acute craving box breathing"
+                <span
+                  className="font-mono text-xs tabular-nums text-muted"
+                  title="Rolling 30-day clean rate"
                 >
-                  <Wind className="w-3 h-3" />
-                  <span>SURF URGE</span>
-                </button>
+                  {stats.completionRate30Days}% 30d clean
+                </span>
               )}
 
-              {/* Streak Badge */}
               {stats.currentStreak > 0 && (
-                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-mono font-bold text-[#FF3B30] bg-[#FF3B30]/5 border border-[#FF3B30]/20">
-                  <Flame className="w-3 h-3 fill-[#FF3B30]" />
-                  <span>{stats.currentStreak}d</span>
+                <span className="inline-flex items-center gap-1 font-mono text-xs tabular-nums text-sub">
+                  <Flame className="w-3.5 h-3.5 text-accent" aria-hidden="true" />
+                  <span>{stats.currentStreak}d streak</span>
                 </span>
               )}
             </div>
 
             {habit.description && (
-              <p className="text-[11px] font-mono text-sub truncate mt-0.5">
+              <p className="mt-0.5 text-xs text-sub leading-relaxed line-clamp-2">
                 {habit.description}
               </p>
             )}
           </div>
         </div>
 
-        {/* Right Side: Quick Action Buttons (Edit / Delete) */}
-        <div className="flex items-center gap-1 flex-shrink-0 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+        {/* Right: Always-reachable Edit & Delete Actions */}
+        <div className="flex items-center gap-0.5 flex-shrink-0">
           {isConfirmingDelete ? (
-            <div className="flex items-center gap-1 bg-rose-500/10 border border-rose-500/30 p-1">
-              <span className="text-[10px] text-rose-500 font-bold px-1">DELETE?</span>
+            <div className="flex items-center gap-1.5 rounded-[8px] border border-[var(--destructive)]/40 bg-destructive-soft px-2 py-1">
+              <span className="text-xs font-medium text-destructive">Delete?</span>
               <button
+                type="button"
                 onClick={() => onDelete(habit.id)}
-                className="px-2 py-0.5 text-[10px] font-bold bg-rose-500 text-white hover:bg-rose-600 cursor-pointer"
+                className="min-h-[32px] px-2 rounded-[6px] text-xs font-medium bg-destructive text-[var(--destructive-fg)] hover:opacity-90 transition-opacity"
               >
-                YES
+                Delete
               </button>
               <button
+                type="button"
                 onClick={() => setIsConfirmingDelete(false)}
-                className="px-1.5 py-0.5 text-[10px] text-sub hover:text-main cursor-pointer"
+                className="min-h-[32px] px-2 rounded-[6px] text-xs font-medium text-sub hover:text-main hover:bg-subtle transition-colors"
               >
-                NO
+                Cancel
               </button>
             </div>
           ) : (
             <>
               <button
+                type="button"
                 onClick={() => onEdit(habit)}
-                className="w-7 h-7 flex items-center justify-center text-sub hover:text-main hover:bg-subtle transition-colors cursor-pointer"
-                title="Edit habit"
-                aria-label="Edit habit"
+                aria-label={`Edit ${habit.title}`}
+                title={`Edit ${habit.title}`}
+                className="w-10 h-10 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-[8px] text-muted hover:text-main hover:bg-subtle transition-colors"
               >
-                <Edit3 className="w-3.5 h-3.5" />
+                <Edit3 className="w-4 h-4" aria-hidden="true" />
               </button>
               <button
+                type="button"
                 onClick={() => setIsConfirmingDelete(true)}
-                className="w-7 h-7 flex items-center justify-center text-sub hover:text-rose-500 hover:bg-rose-500/10 transition-colors cursor-pointer"
-                title="Delete habit"
-                aria-label="Delete habit"
+                aria-label={`Delete ${habit.title}`}
+                title={`Delete ${habit.title}`}
+                className="w-10 h-10 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-[8px] text-muted hover:text-destructive hover:bg-destructive-soft transition-colors"
               >
-                <Trash2 className="w-3.5 h-3.5" />
+                <Trash2 className="w-4 h-4" aria-hidden="true" />
               </button>
             </>
           )}
         </div>
       </div>
 
-      {/* Numeric Progress Section */}
+      {/* Numeric Target & Stepper */}
       {habit.type === 'number' && (
-        <div className="mt-3 pt-2.5 border-t border-subtle/50 space-y-2">
-          <div className="flex items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-2 text-xs">
-              <span className="font-bold text-main font-mono">
+        <div className="mt-2.5 pl-[50px] sm:pl-[108px] space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-baseline gap-1.5 font-mono text-xs tabular-nums">
+              <span className="font-semibold text-main">
                 {currentValue.toLocaleString()}
               </span>
-              <span className="text-sub font-mono text-[11px]">
-                / {habit.target_value.toLocaleString()} {habit.target_unit}{isDont ? ' ceiling' : ''}
+              <span className="text-sub">
+                / {habit.target_value.toLocaleString()} {habit.target_unit}
+                {isDont ? ' limit' : ''}
               </span>
-              <span className="text-[10px] font-mono text-sub">
-                ({progressPercent}%)
-              </span>
+              <span className="text-muted">({progressPercent}%)</span>
             </div>
 
             <div className="flex items-center gap-1.5">
               <button
+                type="button"
                 onClick={(e) => handleIncrement(e, -stepAmount)}
-                className="w-7 h-7 flex items-center justify-center bg-input hover:bg-subtle border border-main text-sub hover:text-main transition-colors cursor-pointer touch-manipulation"
-                title={`-${stepAmount}`}
-                aria-label={`-${stepAmount}`}
+                aria-label={`Decrease ${habit.title} by ${stepAmount}`}
+                className="min-w-[40px] min-h-[40px] sm:min-w-[34px] sm:min-h-[34px] flex items-center justify-center rounded-[8px] border border-main bg-input text-sub hover:text-main hover:bg-subtle transition-colors touch-manipulation"
               >
-                <Minus className="w-3.5 h-3.5" />
+                <Minus className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
 
               <button
+                type="button"
                 onClick={(e) => handleIncrement(e, stepAmount)}
-                className="h-7 px-2.5 text-xs font-mono font-bold bg-[#FF3B30]/10 hover:bg-[#FF3B30]/20 border border-[#FF3B30]/30 text-[#FF3B30] transition-colors cursor-pointer touch-manipulation flex items-center justify-center"
-                title={`+${stepAmount}`}
-                aria-label={`+${stepAmount}`}
+                aria-label={`Increase ${habit.title} by ${stepAmount}`}
+                className="min-h-[40px] sm:min-h-[34px] px-2.5 rounded-[8px] border border-accent-soft bg-accent-soft text-accent font-mono text-xs font-medium tabular-nums inline-flex items-center gap-1 hover:opacity-90 transition-opacity touch-manipulation"
               >
-                +{stepAmount}
+                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{stepAmount}</span>
               </button>
             </div>
           </div>
@@ -324,79 +325,99 @@ export function MinimalHabitItem({
             value={currentValue}
             max={habit.target_value}
             size="sm"
-            indicatorColor={isDont ? (isSlippedUp ? '#FF3B30' : '#10B981') : (isCompleted ? '#FF3B30' : habit.color)}
+            label={`${habit.title} progress`}
+            indicatorColor={
+              isDont
+                ? isSlippedUp
+                  ? 'var(--destructive)'
+                  : 'var(--positive)'
+                : isCompleted
+                ? 'var(--positive)'
+                : 'var(--accent)'
+            }
           />
         </div>
       )}
 
-      {/* Weaning & Addiction Tapering Bar */}
-      {isDont && weaningStatus.enabled && (
-        <div className="mt-3 pt-2.5 border-t border-subtle/50 space-y-2">
-          <div className="flex items-center justify-between gap-2 text-xs font-mono">
-            <div className="flex items-center gap-2 text-[11px]">
-              <span className="text-rose-400 font-bold">
-                Level {weaningStatus.currentLevel}/{weaningStatus.totalLevels}:
-              </span>
-              <span className="text-main">
-                {weaningStatus.daysClean}/{weaningStatus.targetDaysClean}d clean
-              </span>
+      {/* Quit Habit Controls: Tapering Status, Urge Surfer, Replacement Link */}
+      {isDont && (
+        <div className="mt-2.5 pl-[50px] sm:pl-[108px] space-y-2.5">
+          {weaningStatus.enabled && (
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-mono tabular-nums text-sub">
+                  Stage {weaningStatus.currentLevel} of {weaningStatus.totalLevels}:{' '}
+                  <span className="text-main font-medium">
+                    {weaningStatus.daysClean}/{weaningStatus.targetDaysClean}d clean
+                  </span>
+                </span>
+                <span
+                  className={`font-mono tabular-nums ${
+                    weaningStatus.isGoalReached ? 'text-positive font-medium' : 'text-muted'
+                  }`}
+                >
+                  {weaningStatus.isGoalReached ? 'Stage complete' : `${daysRemaining}d remaining`}
+                </span>
+              </div>
+
+              <Progress
+                value={weaningStatus.daysClean}
+                max={weaningStatus.targetDaysClean}
+                size="sm"
+                label={`${habit.title} tapering progress`}
+                indicatorColor={weaningStatus.isGoalReached ? 'var(--positive)' : 'var(--accent)'}
+              />
             </div>
+          )}
 
-            <div className="text-[11px]">
-              {weaningStatus.isGoalReached ? (
-                <span className="text-[#FF3B30] font-bold">Stage Complete</span>
-              ) : (
-                <span className="text-sub">{weaningStatus.targetDaysClean - weaningStatus.daysClean}d left</span>
-              )}
-            </div>
-          </div>
-
-          <Progress
-            value={weaningStatus.daysClean}
-            max={weaningStatus.targetDaysClean}
-            size="sm"
-            indicatorColor={weaningStatus.isGoalReached ? '#FF3B30' : '#F43F5E'}
-          />
-        </div>
-      )}
-
-      {/* CBT Habit Replacement Routine Shortcut */}
-      {isDont && replacementHabit && (
-        <div className="mt-2.5 pt-2 border-t border-subtle/50 flex items-center justify-between gap-2 text-xs">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <span className="text-[10px] font-mono text-emerald-400 font-bold uppercase tracking-wider flex items-center gap-0.5">
-              <Sparkles className="w-3 h-3 text-emerald-400" />
-              REPLACE:
-            </span>
-            <span className="text-[11px] font-mono text-main truncate font-medium">
-              {replacementHabit.title}
-            </span>
-          </div>
-          {isReplacementCompleted ? (
-            <span
-              className="px-2 py-0.5 text-[10px] font-mono font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 inline-flex items-center gap-1 select-none"
-              title="Replacement habit completed today"
-            >
-              <Check className="w-3 h-3 stroke-[2.5]" />
-              DONE
-            </span>
-          ) : (
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                onToggle(replacementHabit.id, dateStr, true, replacementHabit.target_value || 1);
+                setIsUrgeSurferOpen(true);
               }}
-              className="px-2 py-0.5 text-[10px] font-mono font-bold bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 transition-colors cursor-pointer"
-              title="Log replacement habit completed today"
+              className="btn-secondary min-h-[40px] sm:min-h-[34px] px-3 py-1.5 text-xs"
             >
-              DO NOW (+30 XP)
+              <Wind className="w-3.5 h-3.5 text-accent" aria-hidden="true" />
+              <span>Pause &amp; surf urge</span>
             </button>
-          )}
+
+            {replacementHabit && (
+              <div className="flex flex-wrap items-center gap-2 text-xs text-sub">
+                <span>
+                  Replace with:{' '}
+                  <span className="font-medium text-main">{replacementHabit.title}</span>
+                </span>
+                {isReplacementCompleted ? (
+                  <span className="inline-flex items-center gap-1 rounded-[4px] bg-positive-soft px-2 py-0.5 font-medium text-positive">
+                    <Check className="w-3 h-3" aria-hidden="true" />
+                    <span>Done</span>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggle(
+                        replacementHabit.id,
+                        dateStr,
+                        true,
+                        replacementHabit.target_value || 1
+                      );
+                    }}
+                    className="min-h-[40px] sm:min-h-[34px] px-2.5 rounded-[8px] border border-main bg-positive-soft text-positive text-xs font-medium hover:opacity-90 transition-opacity"
+                  >
+                    Log replacement
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       )}
 
-      {/* ACT Urge Surfer Acute Craving Modal */}
+      {/* ACT Urge Surfer Modal */}
       {isUrgeSurferOpen && (
         <UrgeSurferModal
           isOpen={isUrgeSurferOpen}
