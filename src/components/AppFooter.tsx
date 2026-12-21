@@ -9,26 +9,27 @@ interface AppFooterProps {
 
 export function AppFooter({ onOpenShortcutsModal }: AppFooterProps) {
   return (
-    <footer className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6 pt-12 pb-4 border-t border-subtle/40 mt-12 flex flex-col sm:flex-row items-center justify-between gap-3 text-[11px] font-mono text-sub select-none">
+    <footer className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6 pt-6 pb-8 mt-10 border-t border-subtle flex flex-col sm:flex-row items-center justify-between gap-3 text-sm text-muted">
       <div className="flex items-center gap-2">
-        <span>ZENITH // SWISS HABIT SYSTEM</span>
-        <span>•</span>
-        <span>LOCAL-FIRST VAULT</span>
+        <span className="font-serif text-main font-medium">Zenith</span>
+        <span aria-hidden="true" className="text-border-strong">/</span>
+        <span className="text-xs text-muted">Daily habit ledger</span>
       </div>
-      <div className="flex items-center gap-4">
+      <div className="flex items-center gap-1 sm:gap-3">
         <button
+          type="button"
           onClick={onOpenShortcutsModal}
-          className="hover:text-main transition-colors uppercase cursor-pointer"
+          className="inline-flex items-center min-h-[44px] sm:min-h-[36px] px-2.5 rounded-[8px] text-xs font-medium text-sub hover:text-main hover:bg-subtle transition-colors"
         >
-          [?] Shortcuts
+          Shortcuts
         </button>
         <a
           href="https://github.com/manuja-me/habit-tracker"
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex items-center gap-1.5 hover:text-main transition-colors uppercase cursor-pointer"
+          className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[36px] px-2.5 rounded-[8px] text-xs font-medium text-sub hover:text-main hover:bg-subtle transition-colors"
         >
-          <GithubIcon className="w-3.5 h-3.5" />
+          <GithubIcon className="w-3.5 h-3.5" aria-hidden="true" />
           <span>GitHub</span>
         </a>
       </div>

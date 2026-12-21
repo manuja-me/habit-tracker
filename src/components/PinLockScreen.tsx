@@ -1,10 +1,11 @@
 'use client';
 
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useId, useSyncExternalStore } from 'react';
 import { verifyPinAction, reactivateAccountAction, lockSessionAction, changePinAction, type SessionUser } from '../lib/server/auth';
-import { Lock, ShieldAlert, Delete, Clock, ShieldCheck, X } from 'lucide-react';
+import { AlertCircle, Delete, Clock, X, Sun, Moon, Loader2 } from 'lucide-react';
 import { ReactivationModal } from './ReactivationModal';
 import { ZenithLogo } from './ui/ZenithLogo';
+import { useTheme } from '../lib/theme';
 
 interface PinLockScreenProps {
   onUnlock: (user?: SessionUser) => void;
@@ -12,7 +13,23 @@ interface PinLockScreenProps {
   className?: string;
 }
 
+const emptySubscribe = () => () => {};
+
+function useIsHydrated() {
+  return useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  );
+}
+
 export function PinLockScreen({ onUnlock, onCancel, className }: PinLockScreenProps) {
+  const { theme, toggleTheme } = useTheme();
+  const isHydrated = useIsHydrated();
+  const pinInputId = useId();
+  const titleId = useId();
+  const descId = useId();
+
   const [pin, setPin] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [lockoutSeconds, setLockoutSeconds] = useState<number | null>(null);
@@ -27,6 +44,7 @@ export function PinLockScreen({ onUnlock, onCancel, className }: PinLockScreenPr
   const [isReactivating, setIsReactivating] = useState<boolean>(false);
 
   const containerRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const authenticatedUserRef = useRef<SessionUser | undefined>(undefined);
   const pinRef = useRef(pin);
   const isVerifyingRef = useRef(isVerifying);
@@ -44,12 +62,10 @@ export function PinLockScreen({ onUnlock, onCancel, className }: PinLockScreenPr
     pendingNewPinRef.current = pendingNewPin;
   }, [pin, isVerifying, lockoutSeconds, reactivationInfo, legacyPinToUpgrade, pendingNewPin]);
 
-  // Auto focus container on mount so key events work instantly without clicking
   useEffect(() => {
     containerRef.current?.focus();
   }, []);
 
-  // Lockout countdown timer
   useEffect(() => {
     if (lockoutSeconds !== null && lockoutSeconds > 0) {
       const timer = setInterval(() => {
@@ -72,7 +88,7 @@ export function PinLockScreen({ onUnlock, onCancel, className }: PinLockScreenPr
       if (res.success) {
         onUnlock(authenticatedUserRef.current);
       } else {
-        setErrorMsg(res.error || 'FAILED TO UPGRADE PIN');
+        setErrorMsg(res.error || 'Could not update your PIN. Please try again.');
         pendingNewPinRef.current = null;
         setPendingNewPin(null);
         pinRef.current = '';
@@ -80,7 +96,7 @@ export function PinLockScreen({ onUnlock, onCancel, className }: PinLockScreenPr
       }
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
-      setErrorMsg(message || 'FAILED TO UPGRADE PIN');
+      setErrorMsg(message || 'Could not update your PIN. Please try again.');
       pendingNewPinRef.current = null;
       setPendingNewPin(null);
       pinRef.current = '';
@@ -125,7 +141,7 @@ export function PinLockScreen({ onUnlock, onCancel, className }: PinLockScreenPr
         }
         onUnlock(result.user);
       } else {
-        setErrorMsg(result.error || 'INVALID PIN // ACCESS DENIED');
+        setErrorMsg(result.error || 'Incorrect PIN. Please try again.');
         if (result.waitSeconds) {
           setLockoutSeconds(result.waitSeconds);
           lockoutSecondsRef.current = result.waitSeconds;
@@ -136,7 +152,7 @@ export function PinLockScreen({ onUnlock, onCancel, className }: PinLockScreenPr
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
       console.error('verifyPinAction client exception:', message);
-      setErrorMsg(message ? `SERVER ERROR: ${message}` : 'SERVER VERIFICATION FAILED');
+      setErrorMsg(message ? `Verification failed: ${message}` : 'Could not verify your PIN. Please try again.');
       pinRef.current = '';
       setPin('');
     } finally {
@@ -156,14 +172,14 @@ export function PinLockScreen({ onUnlock, onCancel, className }: PinLockScreenPr
         setPin('');
         onUnlock(res.user || authenticatedUserRef.current);
       } else {
-        setErrorMsg(res.error || 'Failed to reactivate account.');
+        setErrorMsg(res.error || 'Could not reactivate your account.');
         setReactivationInfo(null);
         pinRef.current = '';
         setPin('');
       }
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
-      setErrorMsg(message || 'Error occurred during account reactivation.');
+      setErrorMsg(message || 'Could not reactivate your account.');
       setReactivationInfo(null);
       pinRef.current = '';
       setPin('');
@@ -180,39 +196,43 @@ export function PinLockScreen({ onUnlock, onCancel, className }: PinLockScreenPr
       const previousUser = authenticatedUserRef.current;
       if (previousUser) await lockSessionAction(previousUser.userId);
     } catch {}
-    setErrorMsg('ACCOUNT REMAINS DEACTIVATED // Countdown continues.');
+    setErrorMsg('Your account remains deactivated.');
   };
+
+  const applyPinValue = useCallback((nextPin: string) => {
+    pinRef.current = nextPin;
+    setPin(nextPin);
+    if (nextPin.length === 6) {
+      if (legacyPinRef.current) {
+        if (!pendingNewPinRef.current) {
+          pendingNewPinRef.current = nextPin;
+          setPendingNewPin(nextPin);
+          pinRef.current = '';
+          setPin('');
+          setErrorMsg(null);
+        } else if (pendingNewPinRef.current === nextPin) {
+          void submitPinUpgrade(legacyPinRef.current, nextPin);
+        } else {
+          setErrorMsg('PINs do not match. Enter your new 6-digit PIN again.');
+          pendingNewPinRef.current = null;
+          setPendingNewPin(null);
+          pinRef.current = '';
+          setPin('');
+        }
+      } else {
+        void verifyAndSubmit(nextPin);
+      }
+    }
+  }, [verifyAndSubmit, submitPinUpgrade]);
 
   const handleDigitPress = useCallback((digit: string) => {
     if (lockoutSecondsRef.current !== null || isVerifyingRef.current) return;
     const currentPin = pinRef.current;
     if (currentPin.length < 6) {
-      const nextPin = currentPin + digit;
-      pinRef.current = nextPin;
-      setPin(nextPin);
-      if (nextPin.length === 6) {
-        if (legacyPinRef.current) {
-          if (!pendingNewPinRef.current) {
-            pendingNewPinRef.current = nextPin;
-            setPendingNewPin(nextPin);
-            pinRef.current = '';
-            setPin('');
-            setErrorMsg(null);
-          } else if (pendingNewPinRef.current === nextPin) {
-            submitPinUpgrade(legacyPinRef.current, nextPin);
-          } else {
-            setErrorMsg('PINS DO NOT MATCH // Enter new 6-digit PIN again.');
-            pendingNewPinRef.current = null;
-            setPendingNewPin(null);
-            pinRef.current = '';
-            setPin('');
-          }
-        } else {
-          verifyAndSubmit(nextPin);
-        }
-      }
+      setErrorMsg(null);
+      applyPinValue(currentPin + digit);
     }
-  }, [verifyAndSubmit, submitPinUpgrade]);
+  }, [applyPinValue]);
 
   const handleBackspace = useCallback(() => {
     if (lockoutSecondsRef.current !== null || isVerifyingRef.current) return;
@@ -229,7 +249,6 @@ export function PinLockScreen({ onUnlock, onCancel, className }: PinLockScreenPr
     setErrorMsg(null);
   }, []);
 
-  // Global window listener: allows immediate typing anywhere on the page without clicking
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.altKey || e.metaKey) return;
@@ -241,12 +260,35 @@ export function PinLockScreen({ onUnlock, onCancel, className }: PinLockScreenPr
         return;
       }
 
+      if (e.target === inputRef.current) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          if (pinRef.current) {
+            handleClear();
+          } else if (onCancel) {
+            onCancel();
+          }
+        } else if (
+          e.key === 'Enter' &&
+          !legacyPinRef.current &&
+          (pinRef.current.length === 4 || pinRef.current.length === 6)
+        ) {
+          e.preventDefault();
+          void verifyAndSubmit(pinRef.current);
+        }
+        return;
+      }
+
       if (e.key >= '0' && e.key <= '9') {
         e.preventDefault();
         handleDigitPress(e.key);
-      } else if (e.key === 'Enter' && !legacyPinRef.current && (pinRef.current.length === 4 || pinRef.current.length === 6)) {
+      } else if (
+        e.key === 'Enter' &&
+        !legacyPinRef.current &&
+        (pinRef.current.length === 4 || pinRef.current.length === 6)
+      ) {
         e.preventDefault();
-        verifyAndSubmit(pinRef.current);
+        void verifyAndSubmit(pinRef.current);
       } else if (e.key === 'Backspace') {
         e.preventDefault();
         handleBackspace();
@@ -271,101 +313,180 @@ export function PinLockScreen({ onUnlock, onCancel, className }: PinLockScreenPr
       e.preventDefault();
       pinRef.current = text;
       setPin(text);
-      verifyAndSubmit(text);
+      void verifyAndSubmit(text);
     }
   };
+
+  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (lockoutSecondsRef.current !== null || isVerifyingRef.current) return;
+    const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
+    setErrorMsg(null);
+    applyPinValue(digits);
+  };
+
+  const formatLockout = (seconds: number) => {
+    if (seconds >= 3600) {
+      return `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`;
+    }
+    if (seconds >= 60) {
+      return `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, '0')}s`;
+    }
+    return `${seconds}s`;
+  };
+
+  const isOverlay = Boolean(className);
+  const currentThemeIsDark = isHydrated && theme === 'dark';
+
+  const headingText = legacyPinToUpgrade
+    ? pendingNewPin
+      ? 'Confirm new PIN'
+      : 'Update your PIN'
+    : 'Unlock Zenith';
+
+  const subtitleText = legacyPinToUpgrade
+    ? pendingNewPin
+      ? 'Re-enter your new 6-digit PIN to save and unlock.'
+      : 'Your 4-digit PIN is verified. Choose a new 6-digit PIN to upgrade your account.'
+    : 'Enter your 6-digit PIN to unlock Zenith.';
+
+  const labelText = legacyPinToUpgrade
+    ? pendingNewPin
+      ? 'Confirm 6-digit PIN'
+      : 'New 6-digit PIN'
+    : '6-digit PIN';
 
   return (
     <div
       ref={containerRef}
-      tabIndex={0}
+      tabIndex={-1}
       onPaste={handlePaste}
-      className={className || "min-h-screen bg-main text-main flex flex-col items-center justify-center p-3.5 sm:p-6 font-mono select-none outline-none focus:outline-none"}
+      className={
+        className ||
+        'relative min-h-[100dvh] w-full bg-main text-main flex flex-col items-center justify-center px-4 py-10 sm:p-6'
+      }
+      style={isOverlay ? { backgroundColor: 'var(--scrim)' } : undefined}
+      role={isOverlay ? 'dialog' : undefined}
+      aria-modal={isOverlay ? true : undefined}
+      aria-labelledby={isOverlay ? titleId : undefined}
+      aria-describedby={isOverlay ? descId : undefined}
     >
-      <div className="w-full max-w-[360px] sm:max-w-[400px] bg-card border-2 border-main p-6 sm:p-8 shadow-2xl space-y-6 animate-in fade-in zoom-in-95 duration-150">
-        {/* Swiss Masthead */}
-        <div className="border-b border-subtle pb-4 space-y-2">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <ZenithLogo className="w-8 h-8 flex-shrink-0" />
-              <div>
-                <div className="flex items-center gap-1.5">
-                  <span className="text-[11px] font-mono font-bold text-[#FF3B30]">00 //</span>
-                  <h1 className="text-base sm:text-lg font-black font-sans uppercase tracking-tight text-main">
-                    {legacyPinToUpgrade ? 'PIN MIGRATION' : 'ZENITH GATE'}
-                  </h1>
-                </div>
-                <div className="text-[9px] font-mono tracking-widest text-sub uppercase">
-                  {legacyPinToUpgrade
-                    ? pendingNewPin
-                      ? 'STEP 2 OF 2 // CONFIRM 6-DIGIT PIN'
-                      : 'STEP 1 OF 2 // SET NEW 6-DIGIT PIN'
-                    : 'AUTHENTICATION PROTOCOL'}
-                </div>
-              </div>
-            </div>
+      {!isOverlay && (
+        <div className="absolute top-4 right-4 sm:top-6 sm:right-6">
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label={currentThemeIsDark ? 'Switch to light theme' : 'Switch to dark theme'}
+            aria-pressed={currentThemeIsDark}
+            className="flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-[8px] border border-main bg-card text-sub hover:text-main hover:bg-subtle transition-colors"
+          >
+            {currentThemeIsDark ? (
+              <Sun className="w-[18px] h-[18px]" aria-hidden="true" />
+            ) : (
+              <Moon className="w-[18px] h-[18px]" aria-hidden="true" />
+            )}
+          </button>
+        </div>
+      )}
 
-            <div className="flex items-center gap-1.5">
-              <div className="flex items-center gap-1 text-[10px] font-mono font-bold text-[#FF3B30] border border-[#FF3B30] px-2 py-0.5 bg-[#FF3B30]/10">
-                <Lock className="w-3 h-3" />
-                <span>{legacyPinToUpgrade ? 'UPGRADE' : 'SECURED'}</span>
-              </div>
-              {onCancel && (
-                <button
-                  type="button"
-                  onClick={onCancel}
-                  aria-label="Close"
-                  className="w-6 h-6 flex items-center justify-center text-sub hover:text-main hover:bg-subtle cursor-pointer transition-colors"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              )}
+      <div
+        className={`w-full max-w-[380px] bg-card border border-main rounded-[12px] p-6 sm:p-8 space-y-6 ${
+          isOverlay ? 'shadow-dialog dialog-panel-in' : ''
+        }`}
+      >
+        <div className="border-b border-subtle pb-5 space-y-3">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <ZenithLogo className="w-7 h-7 flex-shrink-0" />
+              <span className="font-sans text-sm font-semibold text-sub">
+                Zenith
+              </span>
             </div>
+            {onCancel && (
+              <button
+                type="button"
+                onClick={onCancel}
+                aria-label="Close"
+                className="-mr-2 -mt-2 flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-[8px] text-sub hover:text-main hover:bg-subtle transition-colors"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            )}
           </div>
-          <p className="text-xs font-mono text-sub pt-1 leading-tight">
-            {legacyPinToUpgrade
-              ? pendingNewPin
-                ? 'Re-enter your new 6-digit PIN to save Scrypt upgrade and unlock.'
-                : '4-digit PIN verified. Enter a new 6-digit PIN to upgrade your account.'
-              : 'Enter 6-digit protocol PIN to unlock your personal workspace.'}
-          </p>
+
+          <div className="space-y-1">
+            <h1
+              id={titleId}
+              className="font-serif text-[26px] sm:text-[28px] font-medium tracking-[-0.025em] leading-[1.15] text-main"
+            >
+              {headingText}
+            </h1>
+            <p id={descId} className="text-sm text-sub leading-[1.45]">
+              {subtitleText}
+            </p>
+          </div>
         </div>
 
-        {/* PIN Digits Display (Swiss Modular 6-Slot Grid) */}
         <div className="space-y-3">
-          <div className="grid grid-cols-6 gap-1.5 sm:gap-2 py-1">
-            {[0, 1, 2, 3, 4, 5].map((index) => {
-              const isFilled = pin.length > index;
-              return (
-                <div
-                  key={index}
-                  className={`h-13 sm:h-14 rounded-none flex items-center justify-center border-2 transition-all duration-100 ${
-                    errorMsg
-                      ? 'border-[#FF3B30] bg-[#FF3B30]/10 text-[#FF3B30]'
-                      : isFilled
-                      ? 'border-[#FF3B30] bg-subtle text-main shadow-xs'
-                      : 'border-main bg-input text-sub'
-                  }`}
-                >
-                  {isFilled ? (
-                    <span className="w-3 h-3 rounded-none bg-[#FF3B30] shadow-xs" />
-                  ) : (
-                    <span className="text-[11px] font-mono text-muted-custom font-bold">
-                      {`0${index + 1}`}
+          <div className="relative">
+            <label
+              htmlFor={pinInputId}
+              className="block space-y-2.5 cursor-text"
+            >
+              <span className="block text-sm font-medium text-sub">
+                {labelText}
+              </span>
+
+              <span className="grid grid-cols-6 gap-2" aria-hidden="true">
+                {[0, 1, 2, 3, 4, 5].map((index) => {
+                  const isFilled = pin.length > index;
+                  const isCurrent = pin.length === index && lockoutSeconds === null && !isVerifying;
+                  return (
+                    <span
+                      key={index}
+                      className={`h-12 sm:h-14 rounded-[8px] flex items-center justify-center border transition-colors ${
+                        errorMsg
+                          ? 'border-destructive bg-destructive-soft'
+                          : isFilled
+                          ? 'border-accent bg-subtle'
+                          : isCurrent
+                          ? 'border-strong bg-input'
+                          : 'border-main bg-input'
+                      }`}
+                    >
+                      {isFilled ? (
+                        <span className="text-xl leading-none text-accent select-none">
+                          &bull;
+                        </span>
+                      ) : null}
                     </span>
-                  )}
-                </div>
-              );
-            })}
+                  );
+                })}
+              </span>
+            </label>
+
+            <input
+              ref={inputRef}
+              id={pinInputId}
+              type="password"
+              inputMode="numeric"
+              autoComplete="current-password"
+              maxLength={6}
+              disabled={lockoutSeconds !== null || isVerifying}
+              value={pin}
+              onChange={handleInputChange}
+              aria-invalid={Boolean(errorMsg)}
+              aria-describedby={errorMsg ? `${pinInputId}-error` : undefined}
+              className="sr-only"
+            />
           </div>
 
           {!legacyPinToUpgrade && pin.length === 4 && !isVerifying && lockoutSeconds === null && (
             <button
               type="button"
-              onClick={() => verifyAndSubmit(pin)}
-              className="w-full py-1.5 px-2.5 bg-subtle hover:bg-[#FF3B30]/15 border border-main hover:border-[#FF3B30] text-[10px] font-mono font-bold uppercase tracking-wider text-sub hover:text-[#FF3B30] transition-colors cursor-pointer"
+              onClick={() => void verifyAndSubmit(pin)}
+              className="btn-secondary w-full min-h-[44px] text-xs"
             >
-              USING LEGACY 4-DIGIT PIN? PRESS ENTER [↵] TO UNLOCK
+              Unlock with 4-digit PIN
             </button>
           )}
 
@@ -373,50 +494,56 @@ export function PinLockScreen({ onUnlock, onCancel, className }: PinLockScreenPr
             <button
               type="button"
               onClick={() => onUnlock(authenticatedUserRef.current)}
-              className="w-full py-1.5 px-2.5 bg-subtle hover:bg-input border border-subtle text-[10px] font-mono font-bold uppercase tracking-wider text-sub hover:text-main transition-colors cursor-pointer"
+              className="btn-ghost w-full min-h-[44px] text-xs"
             >
-              SKIP FOR NOW // UPGRADE LATER IN SETTINGS →
+              Skip for now and upgrade later in Settings
             </button>
           )}
 
-          {/* Feedback & Status Indicators */}
           {errorMsg && (
-            <div className="p-2.5 bg-[#FF3B30]/10 border border-[#FF3B30] text-[#FF3B30] text-xs font-mono font-bold text-center flex items-center justify-center gap-1.5 animate-in fade-in">
-              <ShieldAlert className="w-4 h-4 flex-shrink-0" />
+            <div
+              id={`${pinInputId}-error`}
+              role="alert"
+              className="p-3 rounded-[8px] bg-destructive-soft border border-destructive/30 text-destructive text-sm flex items-start gap-2"
+            >
+              <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" aria-hidden="true" />
               <span>{errorMsg}</span>
             </div>
           )}
 
           {lockoutSeconds !== null && (
-            <div className="p-2.5 bg-amber-500/10 border border-amber-500 text-amber-500 text-xs font-mono font-bold text-center flex items-center justify-center gap-1.5 animate-in fade-in">
-              <Clock className="w-4 h-4 flex-shrink-0 animate-pulse" />
-              <span>
-                LOCKOUT ACTIVE // {lockoutSeconds >= 3600
-                  ? `${Math.floor(lockoutSeconds / 3600)}h ${Math.floor((lockoutSeconds % 3600) / 60)}m`
-                  : lockoutSeconds >= 60
-                  ? `${Math.floor(lockoutSeconds / 60)}m ${String(lockoutSeconds % 60).padStart(2, '0')}s`
-                  : `${lockoutSeconds}s`} REMAINING
+            <div
+              role="status"
+              aria-live="polite"
+              className="p-3 rounded-[8px] bg-subtle border border-main text-sub text-sm flex items-center justify-center gap-2"
+            >
+              <Clock className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+              <span className="tabular-nums">
+                Too many attempts. Try again in {formatLockout(lockoutSeconds)}.
               </span>
             </div>
           )}
 
           {isVerifying && (
-            <div className="p-2.5 bg-subtle border border-main text-xs font-mono font-bold text-center flex items-center justify-center gap-2 text-main">
-              <div className="w-3.5 h-3.5 border-2 border-[#FF3B30] border-t-transparent animate-spin" />
-              <span>AUTHENTICATING PROTOCOL...</span>
+            <div
+              role="status"
+              aria-live="polite"
+              className="p-3 rounded-[8px] bg-subtle border border-subtle text-sm text-sub flex items-center justify-center gap-2"
+            >
+              <Loader2 className="w-4 h-4 animate-spin text-accent" aria-hidden="true" />
+              <span>Checking PIN...</span>
             </div>
           )}
         </div>
 
-        {/* Numeric Keypad (High Contrast Swiss Keypad) */}
-        <div className="grid grid-cols-3 gap-2 sm:gap-2.5 pt-1">
+        <div className="grid grid-cols-3 gap-2 pt-1" role="group" aria-label="PIN keypad">
           {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => (
             <button
               key={digit}
               type="button"
               disabled={lockoutSeconds !== null || isVerifying}
               onClick={() => handleDigitPress(digit)}
-              className="h-14 sm:h-16 rounded-none bg-input hover:bg-subtle active:bg-[#FF3B30] active:text-white border border-main hover:border-[#FF3B30] text-xl sm:text-2xl font-black font-sans text-main transition-all active:scale-[0.96] cursor-pointer flex items-center justify-center disabled:opacity-30 touch-manipulation select-none shadow-xs"
+              className="h-14 min-h-[52px] rounded-[8px] bg-input hover:bg-subtle active:bg-accent-soft border border-main hover:border-strong text-xl font-medium tabular-nums text-main transition-colors disabled:opacity-40 touch-manipulation select-none flex items-center justify-center"
             >
               {digit}
             </button>
@@ -425,15 +552,15 @@ export function PinLockScreen({ onUnlock, onCancel, className }: PinLockScreenPr
             type="button"
             disabled={lockoutSeconds !== null || isVerifying}
             onClick={handleClear}
-            className="h-14 sm:h-16 rounded-none bg-input hover:bg-subtle active:bg-neutral-800 border border-main text-xs font-mono font-black tracking-wider text-sub hover:text-main transition-all active:scale-[0.96] cursor-pointer flex items-center justify-center disabled:opacity-30 touch-manipulation select-none"
+            className="h-14 min-h-[52px] rounded-[8px] bg-input hover:bg-subtle border border-main hover:border-strong text-sm font-medium text-sub hover:text-main transition-colors disabled:opacity-40 touch-manipulation select-none flex items-center justify-center"
           >
-            CLEAR
+            Clear
           </button>
           <button
             type="button"
             disabled={lockoutSeconds !== null || isVerifying}
             onClick={() => handleDigitPress('0')}
-            className="h-14 sm:h-16 rounded-none bg-input hover:bg-subtle active:bg-[#FF3B30] active:text-white border border-main hover:border-[#FF3B30] text-xl sm:text-2xl font-black font-sans text-main transition-all active:scale-[0.96] cursor-pointer flex items-center justify-center disabled:opacity-30 touch-manipulation select-none shadow-xs"
+            className="h-14 min-h-[52px] rounded-[8px] bg-input hover:bg-subtle active:bg-accent-soft border border-main hover:border-strong text-xl font-medium tabular-nums text-main transition-colors disabled:opacity-40 touch-manipulation select-none flex items-center justify-center"
           >
             0
           </button>
@@ -441,22 +568,11 @@ export function PinLockScreen({ onUnlock, onCancel, className }: PinLockScreenPr
             type="button"
             disabled={lockoutSeconds !== null || isVerifying}
             onClick={handleBackspace}
-            className="h-14 sm:h-16 rounded-none bg-input hover:bg-subtle active:bg-[#FF3B30]/20 border border-main text-sub hover:text-[#FF3B30] transition-all active:scale-[0.96] cursor-pointer flex items-center justify-center disabled:opacity-30 touch-manipulation select-none"
-            title="Backspace"
             aria-label="Backspace"
+            className="h-14 min-h-[52px] rounded-[8px] bg-input hover:bg-subtle border border-main hover:border-strong text-sub hover:text-main transition-colors disabled:opacity-40 touch-manipulation select-none flex items-center justify-center"
           >
-            <Delete className="w-5 h-5 sm:w-6 sm:h-6" />
+            <Delete className="w-5 h-5" aria-hidden="true" />
           </button>
-        </div>
-
-        {/* Telemetry & Keyboard Hint */}
-        <div className="pt-3 border-t border-subtle flex items-center justify-between text-[10px] font-mono text-sub">
-          <span className="flex items-center gap-1">
-            <ShieldCheck className="w-3 h-3 text-[#FF3B30]" /> SCRYPT-64 // DB GUARD
-          </span>
-          <span className="uppercase tracking-widest text-muted-custom">
-            KEYBOARD READY [0-9]
-          </span>
         </div>
       </div>
 
