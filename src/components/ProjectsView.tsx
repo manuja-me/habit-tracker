@@ -1,20 +1,27 @@
 'use client';
 
-import React, { useEffect, useState, useRef, createContext, useContext } from 'react';
+import React, { useCallback, useContext, useEffect, useId, useRef, useState, createContext } from 'react';
 import {
   Plus,
   Trash2,
-  Play,
-  Pause,
   X,
   Building2,
   User,
   ChevronDown,
+  ChevronRight,
   Check,
   Settings,
   Pencil,
+  RotateCcw,
 } from 'lucide-react';
-import { OWNER_USER_ID, Project, ProjectGroup, ProjectGroupKind, ProjectStatus, ProjectTask } from '../lib/types';
+import {
+  OWNER_USER_ID,
+  Project,
+  ProjectGroup,
+  ProjectGroupKind,
+  ProjectStatus,
+  ProjectTask,
+} from '../lib/types';
 import { generateId } from '../lib/utils/storage';
 import { COLOR_PALETTES } from '../lib/utils/icons';
 import {
@@ -24,9 +31,11 @@ import {
   saveProjectGroupAction,
   deleteProjectGroupAction,
 } from '../lib/server/actions';
+import { ModalShell } from './ui/ModalShell';
 
 const LOCAL_KEY = 'zenith_projects_v1';
-const getProjectsStorageKey = (uid?: string) => uid ? `zenith_projects_v1_${uid}` : LOCAL_KEY;
+const getProjectsStorageKey = (uid?: string) => (uid ? `zenith_projects_v1_${uid}` : LOCAL_KEY);
+const DEFAULT_GROUP_COLOR = COLOR_PALETTES[0]?.hex || '#FE8019';
 
 const SessionExpiredContext = createContext<(() => void) | undefined>(undefined);
 
@@ -40,9 +49,29 @@ function isAuthError(err?: string | null): boolean {
   );
 }
 
+function getSwatchCheckColor(hex: string): string {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return '#161513';
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return luminance > 0.58 ? '#161513' : '#FAF8F4';
+}
+
 type Result = { success: boolean; error?: string };
 type ProjectEdit = (project: Project) => Project;
 type GroupChanges = Partial<Pick<ProjectGroup, 'name' | 'color'>>;
+type FilterTab = 'all' | 'active' | 'planned';
+
+type PendingDelete =
+  | { type: 'project'; project: Project }
+  | { type: 'group'; group: ProjectGroup; projectCount: number }
+  | null;
+
+type ProjectBoard = { projects: Project[]; groups: ProjectGroup[] };
+type BoardEdit = (board: ProjectBoard) => ProjectBoard;
+const boardWrites = new Map<string, Promise<void>>();
 
 function AddForm({
   onAdd,
@@ -60,11 +89,18 @@ function AddForm({
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (pending) return;
-    const input = event.currentTarget.elements.namedItem('name') as HTMLInputElement;
+    const input = event.currentTarget.elements.namedItem('name') as HTMLInputElement | null;
+    if (!input) return;
+    const trimmed = input.value.trim();
+    if (!trimmed) {
+      setError('Enter a name first.');
+      input.focus();
+      return;
+    }
     setPending(true);
     setError('');
     try {
-      const result = await onAdd(input.value.trim());
+      const result = await onAdd(trimmed);
       if (result.success) input.value = '';
       else setError(result.error || 'Could not save. Try again.');
     } catch {
@@ -76,64 +112,88 @@ function AddForm({
   };
 
   return (
-    <form onSubmit={submit}>
+    <form onSubmit={submit} noValidate>
       <fieldset disabled={pending} aria-busy={pending} className={className}>
         {children}
       </fieldset>
-      {error && (
-        <div role="alert" className="mt-1 text-xs text-[#FF3B30] flex items-center gap-2">
-          <span>{isAuthError(error) ? 'Session expired: Valid session required.' : error}</span>
-          {isAuthError(error) && onSessionExpired && (
+      {error ? (
+        <div role="alert" className="mt-2 flex flex-wrap items-center gap-2 text-xs text-destructive">
+          <span>{isAuthError(error) ? 'Session expired. Unlock to save changes.' : error}</span>
+          {isAuthError(error) && onSessionExpired ? (
             <button
               type="button"
               onClick={onSessionExpired}
-              className="underline font-bold hover:text-white cursor-pointer"
+              className="underline font-medium hover:text-main"
             >
-              Enter PIN
+              Unlock with PIN
             </button>
-          )}
+          ) : null}
         </div>
-      )}
+      ) : null}
     </form>
   );
 }
 
 function GroupIcon({
   kind,
-  className = 'w-3.5 h-3.5',
-  style,
+  className = 'h-3.5 w-3.5',
 }: {
   kind: ProjectGroupKind;
   className?: string;
-  style?: React.CSSProperties;
 }) {
-  return kind === 'org' ? <Building2 className={className} style={style} /> : <User className={className} style={style} />;
+  return kind === 'org' ? (
+    <Building2 className={className} aria-hidden="true" />
+  ) : (
+    <User className={className} aria-hidden="true" />
+  );
+}
+
+function GroupColorSwatch({ color, size = 'sm' }: { color: string; size?: 'sm' | 'xs' }) {
+  const dim = size === 'sm' ? 'h-2.5 w-2.5' : 'h-2 w-2';
+  return (
+    <span
+      aria-hidden="true"
+      className={`${dim} shrink-0 rounded-[3px] border border-black/15`}
+      style={{ backgroundColor: color }}
+    />
+  );
 }
 
 function TaskTitleEditor({
   task,
   onSave,
   onClose,
-  showCancel = false,
 }: {
   task: ProjectTask;
   onSave: (title: string) => Promise<Result>;
   onClose: () => void;
-  showCancel?: boolean;
 }) {
+  const inputId = useId();
+  const [value, setValue] = useState(task.title);
   const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
   const saving = useRef(false);
-  const save = async (form: HTMLFormElement) => {
+
+  const commit = async () => {
     if (saving.current) return;
-    const title = String(new FormData(form).get('title') ?? '').trim();
-    if (!title || title === task.title) {
+    const title = value.trim();
+    if (!title) {
+      setError('Task title cannot be empty.');
+      return;
+    }
+    if (title === task.title) {
       onClose();
       return;
     }
     saving.current = true;
     setPending(true);
+    setError('');
     try {
-      if ((await onSave(title)).success) onClose();
+      const res = await onSave(title);
+      if (res.success) onClose();
+      else setError(res.error || 'Could not save task.');
+    } catch {
+      setError('Could not save task.');
     } finally {
       saving.current = false;
       setPending(false);
@@ -142,13 +202,10 @@ function TaskTitleEditor({
 
   return (
     <form
-      className="flex-1 flex items-center gap-1.5"
+      className="flex-1 min-w-0 space-y-1.5"
       onSubmit={(e) => {
         e.preventDefault();
-        void save(e.currentTarget);
-      }}
-      onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget)) void save(e.currentTarget);
+        void commit();
       }}
       onKeyDown={(e) => {
         if (e.key === 'Escape' && !saving.current) {
@@ -157,136 +214,146 @@ function TaskTitleEditor({
         }
       }}
     >
-      <input
-        autoFocus
-        name="title"
-        aria-label="Edit subtask title"
-        defaultValue={task.title}
-        readOnly={pending}
-        maxLength={200}
-        placeholder="Subtask title..."
-        className="min-w-0 flex-1 h-6 px-1.5 bg-input border border-subtle text-xs font-mono text-main focus:outline-none focus:border-[#FF3B30]"
-      />
-      <button
-        type="submit"
-        disabled={pending}
-        aria-label={showCancel ? `Save subtask "${task.title}"` : `Save "${task.title}"`}
-        className="text-[#FF3B30] hover:text-main cursor-pointer p-0.5"
-      >
-        <Check className="w-3.5 h-3.5" />
-      </button>
-      {showCancel && (
-        <button
-          type="button"
-          disabled={pending}
-          onClick={onClose}
-          aria-label="Cancel editing"
-          className="text-sub hover:text-main cursor-pointer p-0.5"
-        >
-          <X className="w-3.5 h-3.5" />
-        </button>
-      )}
+      <label htmlFor={inputId} className="block text-xs font-medium text-sub">
+        Edit task
+      </label>
+      <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 min-w-0">
+        <input
+          id={inputId}
+          autoFocus
+          value={value}
+          onChange={(e) => {
+            setValue(e.target.value);
+            if (error) setError('');
+          }}
+          readOnly={pending}
+          maxLength={200}
+          className="input-editorial min-w-[160px] flex-1 py-2 text-sm"
+        />
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="submit"
+            disabled={pending}
+            aria-label={`Save task "${task.title}"`}
+            className="btn-primary min-h-[44px] sm:min-h-[36px] px-3 text-xs"
+          >
+            Save
+          </button>
+          <button
+            type="button"
+            disabled={pending}
+            onClick={onClose}
+            aria-label="Cancel editing"
+            className="btn-ghost min-h-[44px] sm:min-h-[36px] px-2.5 text-xs"
+          >
+            Cancel
+          </button>
+        </div>
+      </div>
+      {error ? (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      ) : null}
     </form>
   );
 }
 
-function CustomSelect({
-  value,
-  onChange,
-  options,
-  placeholder = 'Select...',
-  ariaLabel,
-  align = 'right',
+function GroupSelectOptions({ groups }: { groups: ProjectGroup[] }) {
+  const orgs = groups.filter((g) => g.kind === 'org');
+  const people = groups.filter((g) => g.kind === 'person');
+  return (
+    <>
+      <option value="">Unassigned</option>
+      {orgs.length > 0 ? (
+        <optgroup label="Organizations">
+          {orgs.map((g) => (
+            <option key={g.id} value={g.id}>
+              {g.name}
+            </option>
+          ))}
+        </optgroup>
+      ) : null}
+      {people.length > 0 ? (
+        <optgroup label="People">
+          {people.map((g) => (
+            <option key={g.id} value={g.id}>
+              {g.name}
+            </option>
+          ))}
+        </optgroup>
+      ) : null}
+    </>
+  );
+}
+
+function ConfirmDeleteModal({
+  target,
+  onClose,
+  onConfirm,
 }: {
-  value: string;
-  onChange: (val: string) => void;
-  options: { value: string; label: string; group?: string; icon?: React.ReactNode }[];
-  placeholder?: string;
-  ariaLabel?: string;
-  align?: 'left' | 'right';
+  target: PendingDelete;
+  onClose: () => void;
+  onConfirm: () => Promise<void>;
 }) {
-  const [isOpen, setIsOpen] = useState(false);
-  const containerRef = useRef<HTMLDivElement>(null);
+  const [pending, setPending] = useState(false);
 
-  useEffect(() => {
-    const handleOutsideClick = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setIsOpen(false);
-      }
-    };
-    if (isOpen) {
-      document.addEventListener('mousedown', handleOutsideClick);
+  const isProject = target?.type === 'project';
+  const title = isProject ? 'Delete project' : 'Delete group';
+  const description = target
+    ? target.type === 'project'
+      ? `Permanently delete "${target.project.title}" and all of its tasks and notes?`
+      : target.projectCount > 0
+        ? `Delete "${target.group.name}"? Its ${target.projectCount} ${target.projectCount === 1 ? 'project' : 'projects'} will become Unassigned.`
+        : `Delete "${target.group.name}" from your organizations and people list?`
+    : '';
+
+  const handleConfirm = async () => {
+    if (pending) return;
+    setPending(true);
+    try {
+      await onConfirm();
+      onClose();
+    } finally {
+      setPending(false);
     }
-    return () => document.removeEventListener('mousedown', handleOutsideClick);
-  }, [isOpen]);
-
-  const selectedOpt = options.find((o) => o.value === value);
-  const groups = Array.from(new Set(options.map((o) => o.group || '')));
+  };
 
   return (
-    <div ref={containerRef} className="relative inline-block text-left">
-      <button
-        type="button"
-        aria-label={ariaLabel}
-        onClick={() => setIsOpen((prev) => !prev)}
-        className="h-8 px-2.5 bg-input border border-main hover:border-neutral-400 text-xs font-mono text-main flex items-center justify-between gap-2 transition-colors cursor-pointer select-none"
-      >
-        <span className="truncate flex items-center gap-1.5 max-w-[130px] sm:max-w-[180px]">
-          {selectedOpt?.icon}
-          {selectedOpt ? selectedOpt.label : placeholder}
-        </span>
-        <ChevronDown
-          className={`w-3.5 h-3.5 text-sub transition-transform duration-150 ${
-            isOpen ? 'rotate-180 text-[#FF3B30]' : ''
-          }`}
-        />
-      </button>
-
-      {isOpen && (
-        <div
-          className={`absolute ${
-            align === 'right' ? 'right-0' : 'left-0'
-          } z-50 mt-1 min-w-[170px] max-w-[260px] bg-card border border-main shadow-2xl max-h-56 overflow-y-auto`}
-        >
-          {groups.map((group) => {
-            const groupOpts = options.filter((o) => (o.group || '') === group);
-            return (
-              <div key={group || 'default'}>
-                {group && (
-                  <div className="px-2.5 py-1 text-[10px] font-mono font-bold uppercase tracking-wider text-muted-custom bg-subtle/60 border-b border-subtle">
-                    {group}
-                  </div>
-                )}
-                {groupOpts.map((opt) => {
-                  const isSelected = opt.value === value;
-                  return (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      onClick={() => {
-                        onChange(opt.value);
-                        setIsOpen(false);
-                      }}
-                      className={`w-full text-left px-2.5 py-1.5 text-xs font-mono flex items-center justify-between gap-2 transition-colors cursor-pointer ${
-                        isSelected
-                          ? 'bg-[#FF3B30]/15 text-[#FF3B30] font-bold'
-                          : 'text-main hover:bg-subtle hover:text-main'
-                      }`}
-                    >
-                      <span className="truncate flex items-center gap-1.5">
-                        {opt.icon}
-                        {opt.label}
-                      </span>
-                      {isSelected && <Check className="w-3.5 h-3.5 text-[#FF3B30] shrink-0 stroke-[2.5]" />}
-                    </button>
-                  );
-                })}
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </div>
+    <ModalShell
+      isOpen={Boolean(target)}
+      onClose={pending ? () => {} : onClose}
+      title={title}
+      description={description}
+      maxWidth="sm"
+      footer={
+        <>
+          <button
+            type="button"
+            disabled={pending}
+            onClick={onClose}
+            className="btn-secondary min-h-[44px] sm:min-h-[40px]"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => void handleConfirm()}
+            className="inline-flex min-h-[44px] sm:min-h-[40px] items-center justify-center gap-2 rounded-[8px] bg-destructive px-4 py-2 text-sm font-medium transition-opacity hover:opacity-90 disabled:opacity-50"
+          >
+            <Trash2 className="h-4 w-4" aria-hidden="true" />
+            {pending ? 'Deleting...' : isProject ? 'Delete project' : 'Delete group'}
+          </button>
+        </>
+      }
+    >
+      <p className="text-sm text-sub leading-relaxed">
+        {isProject
+          ? 'This cannot be undone.'
+          : 'Projects stay intact and will simply move to Unassigned.'}
+      </p>
+    </ModalShell>
   );
 }
 
@@ -296,197 +363,227 @@ function ProjectSettingsModal({
   isOpen,
   onClose,
   onChange,
-  onDelete,
+  onRequestDelete,
 }: {
   project: Project;
   groups: ProjectGroup[];
   isOpen: boolean;
   onClose: () => void;
   onChange: (edit: ProjectEdit) => Promise<Result>;
-  onDelete: () => void;
+  onRequestDelete: () => void;
 }) {
+  const titleId = useId();
+  const groupId = useId();
+  const statusId = useId();
+  const notesId = useId();
+  const newTaskId = useId();
+
+  const [titleDraft, setTitleDraft] = useState(project.title);
+  const [notesDraft, setNotesDraft] = useState(project.notes);
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
 
-  if (!isOpen) return null;
+  const flushDetails = useCallback(() => {
+    const cleanTitle = titleDraft.trim();
+    const titleChanged = Boolean(cleanTitle && cleanTitle !== project.title);
+    const notesChanged = notesDraft !== project.notes;
+    if (titleChanged || notesChanged) {
+      void onChange((current) => ({
+        ...current,
+        title: titleChanged ? cleanTitle : current.title,
+        notes: notesChanged ? notesDraft : current.notes,
+      }));
+    }
+  }, [titleDraft, notesDraft, project.title, project.notes, onChange]);
 
-  const isActive = project.status === 'active';
-  const ownerOptions = [
-    { value: '', label: 'Unassigned' },
-    ...groups.map((g) => ({
-      value: g.id,
-      label: g.name,
-      group: g.kind === 'org' ? 'Organizations' : 'People',
-      icon: <GroupIcon kind={g.kind} className="w-3 h-3 text-sub" />,
-    })),
-  ];
+  const handleClose = () => {
+    flushDetails();
+    onClose();
+  };
 
   const handleAddSubtask = (title: string) => {
-    const task = { id: generateId(), title, done: false };
+    const task: ProjectTask = { id: generateId(), title, done: false };
     return onChange((current) => ({ ...current, tasks: [...current.tasks, task] }));
   };
 
   const handleRemoveSubtask = (taskId: string) => {
     if (editingTaskId === taskId) setEditingTaskId(null);
-    onChange((current) => ({
+    void onChange((current) => ({
       ...current,
       tasks: current.tasks.filter((t) => t.id !== taskId),
     }));
   };
 
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/70 backdrop-blur-xs animate-in fade-in duration-100 font-mono"
-      onClick={onClose}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Project settings"
-        className="w-full max-w-lg bg-card border border-main p-4 sm:p-6 shadow-2xl space-y-5 overflow-y-auto max-h-[90vh]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Modal Header */}
-        <div className="flex items-center justify-between pb-3 border-b border-subtle">
-          <div>
-            <h2 className="text-xs sm:text-sm font-bold uppercase tracking-wider text-main">
-              PROJECT SETTINGS
-            </h2>
-            <p className="text-[11px] font-mono text-sub truncate mt-0.5 max-w-xs sm:max-w-md">
-              {project.title}
-            </p>
-          </div>
-          <button
-            onClick={onClose}
-            aria-label="Close"
-            className="w-8 h-8 flex items-center justify-center text-sub hover:text-main hover:bg-subtle cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+  const completedCount = project.tasks.filter((t) => t.done).length;
 
-        {/* 1. Project Title */}
+  return (
+    <ModalShell
+      isOpen={isOpen}
+      onClose={handleClose}
+      title="Edit project"
+      description={project.title}
+      maxWidth="lg"
+      footer={
+        <button
+          type="button"
+          onClick={handleClose}
+          className="btn-primary min-h-[44px] sm:min-h-[40px]"
+        >
+          Done
+        </button>
+      }
+    >
+      <div className="space-y-5">
         <div className="space-y-1.5">
-          <label className="text-xs font-bold uppercase tracking-wider text-sub block">
-            Project Title
+          <label htmlFor={titleId} className="block text-xs font-medium text-sub">
+            Project title
           </label>
           <input
-            defaultValue={project.title}
+            id={titleId}
+            value={titleDraft}
             maxLength={200}
-            onBlur={(e) => {
-              const title = e.target.value.trim();
-              if (title && title !== project.title) {
-                onChange((current) => ({ ...current, title }));
+            onChange={(e) => setTitleDraft(e.target.value)}
+            onBlur={() => {
+              const clean = titleDraft.trim();
+              if (!clean) {
+                setTitleDraft(project.title);
+                return;
+              }
+              if (clean !== project.title) {
+                void onChange((current) => ({ ...current, title: clean }));
               }
             }}
-            className="w-full h-9 px-3 bg-input border border-main text-xs font-mono text-main focus:outline-none focus:border-[#FF3B30]"
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                e.currentTarget.blur();
+              }
+            }}
+            className="input-editorial"
           />
         </div>
 
-        {/* 2. Belongs To (Organization / Person) & Status */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="space-y-1.5">
-            <label className="text-xs font-bold uppercase tracking-wider text-sub block">
-              Belongs To (Org / Person)
+            <label htmlFor={groupId} className="block text-xs font-medium text-sub">
+              Organization or person
             </label>
-            <CustomSelect
+            <select
+              id={groupId}
               value={project.group_id ?? ''}
-              onChange={(val) => onChange((current) => ({ ...current, group_id: val || null }))}
-              options={ownerOptions}
-              placeholder="Unassigned"
-              align="left"
-              ariaLabel="Belongs To"
-            />
+              onChange={(e) =>
+                void onChange((current) => ({ ...current, group_id: e.target.value || null }))
+              }
+              className="input-editorial"
+            >
+              <GroupSelectOptions groups={groups} />
+            </select>
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-xs font-bold uppercase tracking-wider text-sub block">
-              Status Stage
+            <label htmlFor={statusId} className="block text-xs font-medium text-sub">
+              Stage
             </label>
-            <button
-              type="button"
-              onClick={() => onChange((current) => ({ ...current, status: isActive ? 'planned' : 'active' }))}
-              className="h-8 px-3 w-full bg-input border border-main hover:border-neutral-400 text-xs font-mono text-main flex items-center justify-between transition-colors cursor-pointer"
+            <select
+              id={statusId}
+              value={project.status}
+              onChange={(e) =>
+                void onChange((current) => ({
+                  ...current,
+                  status: e.target.value as ProjectStatus,
+                }))
+              }
+              className="input-editorial"
             >
-              <span className="flex items-center gap-1.5">
-                {isActive ? <Play className="w-3.5 h-3.5 text-[#FF3B30]" /> : <Pause className="w-3.5 h-3.5 text-sub" />}
-                {isActive ? 'Ongoing (Active)' : 'Future (Planned)'}
-              </span>
-              <span className="text-[10px] uppercase font-bold text-sub">Switch</span>
-            </button>
+              <option value="active">Ongoing (active)</option>
+              <option value="planned">Planned (future)</option>
+            </select>
           </div>
         </div>
 
-        {/* 3. Project Notes / Context */}
-        <div className="space-y-1.5 pt-1">
-          <label className="text-xs font-bold uppercase tracking-wider text-sub block">
-            Project Notes & Subtext
+        <div className="space-y-1.5">
+          <label htmlFor={notesId} className="block text-xs font-medium text-sub">
+            Notes
           </label>
           <textarea
-            defaultValue={project.notes}
-            placeholder={isActive ? 'Notes, context, next steps...' : 'Plan: goals, scope, resources...'}
+            id={notesId}
+            value={notesDraft}
             rows={3}
-            onBlur={(e) => {
-              const notes = e.target.value;
-              if (notes !== project.notes) {
-                onChange((current) => ({ ...current, notes }));
+            onChange={(e) => setNotesDraft(e.target.value)}
+            onBlur={() => {
+              if (notesDraft !== project.notes) {
+                void onChange((current) => ({ ...current, notes: notesDraft }));
               }
             }}
-            className="w-full bg-input p-2.5 text-xs font-mono text-main placeholder-muted-custom focus:outline-none focus:border-[#FF3B30] border border-main resize-none leading-relaxed"
+            placeholder={
+              project.status === 'active'
+                ? 'Context, decisions, or next steps'
+                : 'Goals, scope, or prerequisites'
+            }
+            className="input-editorial resize-y leading-relaxed"
           />
         </div>
 
-        {/* 4. Subtasks Management */}
-        <div className="space-y-2 pt-1">
-          <div className="flex items-center justify-between">
-            <label className="text-xs font-bold uppercase tracking-wider text-sub block">
-              Subtasks ({project.tasks.length})
-            </label>
-            <span className="text-[10px] font-mono text-muted-custom">
-              {project.tasks.filter((t) => t.done).length} completed
+        <div className="space-y-3 pt-1">
+          <div className="flex items-baseline justify-between gap-2">
+            <h3 className="text-sm font-medium text-main">Tasks</h3>
+            <span className="font-mono text-xs text-muted tabular-nums">
+              {completedCount}/{project.tasks.length} done
             </span>
           </div>
 
-          {project.tasks.length > 0 && (
-            <ul className="space-y-1.5 max-h-44 overflow-y-auto p-1 bg-input/40 border border-subtle">
+          {project.tasks.length > 0 ? (
+            <ul className="divide-y divide-subtle border-y border-subtle">
               {project.tasks.map((t) => {
                 const isEditing = editingTaskId === t.id;
                 return (
-                  <li
-                    key={t.id}
-                    className={`group flex items-center gap-2 px-2 py-1 bg-card border ${
-                      isEditing ? 'border-[#FF3B30]' : 'border-subtle hover:border-neutral-500'
-                    } transition-colors`}
-                  >
+                  <li key={t.id} className="flex items-center gap-2 py-2 min-w-0">
                     {isEditing ? (
                       <TaskTitleEditor
                         task={t}
-                        showCancel
-                        onSave={(title) => onChange((current) => ({
-                          ...current,
-                          tasks: current.tasks.map((item) => item.id === t.id ? { ...item, title } : item),
-                        }))}
+                        onSave={(title) =>
+                          onChange((current) => ({
+                            ...current,
+                            tasks: current.tasks.map((item) =>
+                              item.id === t.id ? { ...item, title } : item
+                            ),
+                          }))
+                        }
                         onClose={() => setEditingTaskId(null)}
                       />
                     ) : (
                       <>
                         <button
                           type="button"
-                          onClick={() => onChange((current) => ({
-                            ...current,
-                            tasks: current.tasks.map((item) => item.id === t.id ? { ...item, done: !item.done } : item),
-                          }))}
-                          aria-label={`Toggle "${t.title}"`}
-                          className={`w-4 h-4 shrink-0 flex items-center justify-center transition-all cursor-pointer border ${
-                            t.done ? 'bg-[#FF3B30] text-white border-[#FF3B30]' : 'border-main bg-input hover:border-neutral-400'
-                          }`}
+                          role="checkbox"
+                          aria-checked={t.done}
+                          aria-label={
+                            t.done
+                              ? `Mark "${t.title}" incomplete`
+                              : `Mark "${t.title}" complete`
+                          }
+                          onClick={() =>
+                            void onChange((current) => ({
+                              ...current,
+                              tasks: current.tasks.map((item) =>
+                                item.id === t.id ? { ...item, done: !item.done } : item
+                              ),
+                            }))
+                          }
+                          className="flex h-11 w-11 sm:h-9 sm:w-9 -ml-2 shrink-0 items-center justify-center rounded-[8px] hover:bg-subtle transition-colors"
                         >
-                          <Check className={`w-3 h-3 stroke-[3] ${t.done ? 'opacity-100' : 'opacity-0'}`} />
+                          <span
+                            className={`flex h-5 w-5 items-center justify-center rounded-[5px] border transition-colors ${
+                              t.done
+                                ? 'border-transparent bg-positive text-positive-fg'
+                                : 'border-strong bg-input'
+                            }`}
+                          >
+                            {t.done ? <Check className="h-3.5 w-3.5 stroke-[2.5]" aria-hidden="true" /> : null}
+                          </span>
                         </button>
                         <span
-                          onClick={() => setEditingTaskId(t.id)}
-                          title="Click to edit subtask"
-                          className={`flex-1 text-xs font-mono truncate cursor-pointer hover:text-[#FF3B30] transition-colors ${
-                            t.done ? 'line-through text-sub' : 'text-main'
+                          className={`flex-1 min-w-0 break-words text-sm leading-snug ${
+                            t.done ? 'line-through text-muted' : 'text-main'
                           }`}
                         >
                           {t.title}
@@ -494,20 +591,18 @@ function ProjectSettingsModal({
                         <button
                           type="button"
                           onClick={() => setEditingTaskId(t.id)}
-                          aria-label={`Edit subtask "${t.title}"`}
-                          title="Edit subtask"
-                          className="text-sub hover:text-main cursor-pointer p-0.5"
+                          aria-label={`Edit task "${t.title}"`}
+                          className="flex h-11 w-11 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-[8px] text-sub hover:bg-subtle hover:text-main transition-colors"
                         >
-                          <Pencil className="w-3 h-3" />
+                          <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
                         <button
                           type="button"
                           onClick={() => handleRemoveSubtask(t.id)}
-                          aria-label={`Remove subtask "${t.title}"`}
-                          title="Remove subtask"
-                          className="text-sub hover:text-[#FF3B30] cursor-pointer p-0.5"
+                          aria-label={`Remove task "${t.title}"`}
+                          className="flex h-11 w-11 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-[8px] text-sub hover:bg-destructive-soft hover:text-destructive transition-colors"
                         >
-                          <Trash2 className="w-3 h-3" />
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
                       </>
                     )}
@@ -515,47 +610,53 @@ function ProjectSettingsModal({
                 );
               })}
             </ul>
+          ) : (
+            <p className="text-xs text-muted py-1">No tasks added yet.</p>
           )}
 
-          <AddForm onAdd={handleAddSubtask} className="flex items-center gap-1.5">
-            <input
-              name="name"
-              required
-              pattern={'.*\\S.*'}
-              title="Enter a subtask title"
-              aria-label="Subtask title"
-              placeholder="Add new subtask..."
-              maxLength={200}
-              className="flex-1 min-w-0 h-8 px-2.5 bg-input border border-main text-xs font-mono text-main placeholder-muted-custom focus:outline-none focus:border-[#FF3B30]"
-            />
-            <button
-              type="submit"
-              aria-label="Add subtask"
-              className="h-8 px-3 flex items-center justify-center gap-1 border border-main text-xs font-mono font-bold text-sub hover:text-main hover:bg-subtle cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" /> ADD
-            </button>
+          <AddForm onAdd={handleAddSubtask} className="space-y-1.5">
+            <label htmlFor={newTaskId} className="block text-xs font-medium text-sub">
+              Add task
+            </label>
+            <div className="flex items-center gap-2">
+              <input
+                id={newTaskId}
+                name="name"
+                maxLength={200}
+                placeholder="Write a next step"
+                className="input-editorial min-w-0 flex-1"
+              />
+              <button
+                type="submit"
+                className="btn-secondary min-h-[44px] shrink-0"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                Add
+              </button>
+            </div>
           </AddForm>
         </div>
 
-        {/* 5. Danger Zone: Delete Project */}
-        <div className="pt-3 border-t border-subtle flex items-center justify-between">
-          <span className="text-[11px] font-mono text-sub">Delete project and all data</span>
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-main">
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-main">Delete project</p>
+            <p className="text-xs text-muted">Removes this project and all of its tasks.</p>
+          </div>
           <button
             type="button"
             onClick={() => {
-              if (confirm(`Permanently delete project "${project.title}"?`)) {
-                onDelete();
-                onClose();
-              }
+              flushDetails();
+              onClose();
+              onRequestDelete();
             }}
-            className="h-8 px-3 border border-[#FF3B30]/40 text-xs font-mono font-bold text-[#FF3B30] hover:bg-[#FF3B30]/10 flex items-center gap-1.5 cursor-pointer"
+            className="inline-flex min-h-[44px] sm:min-h-[40px] items-center justify-center gap-1.5 rounded-[8px] border border-main px-3.5 py-2 text-sm font-medium text-destructive hover:bg-destructive-soft transition-colors"
           >
-            <Trash2 className="w-3.5 h-3.5" /> DELETE PROJECT
+            <Trash2 className="h-4 w-4" aria-hidden="true" />
+            Delete project
           </button>
         </div>
       </div>
-    </div>
+    </ModalShell>
   );
 }
 
@@ -565,186 +666,204 @@ function GlobalProjectSettingsModal({
   groups,
   onSaveGroup,
   onUpdateGroup,
-  onDeleteGroup,
+  onRequestDeleteGroup,
 }: {
   isOpen: boolean;
   onClose: () => void;
   groups: ProjectGroup[];
   onSaveGroup: (g: ProjectGroup) => Promise<Result>;
   onUpdateGroup: (id: string, changes: GroupChanges) => Promise<Result>;
-  onDeleteGroup: (g: ProjectGroup) => void;
+  onRequestDeleteGroup: (g: ProjectGroup) => void;
 }) {
+  const nameId = useId();
+  const kindId = useId();
   const [kind, setKind] = useState<ProjectGroupKind>('org');
-  const [color, setColor] = useState('#FE8019');
-  if (!isOpen) return null;
+  const [color, setColor] = useState(DEFAULT_GROUP_COLOR);
 
-  const handleAdd = (name: string) =>
-    onSaveGroup({ id: generateId(), name, kind, color });
+  const handleAdd = (name: string) => onSaveGroup({ id: generateId(), name, kind, color });
 
   const sortedGroups = [...groups].sort(
     (a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name)
   );
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/70 backdrop-blur-xs animate-in fade-in duration-100 font-mono"
-      onClick={onClose}
+    <ModalShell
+      isOpen={isOpen}
+      onClose={onClose}
+      title="Organizations and people"
+      description="Group projects by team, client, or collaborator."
+      maxWidth="lg"
+      footer={
+        <button
+          type="button"
+          onClick={onClose}
+          className="btn-primary min-h-[44px] sm:min-h-[40px]"
+        >
+          Done
+        </button>
+      }
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Organizations and people"
-        className="w-full max-w-lg bg-card border border-main p-4 sm:p-6 shadow-2xl space-y-5 overflow-y-auto max-h-[90vh]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between pb-3 border-b border-subtle">
-          <div className="flex items-center gap-2">
-            <Settings className="w-4 h-4 text-[#FF3B30]" />
-            <div>
-              <h2 className="text-xs sm:text-sm font-bold uppercase tracking-wider text-main">
-                PROJECT SETTINGS
-              </h2>
-              <p className="text-[11px] font-mono text-sub mt-0.5">
-                Manage Organizations & People
-              </p>
-            </div>
-          </div>
-          <button
-            onClick={onClose}
-            aria-label="Close"
-            className="w-8 h-8 flex items-center justify-center text-sub hover:text-main hover:bg-subtle cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        {/* Add Org / Person */}
+      <div className="space-y-6">
         <AddForm onAdd={handleAdd} className="space-y-3">
-          <label className="text-xs font-bold uppercase tracking-wider text-sub block">
-            Add Organization / Person
-          </label>
-          <div className="flex items-center gap-1.5">
-            <input
-              name="name"
-              required
-              pattern={'.*\\S.*'}
-              title="Enter an organization or person name"
-              aria-label="Organization or person name"
-              placeholder="e.g. IEEE UWU, Client X, John Doe"
-              maxLength={100}
-              className="flex-1 min-w-0 h-8 px-2.5 bg-input border border-main text-xs font-mono text-main placeholder-muted-custom focus:outline-none focus:border-[#FF3B30]"
-            />
-            <CustomSelect
-              value={kind}
-              onChange={(val) => setKind(val as ProjectGroupKind)}
-              options={[
-                { value: 'org', label: 'Organization', icon: <Building2 className="w-3 h-3 text-sub" /> },
-                { value: 'person', label: 'Person', icon: <User className="w-3 h-3 text-sub" /> },
-              ]}
-              align="right"
-              ariaLabel="Type"
-            />
-            <button
-              type="submit"
-              aria-label="Add organization or person"
-              className="w-8 h-8 shrink-0 flex items-center justify-center border border-main text-sub hover:text-main hover:bg-subtle cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-            </button>
+          <div className="grid grid-cols-1 sm:grid-cols-[1fr_160px] gap-3">
+            <div className="space-y-1.5 min-w-0">
+              <label htmlFor={nameId} className="block text-xs font-medium text-sub">
+                Name
+              </label>
+              <input
+                id={nameId}
+                name="name"
+                maxLength={100}
+                placeholder="e.g. Client X or Alex"
+                className="input-editorial"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor={kindId} className="block text-xs font-medium text-sub">
+                Type
+              </label>
+              <select
+                id={kindId}
+                value={kind}
+                onChange={(e) => setKind(e.target.value as ProjectGroupKind)}
+                className="input-editorial"
+              >
+                <option value="org">Organization</option>
+                <option value="person">Person</option>
+              </select>
+            </div>
           </div>
 
-          {/* Color palette selector for the group */}
-          <div className="space-y-1">
-            <span className="text-[10px] font-mono font-bold uppercase text-sub block">
-              Color Theme
-            </span>
-            <div className="flex items-center gap-1.5 flex-wrap">
-              {COLOR_PALETTES.map((c) => (
-                <button
-                  type="button"
-                  key={c.hex}
-                  onClick={() => setColor(c.hex)}
-                  title={c.name}
-                  className={`w-6 h-6 flex items-center justify-center border transition-all cursor-pointer ${
-                    color.toLowerCase() === c.hex.toLowerCase()
-                      ? 'border-white scale-110 shadow-xs'
-                      : 'border-subtle opacity-80 hover:opacity-100'
-                  }`}
-                  style={{ backgroundColor: c.hex }}
-                >
-                  {color.toLowerCase() === c.hex.toLowerCase() && (
-                    <Check className="w-3.5 h-3.5 text-black stroke-[3]" />
-                  )}
-                </button>
-              ))}
+          <fieldset className="space-y-2">
+            <legend className="text-xs font-medium text-sub">Color swatch</legend>
+            <div className="flex flex-wrap items-center gap-2">
+              {COLOR_PALETTES.map((c) => {
+                const selected = color.toLowerCase() === c.hex.toLowerCase();
+                return (
+                  <button
+                    type="button"
+                    key={c.hex}
+                    onClick={() => setColor(c.hex)}
+                    aria-label={c.name}
+                    aria-pressed={selected}
+                    title={c.name}
+                    className={`flex h-10 w-10 sm:h-8 sm:w-8 items-center justify-center rounded-[6px] border transition-transform ${
+                      selected
+                        ? 'border-strong ring-2 ring-offset-2 ring-offset-[var(--bg-card)] ring-[var(--accent)] scale-105'
+                        : 'border-black/15 opacity-85 hover:opacity-100'
+                    }`}
+                    style={{ backgroundColor: c.hex }}
+                  >
+                    {selected ? (
+                      <Check
+                        className="h-4 w-4 stroke-[2.5]"
+                        style={{ color: getSwatchCheckColor(c.hex) }}
+                        aria-hidden="true"
+                      />
+                    ) : null}
+                  </button>
+                );
+              })}
             </div>
+          </fieldset>
+
+          <div>
+            <button type="submit" className="btn-secondary min-h-[44px] sm:min-h-[40px]">
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              Add group
+            </button>
           </div>
         </AddForm>
 
-        {/* Current list */}
-        <div className="space-y-2 pt-2 border-t border-subtle">
-          <label className="text-xs font-bold uppercase tracking-wider text-sub block">
-            Defined Organizations & People ({groups.length})
-          </label>
+        <div className="space-y-3 pt-4 border-t border-main">
+          <div className="flex items-baseline justify-between gap-2">
+            <h3 className="text-sm font-medium text-main">Saved groups</h3>
+            <span className="font-mono text-xs text-muted tabular-nums">{groups.length}</span>
+          </div>
 
           {sortedGroups.length === 0 ? (
-            <p className="text-xs text-sub/70 p-3 bg-input border border-subtle text-center">
+            <p className="py-4 text-sm text-muted">
               No organizations or people added yet.
             </p>
           ) : (
-            <ul className="space-y-1.5 max-h-60 overflow-y-auto">
+            <ul className="divide-y divide-subtle border-y border-subtle">
               {sortedGroups.map((g) => {
-                const groupColor = g.color || '#FE8019';
+                const groupColor = g.color || DEFAULT_GROUP_COLOR;
+                const inputId = `group-name-${g.id}`;
                 return (
-                  <li
-                    key={g.id}
-                    className="flex items-center gap-2 p-2 border border-main bg-input text-sub"
-                    style={{ borderLeftColor: groupColor, borderLeftWidth: '3px' }}
-                  >
-                    <GroupIcon kind={g.kind} className="w-3.5 h-3.5 shrink-0" style={{ color: groupColor }} />
-                    <input
-                      defaultValue={g.name}
-                      aria-label={`Rename ${g.name}`}
-                      maxLength={100}
-                      onBlur={(e) => {
-                        const trimmed = e.target.value.trim();
-                        if (trimmed && trimmed !== g.name) {
-                          onUpdateGroup(g.id, { name: trimmed });
-                        } else {
-                          e.target.value = g.name;
-                        }
-                      }}
-                      className="flex-1 bg-transparent text-xs font-mono text-main focus:outline-none"
-                    />
-                    
-                    {/* Color switcher per group */}
-                    <div className="flex items-center gap-1">
-                      {COLOR_PALETTES.map((c) => (
-                        <button
-                          key={c.hex}
-                          type="button"
-                          onClick={() => onUpdateGroup(g.id, { color: c.hex })}
-                          title={`Set ${c.name}`}
-                          className={`w-3.5 h-3.5 border transition-all cursor-pointer ${
-                            (g.color || '#FE8019').toLowerCase() === c.hex.toLowerCase()
-                              ? 'border-white scale-125'
-                              : 'border-transparent opacity-60 hover:opacity-100'
-                          }`}
-                          style={{ backgroundColor: c.hex }}
+                  <li key={g.id} className="py-3.5 space-y-2.5">
+                    <div className="flex items-end gap-2 min-w-0">
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <label
+                          htmlFor={inputId}
+                          className="flex items-center gap-2 text-xs font-medium text-sub"
+                        >
+                          <GroupColorSwatch color={groupColor} />
+                          <GroupIcon kind={g.kind} className="h-3.5 w-3.5 shrink-0 text-sub" />
+                          <span>{g.kind === 'org' ? 'Organization' : 'Person'} name</span>
+                        </label>
+                        <input
+                          id={inputId}
+                          defaultValue={g.name}
+                          maxLength={100}
+                          onBlur={(e) => {
+                            const trimmed = e.target.value.trim();
+                            if (trimmed && trimmed !== g.name) {
+                              void onUpdateGroup(g.id, { name: trimmed });
+                            } else {
+                              e.target.value = g.name;
+                            }
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              e.currentTarget.blur();
+                            }
+                          }}
+                          className="input-editorial py-2 text-sm"
                         />
-                      ))}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onRequestDeleteGroup(g)}
+                        aria-label={`Delete ${g.name}`}
+                        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[8px] text-sub hover:bg-destructive-soft hover:text-destructive transition-colors"
+                      >
+                        <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      </button>
                     </div>
 
-                    <span className="text-[10px] font-mono text-muted-custom uppercase px-1.5 py-0.5 bg-subtle border border-subtle">
-                      {g.kind}
-                    </span>
-                    <button
-                      onClick={() => onDeleteGroup(g)}
-                      aria-label={`Delete ${g.name}`}
-                      className="w-6 h-6 flex items-center justify-center hover:text-[#FF3B30] cursor-pointer"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
+                    <fieldset className="flex flex-wrap items-center gap-1.5">
+                      <legend className="mr-2 text-xs text-muted">Color</legend>
+                      {COLOR_PALETTES.map((c) => {
+                        const selected = groupColor.toLowerCase() === c.hex.toLowerCase();
+                        return (
+                          <button
+                            key={c.hex}
+                            type="button"
+                            onClick={() => void onUpdateGroup(g.id, { color: c.hex })}
+                            aria-label={`Set ${g.name} color to ${c.name}`}
+                            aria-pressed={selected}
+                            title={c.name}
+                            className={`flex h-9 w-9 sm:h-7 sm:w-7 items-center justify-center rounded-[5px] border transition-transform ${
+                              selected
+                                ? 'border-strong ring-2 ring-offset-1 ring-offset-[var(--bg-card)] ring-[var(--accent)] scale-105'
+                                : 'border-black/15 opacity-75 hover:opacity-100'
+                            }`}
+                            style={{ backgroundColor: c.hex }}
+                          >
+                            {selected ? (
+                              <Check
+                                className="h-3.5 w-3.5 stroke-[2.5]"
+                                style={{ color: getSwatchCheckColor(c.hex) }}
+                                aria-hidden="true"
+                              />
+                            ) : null}
+                          </button>
+                        );
+                      })}
+                    </fieldset>
                   </li>
                 );
               })}
@@ -752,206 +871,460 @@ function GlobalProjectSettingsModal({
           )}
         </div>
       </div>
-    </div>
+    </ModalShell>
   );
 }
 
-function ProjectCard({
+function ProjectRow({
   project,
   groups,
+  defaultExpanded,
   onChange,
-  onDelete,
+  onRequestDelete,
 }: {
   project: Project;
   groups: ProjectGroup[];
+  defaultExpanded: boolean;
   onChange: (edit: ProjectEdit) => Promise<Result>;
-  onDelete: () => void;
+  onRequestDelete: () => void;
 }) {
+  const panelId = useId();
+  const quickTaskId = useId();
+  const [expanded, setExpanded] = useState(defaultExpanded);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [editingCardTaskId, setEditingCardTaskId] = useState<string | null>(null);
-  const done = project.tasks.filter((t) => t.done).length;
+  const [addingTask, setAddingTask] = useState(false);
+  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
+
+  const doneCount = project.tasks.filter((t) => t.done).length;
+  const totalCount = project.tasks.length;
+
   const updateTask = (id: string, changes: Partial<ProjectTask>) =>
     onChange((current) => ({
       ...current,
-      tasks: current.tasks.map((item) => item.id === id ? { ...item, ...changes } : item),
+      tasks: current.tasks.map((item) => (item.id === id ? { ...item, ...changes } : item)),
     }));
+
+  const addTask = (title: string) => {
+    const task: ProjectTask = { id: generateId(), title, done: false };
+    return onChange((current) => ({ ...current, tasks: [...current.tasks, task] }));
+  };
+
+  const removeTask = (taskId: string) => {
+    if (editingTaskId === taskId) setEditingTaskId(null);
+    void onChange((current) => ({
+      ...current,
+      tasks: current.tasks.filter((item) => item.id !== taskId),
+    }));
+  };
 
   return (
     <>
-      <div className="border border-main bg-card transition-all">
-        {/* Card Header: Pure focus on Title, Owner badge & Settings Trigger */}
-        <div className="flex items-center justify-between gap-2 px-3 pt-2.5 pb-1">
-          <div className="flex items-center gap-2 min-w-0 flex-1">
-            <h4 className="text-sm font-black font-sans uppercase tracking-tight text-main truncate">
-              {project.title}
-            </h4>
-          </div>
-
-          <div className="flex items-center gap-1.5 shrink-0">
-            {project.tasks.length > 0 && (
-              <span className="text-[10px] font-mono font-bold text-sub mr-1">
-                {done}/{project.tasks.length}
-              </span>
+      <div className="border-b border-subtle last:border-b-0">
+        <div className="flex items-center gap-1.5 py-1.5 min-w-0">
+          <button
+            type="button"
+            aria-expanded={expanded}
+            aria-controls={panelId}
+            onClick={() => setExpanded((prev) => !prev)}
+            className="flex min-h-[44px] flex-1 min-w-0 items-center gap-2.5 rounded-[8px] px-1.5 -ml-1.5 py-2 text-left hover:bg-subtle/60 transition-colors"
+          >
+            {expanded ? (
+              <ChevronDown className="h-4 w-4 shrink-0 text-sub" aria-hidden="true" />
+            ) : (
+              <ChevronRight className="h-4 w-4 shrink-0 text-sub" aria-hidden="true" />
             )}
-            <button
-              onClick={() => setIsSettingsOpen(true)}
-              title="Project Settings"
-              aria-label="Project Settings"
-              className="w-7 h-7 flex items-center justify-center text-sub hover:text-main hover:bg-subtle cursor-pointer transition-colors"
-            >
-              <Settings className="w-3.5 h-3.5" />
-            </button>
-          </div>
+            <span className="flex-1 min-w-0 truncate text-[15px] font-medium text-main">
+              {project.title}
+            </span>
+            {totalCount > 0 ? (
+              <span className="shrink-0 font-mono text-xs text-sub tabular-nums">
+                {doneCount}/{totalCount}
+              </span>
+            ) : project.notes ? (
+              <span className="shrink-0 text-xs text-muted">Note</span>
+            ) : null}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsSettingsOpen(true)}
+            aria-label={`Project Settings for ${project.title}`}
+            title="Project Settings"
+            className="flex h-11 w-11 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-[8px] text-sub hover:bg-subtle hover:text-main transition-colors"
+          >
+            <Settings className="h-4 w-4" aria-hidden="true" />
+          </button>
         </div>
 
-        {/* Card Body: Clean Tasks & Notes view */}
-        <div className="pl-6 pr-3 pb-3 pt-1 space-y-2">
-          {/* Notes display */}
-          {project.notes ? (
-            <p className="text-xs font-mono text-sub leading-relaxed whitespace-pre-wrap bg-input/40 p-2 border border-subtle/50">
-              {project.notes}
-            </p>
-          ) : null}
+        {expanded ? (
+          <div id={panelId} className="pl-7 sm:pl-8 pr-1 pb-4 pt-1 space-y-3 min-w-0">
+            {project.notes ? (
+              <p className="border-l-2 border-main pl-3 text-sm text-sub whitespace-pre-wrap leading-relaxed break-words">
+                {project.notes}
+              </p>
+            ) : null}
 
-          {/* Subtasks checklist */}
-          {project.tasks.length > 0 ? (
-            <ul className="space-y-1.5 pt-0.5">
-              {project.tasks.map((t) => {
-                const isEditing = editingCardTaskId === t.id;
-                return (
-                  <li key={t.id} className="group/task flex items-center gap-2.5">
+            {project.tasks.length > 0 ? (
+              <ul className="space-y-0.5">
+                {project.tasks.map((t) => {
+                  const isEditing = editingTaskId === t.id;
+                  return (
+                    <li key={t.id} className="group/task flex items-center gap-1 min-w-0 py-0.5">
+                      {isEditing ? (
+                        <TaskTitleEditor
+                          task={t}
+                          onSave={(title) => updateTask(t.id, { title })}
+                          onClose={() => setEditingTaskId(null)}
+                        />
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            role="checkbox"
+                            aria-checked={t.done}
+                            aria-label={
+                              t.done
+                                ? `Mark "${t.title}" incomplete`
+                                : `Mark "${t.title}" complete`
+                            }
+                            onClick={() => void updateTask(t.id, { done: !t.done })}
+                            className="flex h-11 w-11 sm:h-9 sm:w-9 -ml-2.5 shrink-0 items-center justify-center rounded-[8px] hover:bg-subtle/60 transition-colors"
+                          >
+                            <span
+                              className={`flex h-[18px] w-[18px] items-center justify-center rounded-[5px] border transition-colors ${
+                                t.done
+                                  ? 'border-transparent bg-positive text-positive-fg'
+                                  : 'border-strong bg-input'
+                              }`}
+                            >
+                              {t.done ? (
+                                <Check className="h-3 w-3 stroke-[2.5]" aria-hidden="true" />
+                              ) : null}
+                            </span>
+                          </button>
+                          <span
+                            className={`flex-1 min-w-0 break-words text-sm leading-snug ${
+                              t.done ? 'line-through text-muted' : 'text-main'
+                            }`}
+                          >
+                            {t.title}
+                          </span>
+                          <div className="flex items-center shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setEditingTaskId(t.id)}
+                              aria-label={`Edit task "${t.title}"`}
+                              title="Edit task"
+                              className="flex h-11 w-11 sm:h-8 sm:w-8 items-center justify-center rounded-[8px] text-sub hover:bg-subtle hover:text-main transition-colors sm:opacity-0 sm:group-hover/task:opacity-100 sm:focus-visible:opacity-100"
+                            >
+                              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => removeTask(t.id)}
+                              aria-label={`Delete task "${t.title}"`}
+                              title="Delete task"
+                              className="flex h-11 w-11 sm:h-8 sm:w-8 items-center justify-center rounded-[8px] text-sub hover:bg-destructive-soft hover:text-destructive transition-colors sm:opacity-0 sm:group-hover/task:opacity-100 sm:focus-visible:opacity-100"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : !project.notes ? (
+              <p className="text-xs text-muted">No tasks or notes yet.</p>
+            ) : null}
+
+            {addingTask ? (
+              <AddForm
+                onAdd={async (title) => {
+                  const res = await addTask(title);
+                  if (res.success) setAddingTask(false);
+                  return res;
+                }}
+                className="space-y-1.5 pt-1"
+              >
+                <label htmlFor={quickTaskId} className="block text-xs font-medium text-sub">
+                  New task
+                </label>
+                <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                  <input
+                    id={quickTaskId}
+                    name="name"
+                    autoFocus
+                    maxLength={200}
+                    placeholder="Add a task"
+                    className="input-editorial min-w-[180px] flex-1"
+                  />
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button type="submit" className="btn-secondary min-h-[44px]">
+                      Add
+                    </button>
                     <button
                       type="button"
-                      onClick={() => updateTask(t.id, { done: !t.done })}
-                      aria-label={`Toggle "${t.title}"`}
-                      className={`w-4 h-4 shrink-0 flex items-center justify-center transition-all cursor-pointer border ${
-                        t.done
-                          ? 'bg-[#FF3B30] text-white border-[#FF3B30]'
-                          : 'border-main bg-input hover:border-neutral-400'
-                      }`}
+                      onClick={() => setAddingTask(false)}
+                      className="btn-ghost min-h-[44px]"
                     >
-                      <Check
-                        className={`w-3 h-3 stroke-[3] ${t.done ? 'opacity-100' : 'opacity-0'}`}
-                      />
+                      Cancel
                     </button>
-                    {isEditing ? (
-                      <TaskTitleEditor
-                        task={t}
-                        onSave={(title) => updateTask(t.id, { title })}
-                        onClose={() => setEditingCardTaskId(null)}
-                      />
-                    ) : (
-                      <>
-                        <span
-                          onDoubleClick={() => setEditingCardTaskId(t.id)}
-                          title="Double-click or click pencil to edit"
-                          className={`flex-1 text-xs font-mono leading-tight ${
-                            t.done ? 'line-through text-sub' : 'text-main'
-                          }`}
-                        >
-                          {t.title}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setEditingCardTaskId(t.id)}
-                          aria-label={`Edit subtask "${t.title}"`}
-                          title="Edit subtask"
-                          className="sm:opacity-0 sm:group-hover/task:opacity-100 focus:opacity-100 text-sub hover:text-main cursor-pointer p-0.5 transition-opacity"
-                        >
-                          <Pencil className="w-3 h-3" />
-                        </button>
-                      </>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          ) : !project.notes ? (
-            <div className="text-[11px] font-mono text-muted-custom py-1">
-              No tasks or notes yet. Click <Settings className="inline w-3 h-3 mx-0.5" /> to configure.
-            </div>
-          ) : null}
-        </div>
+                  </div>
+                </div>
+              </AddForm>
+            ) : (
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setAddingTask(true)}
+                  className="inline-flex min-h-[44px] sm:min-h-[36px] items-center gap-1.5 rounded-[8px] px-2 -ml-2 text-xs font-medium text-sub hover:bg-subtle hover:text-main transition-colors"
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  Add task
+                </button>
+              </div>
+            )}
+          </div>
+        ) : null}
       </div>
 
-      {isSettingsOpen && (
+      {isSettingsOpen ? (
         <ProjectSettingsModal
+          key={project.id}
           project={project}
           groups={groups}
           isOpen={isSettingsOpen}
           onClose={() => setIsSettingsOpen(false)}
           onChange={onChange}
-          onDelete={onDelete}
+          onRequestDelete={onRequestDelete}
         />
-      )}
+      ) : null}
     </>
   );
 }
 
 function CreateProjectRow({
   groups,
+  label,
   placeholder,
+  inputRef,
   onAdd,
 }: {
   groups: ProjectGroup[];
+  label: string;
   placeholder: string;
+  inputRef?: React.RefObject<HTMLInputElement | null>;
   onAdd: (title: string, groupId: string | null) => Promise<Result>;
 }) {
-  const [owner, setOwner] = useState<string | null>(null);
-  const selectedOwner = groups.some((group) => group.id === owner) ? owner : null;
-
-  const ownerOptions = [
-    { value: '', label: 'Unassigned' },
-    ...groups.map((g) => ({
-      value: g.id,
-      label: g.name,
-      group: g.kind === 'org' ? 'Organizations' : 'People',
-      icon: <GroupIcon kind={g.kind} className="w-3 h-3 text-sub" />,
-    })),
-  ];
+  const titleId = useId();
+  const ownerId = useId();
+  const [owner, setOwner] = useState<string>('');
+  const selectedOwner = groups.some((group) => group.id === owner) ? owner : '';
 
   return (
     <AddForm
       onAdd={async (title) => {
-        const res = await onAdd(title, selectedOwner);
-        if (res.success) setOwner(null);
+        const res = await onAdd(title, selectedOwner || null);
+        if (res.success) setOwner('');
         return res;
       }}
-      className="flex items-center gap-1.5"
+      className="grid grid-cols-1 sm:grid-cols-[1fr_180px_auto] gap-2.5 items-end"
     >
-      <input
-        name="name"
-        required
-        pattern={'.*\\S.*'}
-        title="Enter a project title"
-        placeholder={placeholder}
-        aria-label="Project title"
-        maxLength={200}
-        className="flex-1 min-w-0 h-8 px-2.5 bg-input border border-main text-xs font-mono text-main placeholder-muted-custom focus:outline-none focus:border-[#FF3B30]"
-      />
-      <CustomSelect
-        value={selectedOwner ?? ''}
-        onChange={(val) => setOwner(val || null)}
-        options={ownerOptions}
-        placeholder="Unassigned"
-        align="right"
-        ariaLabel="Belongs to"
-      />
-      <button
-        type="submit"
-        aria-label={placeholder}
-        title={placeholder}
-        className="w-8 h-8 shrink-0 flex items-center justify-center border border-main text-sub hover:text-main hover:bg-subtle cursor-pointer"
-      >
-        <Plus className="w-4 h-4" />
+      <div className="space-y-1 min-w-0">
+        <label htmlFor={titleId} className="block text-xs font-medium text-sub">
+          {label}
+        </label>
+        <input
+          ref={inputRef}
+          id={titleId}
+          name="name"
+          maxLength={200}
+          placeholder={placeholder}
+          className="input-editorial"
+        />
+      </div>
+
+      <div className="space-y-1 min-w-0">
+        <label htmlFor={ownerId} className="block text-xs font-medium text-sub">
+          Group
+        </label>
+        <select
+          id={ownerId}
+          value={selectedOwner}
+          onChange={(e) => setOwner(e.target.value)}
+          className="input-editorial"
+        >
+          <GroupSelectOptions groups={groups} />
+        </select>
+      </div>
+
+      <button type="submit" className="btn-secondary min-h-[44px] sm:w-auto w-full shrink-0">
+        <Plus className="h-4 w-4" aria-hidden="true" />
+        Add
       </button>
     </AddForm>
   );
 }
 
-type ProjectBoard = { projects: Project[]; groups: ProjectGroup[] };
-type BoardEdit = (board: ProjectBoard) => ProjectBoard;
-const boardWrites = new Map<string, Promise<void>>();
+function ProjectStatusSection({
+  status,
+  heading,
+  sub,
+  addLabel,
+  placeholder,
+  isFirstVisible,
+  projects,
+  totalProjectCount,
+  sortedGroups,
+  activeTab,
+  inputRef,
+  onFocusFirstAddInput,
+  onViewAll,
+  onCreateProject,
+  onUpdateProject,
+  onRequestDeleteProject,
+}: {
+  status: ProjectStatus;
+  heading: string;
+  sub: string;
+  addLabel: string;
+  placeholder: string;
+  isFirstVisible: boolean;
+  projects: Project[];
+  totalProjectCount: number;
+  sortedGroups: ProjectGroup[];
+  activeTab: FilterTab;
+  inputRef?: React.RefObject<HTMLInputElement | null>;
+  onFocusFirstAddInput: () => void;
+  onViewAll: () => void;
+  onCreateProject: (title: string, status: ProjectStatus, groupId: string | null) => Promise<Result>;
+  onUpdateProject: (id: string, edit: ProjectEdit) => Promise<Result>;
+  onRequestDeleteProject: (project: Project) => void;
+}) {
+  const ownerOf = (p: Project) => (sortedGroups.some((g) => g.id === p.group_id) ? p.group_id : null);
+  const list = projects.filter((p) => p.status === status).sort((a, b) => a.order - b.order);
+  const buckets = [...sortedGroups, null]
+    .map((g) => ({ g, items: list.filter((p) => ownerOf(p) === (g?.id ?? null)) }))
+    .filter((b) => b.items.length > 0);
+
+  return (
+    <section className="space-y-5 min-w-0" aria-label={heading}>
+      <div className="flex flex-wrap items-baseline justify-between gap-2 pb-2 border-b border-main">
+        <div className="min-w-0">
+          <h3 className="font-serif text-xl sm:text-[22px] font-medium tracking-[-0.015em] text-main">
+            {heading}
+          </h3>
+          <p className="text-xs text-sub mt-0.5">{sub}</p>
+        </div>
+        <span className="font-mono text-xs text-muted tabular-nums shrink-0">
+          {list.length} {list.length === 1 ? 'project' : 'projects'}
+        </span>
+      </div>
+
+      <CreateProjectRow
+        groups={sortedGroups}
+        label={addLabel}
+        placeholder={placeholder}
+        inputRef={inputRef}
+        onAdd={(title, gid) => onCreateProject(title, status, gid)}
+      />
+
+      {buckets.length === 0 ? (
+        totalProjectCount === 0 && isFirstVisible ? (
+          <div className="border-t border-subtle py-8 text-center space-y-2.5">
+            <p className="font-serif text-lg text-main">No projects yet</p>
+            <p className="text-sm text-sub max-w-md mx-auto">
+              Add your first project above to track milestones, notes, and group work by team or person.
+            </p>
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={onFocusFirstAddInput}
+                className="btn-primary min-h-[44px] sm:min-h-[40px]"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                Create first project
+              </button>
+            </div>
+          </div>
+        ) : activeTab !== 'all' ? (
+          <div className="border-t border-subtle py-8 text-center space-y-2.5">
+            <p className="font-serif text-lg text-main">
+              {status === 'active' ? 'No ongoing projects' : 'No planned projects'}
+            </p>
+            <p className="text-sm text-sub max-w-md mx-auto">
+              {status === 'active'
+                ? 'Add an active project above or switch back to see planned work.'
+                : 'Add a future initiative above or switch back to see ongoing work.'}
+            </p>
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={onViewAll}
+                className="btn-secondary min-h-[44px] sm:min-h-[40px]"
+              >
+                View all projects
+              </button>
+            </div>
+          </div>
+        ) : (
+          <p className="pt-1 text-xs text-muted">
+            {status === 'active' ? 'No ongoing projects yet.' : 'No planned projects yet.'}
+          </p>
+        )
+      ) : (
+        <div className="space-y-7 pt-1">
+          {buckets.map(({ g, items }, idx) => {
+            const groupColor = g?.color || DEFAULT_GROUP_COLOR;
+            return (
+              <div
+                key={g?.id ?? 'unassigned'}
+                className={`min-w-0 ${idx > 0 ? 'pt-5 border-t border-main' : ''}`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5">
+                  <h4 className="flex items-center gap-2 text-xs font-medium text-sub min-w-0">
+                    {g ? (
+                      <>
+                        <GroupColorSwatch color={groupColor} />
+                        <GroupIcon kind={g.kind} className="h-3.5 w-3.5 shrink-0 text-sub" />
+                        <span className="truncate text-main font-medium text-sm">{g.name}</span>
+                        <span className="text-xs text-muted shrink-0">
+                          {g.kind === 'org' ? 'Organization' : 'Person'}
+                        </span>
+                      </>
+                    ) : (
+                      <span className="text-main font-medium text-sm">Unassigned</span>
+                    )}
+                  </h4>
+                  <span className="font-mono text-xs text-muted tabular-nums shrink-0">
+                    {items.length}
+                  </span>
+                </div>
+
+                <div className="border-t border-subtle">
+                  {items.map((p) => (
+                    <ProjectRow
+                      key={p.id}
+                      project={p}
+                      groups={sortedGroups}
+                      defaultExpanded={
+                        p.status === 'active' && (p.tasks.length > 0 || Boolean(p.notes))
+                      }
+                      onChange={(edit) => onUpdateProject(p.id, edit)}
+                      onRequestDelete={() => onRequestDeleteProject(p)}
+                    />
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
 
 export function ProjectsView({
   userId,
@@ -964,33 +1337,47 @@ export function ProjectsView({
   const { projects, groups } = board;
   const saved = useRef(board);
   const pending = useRef<BoardEdit[]>([]);
+  const firstAddInputRef = useRef<HTMLInputElement | null>(null);
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
   const [isCloud, setIsCloud] = useState(true);
   const [loading, setLoading] = useState(true);
+  const [hasLoadedData, setHasLoadedData] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [error, setError] = useState('');
+  const [reloadTick, setReloadTick] = useState(0);
+  const [activeTab, setActiveTab] = useState<FilterTab>('all');
   const [isGlobalSettingsOpen, setIsGlobalSettingsOpen] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<PendingDelete>(null);
 
+  const tablistId = useId();
   const allowLegacyFallback = !userId || userId === OWNER_USER_ID || userId === 'owner';
 
   useEffect(() => {
     let active = true;
     const load = async () => {
+      setLoading(true);
+      setLoadFailed(false);
+      setError('');
       try {
-        // A write can finish after the Projects tab has been closed.
         await boardWrites.get(userId);
         if (!active) return;
         const res = await getProjectsAction(userId);
         if (!active) return;
         if (!res.success) throw new Error(res.error || 'Failed to load projects');
-        let initial = { projects: res.projects || [], groups: res.groups || [] };
+        let initial: ProjectBoard = { projects: res.projects || [], groups: res.groups || [] };
         if (!res.isConfigured) {
           const raw = JSON.parse(
             localStorage.getItem(getProjectsStorageKey(userId)) ||
-            (allowLegacyFallback ? localStorage.getItem(LOCAL_KEY) : null) ||
-            '{}'
+              (allowLegacyFallback ? localStorage.getItem(LOCAL_KEY) : null) ||
+              '{}'
           );
           const local = Array.isArray(raw) ? { projects: raw, groups: [] } : raw;
           initial = {
-            projects: (local.projects || []).map((p: Project) => ({ ...p, group_id: p.group_id ?? null })),
+            projects: (local.projects || []).map((p: Project) => ({
+              ...p,
+              group_id: p.group_id ?? null,
+            })),
             groups: local.groups || [],
           };
         } else {
@@ -999,89 +1386,128 @@ export function ProjectsView({
         saved.current = initial;
         setBoard(initial);
         setIsCloud(res.isConfigured);
+        setHasLoadedData(true);
+        setLoadFailed(false);
         setLoading(false);
       } catch (err) {
-        if (active) {
-          try {
-            const raw = JSON.parse(
-              localStorage.getItem(getProjectsStorageKey(userId)) ||
+        if (!active) return;
+        let recoveredFromCache = false;
+        try {
+          const raw = JSON.parse(
+            localStorage.getItem(getProjectsStorageKey(userId)) ||
               (allowLegacyFallback ? localStorage.getItem(LOCAL_KEY) : null) ||
               '{}'
-            );
-            if (raw.projects && raw.projects.length) {
-              saved.current = raw;
-              setBoard(raw);
-              setLoading(false);
-            }
-          } catch {}
-          const msg = err instanceof Error ? err.message : 'Failed to load projects';
-          if (isAuthError(msg)) {
-            onSessionExpired?.();
+          );
+          const local = Array.isArray(raw) ? { projects: raw, groups: [] } : raw;
+          if (local.projects && local.projects.length > 0) {
+            const normalized: ProjectBoard = {
+              projects: local.projects.map((p: Project) => ({
+                ...p,
+                group_id: p.group_id ?? null,
+              })),
+              groups: local.groups || [],
+            };
+            saved.current = normalized;
+            setBoard(normalized);
+            setHasLoadedData(true);
+            recoveredFromCache = true;
           }
-          setError(msg);
+        } catch {
+          // Ignore malformed localStorage cache.
         }
+        const msg = err instanceof Error ? err.message : 'Failed to load projects';
+        if (isAuthError(msg)) {
+          onSessionExpired?.();
+        }
+        setError(msg);
+        setLoadFailed(!recoveredFromCache);
+        setLoading(false);
       }
     };
     void load();
-    return () => { active = false; };
-  }, [userId, allowLegacyFallback, onSessionExpired]);
+    return () => {
+      active = false;
+    };
+  }, [userId, allowLegacyFallback, onSessionExpired, reloadTick]);
 
   // Replay pending edits over confirmed data so one failed save only rolls back its own change.
-  const apply = (op: (next: ProjectBoard) => Promise<Result>, edit: BoardEdit): Promise<Result> => {
-    pending.current.push(edit);
-    setBoard(edit);
-    setError('');
-    const write = (boardWrites.get(userId) ?? Promise.resolve()).then(async () => {
-      let result: Result;
-      try {
-        const next = edit(saved.current);
-        result = isCloud ? await op(next) : { success: true };
-        if (result.success) {
-          saved.current = next;
-          if (!isCloud && allowLegacyFallback) localStorage.setItem(LOCAL_KEY, JSON.stringify(next));
-          localStorage.setItem(getProjectsStorageKey(userId), JSON.stringify(next));
+  const apply = useCallback(
+    (op: (next: ProjectBoard) => Promise<Result>, edit: BoardEdit): Promise<Result> => {
+      pending.current.push(edit);
+      setBoard(edit);
+      setError('');
+      const write = (boardWrites.get(userId) ?? Promise.resolve()).then(async () => {
+        let result: Result;
+        try {
+          const next = edit(saved.current);
+          result = isCloud ? await op(next) : { success: true };
+          if (result.success) {
+            saved.current = next;
+            if (!isCloud && allowLegacyFallback) {
+              localStorage.setItem(LOCAL_KEY, JSON.stringify(next));
+            }
+            localStorage.setItem(getProjectsStorageKey(userId), JSON.stringify(next));
+          }
+        } catch {
+          result = { success: false, error: 'Could not save changes. Try again.' };
         }
-      } catch {
-        result = { success: false, error: 'Could not save changes. Try again.' };
-      }
-      pending.current.shift();
-      setBoard(pending.current.reduce((state, change) => change(state), saved.current));
-      if (!result.success) {
-        setError(result.error || 'Save failed');
-        if (isAuthError(result.error)) {
-          onSessionExpired?.();
+        pending.current.shift();
+        setBoard(pending.current.reduce((state, change) => change(state), saved.current));
+        if (!result.success) {
+          setError(result.error || 'Save failed');
+          if (isAuthError(result.error)) {
+            onSessionExpired?.();
+          }
         }
-      }
-      return result;
-    });
-    const settled = write.then(() => {}, () => {});
-    boardWrites.set(userId, settled);
-    void settled.then(() => {
-      if (boardWrites.get(userId) === settled) boardWrites.delete(userId);
-    });
-    return write;
-  };
+        return result;
+      });
+      const settled = write.then(
+        () => {},
+        () => {}
+      );
+      boardWrites.set(userId, settled);
+      void settled.then(() => {
+        if (boardWrites.get(userId) === settled) boardWrites.delete(userId);
+      });
+      return write;
+    },
+    [userId, isCloud, allowLegacyFallback, onSessionExpired]
+  );
 
   const addProject = (p: Project) =>
-    apply(() => saveProjectAction(p, userId), (state) => ({
-      ...state,
-      projects: [...state.projects, p],
-    }));
+    apply(
+      () => saveProjectAction(p, userId),
+      (state) => ({
+        ...state,
+        projects: [...state.projects, p],
+      })
+    );
 
-  const updateProject = (id: string, edit: ProjectEdit) =>
-    apply(async (next) => {
-      const project = next.projects.find((item) => item.id === id);
-      return project ? saveProjectAction(project, userId) : { success: false, error: 'Project no longer exists.' };
-    }, (state) => ({
-      ...state,
-      projects: state.projects.map((p) => p.id === id ? edit(p) : p),
-    }));
+  const updateProject = useCallback(
+    (id: string, edit: ProjectEdit) =>
+      apply(
+        async (next) => {
+          const project = next.projects.find((item) => item.id === id);
+          return project
+            ? saveProjectAction(project, userId)
+            : { success: false, error: 'Project no longer exists.' };
+        },
+        (state) => ({
+          ...state,
+          projects: state.projects.map((p) => (p.id === id ? edit(p) : p)),
+        })
+      ),
+    [apply, userId]
+  );
 
   const removeProject = (id: string) =>
-    apply(() => deleteProjectAction(id, userId), (state) => ({
-      ...state,
-      projects: state.projects.filter((x) => x.id !== id),
-    }));
+    apply(
+      () => deleteProjectAction(id, userId),
+      (state) => ({
+        ...state,
+        projects: state.projects.filter((x) => x.id !== id),
+      })
+    );
 
   const createProject = (title: string, status: ProjectStatus, group_id: string | null) =>
     addProject({
@@ -1096,30 +1522,29 @@ export function ProjectsView({
     });
 
   const saveGroup = (g: ProjectGroup) =>
-    apply(() => saveProjectGroupAction(g, userId), (state) => ({
-      ...state,
-      groups: [...state.groups, g],
-    }));
+    apply(
+      () => saveProjectGroupAction(g, userId),
+      (state) => ({
+        ...state,
+        groups: [...state.groups, g],
+      })
+    );
 
   const updateGroup = (id: string, changes: GroupChanges) =>
-    apply(async (next) => {
-      const group = next.groups.find((item) => item.id === id);
-      return group ? saveProjectGroupAction(group, userId) : { success: false, error: 'Organization / person no longer exists.' };
-    }, (state) => ({
-      ...state,
-      groups: state.groups.map((group) => group.id === id ? { ...group, ...changes } : group),
-    }));
+    apply(
+      async (next) => {
+        const group = next.groups.find((item) => item.id === id);
+        return group
+          ? saveProjectGroupAction(group, userId)
+          : { success: false, error: 'Organization or person no longer exists.' };
+      },
+      (state) => ({
+        ...state,
+        groups: state.groups.map((group) => (group.id === id ? { ...group, ...changes } : group)),
+      })
+    );
 
-  const removeGroup = (g: ProjectGroup) => {
-    const count = projects.filter((p) => p.group_id === g.id).length;
-    if (
-      !confirm(
-        `Delete "${g.name}"?${
-          count ? ` Its ${count} project(s) will become Unassigned.` : ''
-        }`
-      )
-    )
-      return;
+  const removeGroupConfirmed = (g: ProjectGroup) =>
     apply(
       () => deleteProjectGroupAction(g.id, userId),
       (state) => ({
@@ -1127,131 +1552,233 @@ export function ProjectsView({
         groups: state.groups.filter((x) => x.id !== g.id),
       })
     );
+
+  const requestDeleteGroup = (g: ProjectGroup) => {
+    const projectCount = projects.filter((p) => p.group_id === g.id).length;
+    setPendingDelete({ type: 'group', group: g, projectCount });
+  };
+
+  const confirmDelete = async () => {
+    if (!pendingDelete) return;
+    if (pendingDelete.type === 'project') {
+      await removeProject(pendingDelete.project.id);
+    } else {
+      await removeGroupConfirmed(pendingDelete.group);
+    }
   };
 
   const sortedGroups = [...groups].sort(
     (a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name)
   );
-  const ownerOf = (p: Project) =>
-    groups.some((g) => g.id === p.group_id) ? p.group_id : null;
 
-  const renderSection = (
-    status: ProjectStatus,
-    heading: string,
-    sub: string,
-    addLabel: string
-  ) => {
-    const list = projects.filter((p) => p.status === status).sort((a, b) => a.order - b.order);
-    const buckets = [...sortedGroups, null]
-      .map((g) => ({ g, items: list.filter((p) => ownerOf(p) === (g?.id ?? null)) }))
-      .filter((b) => b.items.length > 0);
+  const activeProjects = projects.filter((p) => p.status === 'active');
+  const plannedProjects = projects.filter((p) => p.status === 'planned');
 
-    return (
-      <section className="space-y-3" aria-label={heading}>
-        <div className="pb-2.5 border-b border-subtle">
-          <h3 className="text-sm font-black font-sans uppercase tracking-tight text-main">
-            {heading} <span className="text-sub font-mono text-[11px]">({list.length})</span>
-          </h3>
-          <p className="text-[11px] font-mono text-sub uppercase tracking-wider">{sub}</p>
-        </div>
+  const tabs: { id: FilterTab; label: string; count: number }[] = [
+    { id: 'all', label: 'All', count: projects.length },
+    { id: 'active', label: 'Ongoing', count: activeProjects.length },
+    { id: 'planned', label: 'Planned', count: plannedProjects.length },
+  ];
 
-        <CreateProjectRow
-          groups={sortedGroups}
-          placeholder={addLabel}
-          onAdd={(t, gid) => createProject(t, status, gid)}
-        />
-
-        {buckets.map(({ g, items }) => {
-          const groupColor = g?.color || (g ? '#FE8019' : undefined);
-          return (
-            <div
-              key={g?.id ?? 'unassigned'}
-              className="p-3.5 sm:p-4 border transition-colors space-y-3 bg-card/40"
-              style={{
-                borderColor: groupColor || 'var(--border-main)',
-              }}
-            >
-              <div className="flex items-center justify-between pb-2 border-b border-subtle">
-                <h4
-                  className="flex items-center gap-2 text-xs font-mono font-bold uppercase tracking-wider"
-                  style={{ color: groupColor || 'var(--text-sub)' }}
-                >
-                  {g ? <GroupIcon kind={g.kind} style={{ color: groupColor }} /> : null}
-                  <span>{g ? g.name : 'Unassigned'}</span>
-                  <span className="text-[10px] opacity-75 font-normal">
-                    ({items.length} {items.length === 1 ? 'project' : 'projects'})
-                  </span>
-                </h4>
-              </div>
-
-              <div className="space-y-2.5">
-                {items.map((p) => (
-                  <ProjectCard
-                    key={p.id}
-                    project={p}
-                    groups={sortedGroups}
-                    onChange={(edit) => updateProject(p.id, edit)}
-                    onDelete={() => removeProject(p.id)}
-                  />
-                ))}
-              </div>
-            </div>
-          );
-        })}
-      </section>
-    );
+  const handleTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
+    let nextIndex = -1;
+    if (e.key === 'ArrowRight') nextIndex = (index + 1) % tabs.length;
+    else if (e.key === 'ArrowLeft') nextIndex = (index - 1 + tabs.length) % tabs.length;
+    else if (e.key === 'Home') nextIndex = 0;
+    else if (e.key === 'End') nextIndex = tabs.length - 1;
+    if (nextIndex === -1) return;
+    e.preventDefault();
+    setActiveTab(tabs[nextIndex].id);
+    tabRefs.current[nextIndex]?.focus();
   };
+
+  const focusFirstAddInput = () => {
+    firstAddInputRef.current?.focus();
+    firstAddInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+
+  const showActive = activeTab === 'all' || activeTab === 'active';
+  const showPlanned = activeTab === 'all' || activeTab === 'planned';
 
   return (
     <SessionExpiredContext.Provider value={onSessionExpired}>
-      <div className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6">
-        <div className="bg-card p-4 sm:p-6 border border-main shadow-xs space-y-8">
-          {error && (
-            <div role="alert" className="text-xs font-mono text-[#FF3B30] border border-[#FF3B30] px-3 py-2 flex items-center justify-between gap-2">
-              <span>{isAuthError(error) ? 'Session expired: Valid session required.' : error}</span>
-              {isAuthError(error) && onSessionExpired && (
+      <div className="w-full max-w-4xl mx-auto px-4 sm:px-6 pb-10 min-w-0 space-y-6">
+        <header className="flex flex-wrap items-end justify-between gap-3 pt-1 pb-4 border-b border-main">
+          <div className="min-w-0">
+            <h2 className="font-serif text-[28px] sm:text-[32px] font-medium tracking-[-0.02em] leading-[1.15] text-main">
+              Projects
+            </h2>
+            <p className="mt-1 text-sm text-sub">
+              Ongoing work and future plans, organized cleanly on one sheet.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            disabled={loading && !hasLoadedData}
+            onClick={() => setIsGlobalSettingsOpen(true)}
+            className="btn-secondary min-h-[44px] sm:min-h-[40px] shrink-0"
+          >
+            <Settings className="h-4 w-4 text-sub" aria-hidden="true" />
+            <span>Organizations &amp; people</span>
+          </button>
+        </header>
+
+        {error && !loadFailed ? (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-[8px] border border-main bg-destructive-soft px-3.5 py-2.5 text-sm text-destructive"
+          >
+            <span className="min-w-0 break-words">
+              {isAuthError(error) ? 'Session expired. Valid session required.' : error}
+            </span>
+            <div className="flex items-center gap-3 shrink-0">
+              {isAuthError(error) && onSessionExpired ? (
                 <button
                   type="button"
                   onClick={onSessionExpired}
-                  className="underline font-bold uppercase hover:text-white cursor-pointer text-[11px] shrink-0"
+                  className="text-xs font-medium underline hover:text-main"
                 >
                   Unlock with PIN
                 </button>
-              )}
+              ) : null}
+              <button
+                type="button"
+                onClick={() => setError('')}
+                aria-label="Dismiss error"
+                className="flex h-8 w-8 items-center justify-center rounded-[6px] text-destructive hover:bg-subtle transition-colors"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
             </div>
-          )}
-
-          {/* Top Header bar with clean action: Settings button */}
-          <div className="flex items-center justify-between pb-3 border-b border-subtle">
-            <div>
-              <h2 className="text-sm sm:text-base font-black font-sans uppercase tracking-tight text-main">
-                Projects & Directives
-              </h2>
-              <p className="text-[11px] font-mono text-sub uppercase tracking-wider">
-                Manage ongoing execution and strategic planning
-              </p>
-            </div>
-
-            <button
-              disabled={loading}
-              onClick={() => setIsGlobalSettingsOpen(true)}
-              className="flex items-center gap-1.5 h-8 px-3 border border-main bg-input hover:bg-subtle text-xs font-mono font-bold text-sub hover:text-main cursor-pointer transition-colors"
-              title="Configure Organizations and People"
-            >
-              <Settings className="w-3.5 h-3.5 text-[#FF3B30]" />
-              <span className="hidden sm:inline">ORGANIZATIONS & PEOPLE</span>
-            </button>
           </div>
+        ) : null}
 
-          {loading ? (
-            <p className="text-xs font-mono text-sub uppercase tracking-wider">{error ? 'Reopen the Projects tab to retry.' : 'Loading projects...'}</p>
-          ) : (
-            <>
-              {renderSection('active', 'Ongoing Projects', 'In progress right now', 'Add ongoing project')}
-              {renderSection('planned', 'Future Projects', 'Plan before you start', 'Add future project')}
-            </>
-          )}
-        </div>
+        {loading && !hasLoadedData ? (
+          <div role="status" aria-live="polite" className="py-10 space-y-3">
+            <p className="text-sm text-sub">Loading projects...</p>
+            <div className="space-y-2.5 pt-2" aria-hidden="true">
+              <div className="h-px w-full bg-[var(--border-subtle)]" />
+              <div className="h-5 w-48 rounded-[4px] bg-subtle" />
+              <div className="h-px w-full bg-[var(--border-subtle)]" />
+              <div className="h-5 w-64 rounded-[4px] bg-subtle" />
+              <div className="h-px w-full bg-[var(--border-subtle)]" />
+            </div>
+          </div>
+        ) : loadFailed ? (
+          <div
+            role="alert"
+            className="border-y border-main py-8 space-y-3"
+          >
+            <h3 className="font-serif text-xl font-medium text-main">Could not load projects</h3>
+            <p className="text-sm text-destructive break-words">
+              {isAuthError(error) ? 'Session expired. Valid session required.' : error}
+            </p>
+            <div className="flex flex-wrap items-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setReloadTick((n) => n + 1)}
+                className="btn-secondary min-h-[44px] sm:min-h-[40px]"
+              >
+                <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                Try again
+              </button>
+              {isAuthError(error) && onSessionExpired ? (
+                <button
+                  type="button"
+                  onClick={onSessionExpired}
+                  className="btn-primary min-h-[44px] sm:min-h-[40px]"
+                >
+                  Unlock with PIN
+                </button>
+              ) : null}
+            </div>
+          </div>
+        ) : (
+          <>
+            <div
+              role="tablist"
+              aria-label="Filter projects by stage"
+              className="flex items-center gap-1 border-b border-subtle overflow-x-auto"
+            >
+              {tabs.map((tab, index) => {
+                const isSelected = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    ref={(el) => {
+                      tabRefs.current[index] = el;
+                    }}
+                    id={`${tablistId}-tab-${tab.id}`}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    aria-controls={`${tablistId}-panel`}
+                    tabIndex={isSelected ? 0 : -1}
+                    onClick={() => setActiveTab(tab.id)}
+                    onKeyDown={(e) => handleTabKeyDown(e, index)}
+                    className={`relative inline-flex min-h-[44px] shrink-0 items-center gap-2 whitespace-nowrap border-b-2 px-3.5 text-sm transition-colors ${
+                      isSelected
+                        ? 'border-accent font-medium text-main'
+                        : 'border-transparent text-sub hover:text-main'
+                    }`}
+                  >
+                    <span>{tab.label}</span>
+                    <span className="font-mono text-xs text-muted tabular-nums">{tab.count}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div
+              id={`${tablistId}-panel`}
+              role="tabpanel"
+              aria-labelledby={`${tablistId}-tab-${activeTab}`}
+              className="space-y-10 pt-2 min-w-0"
+            >
+              {showActive ? (
+                <ProjectStatusSection
+                  status="active"
+                  heading="Ongoing Projects"
+                  sub="In progress right now"
+                  addLabel="Add ongoing project"
+                  placeholder="Name of an active project"
+                  isFirstVisible
+                  projects={projects}
+                  totalProjectCount={projects.length}
+                  sortedGroups={sortedGroups}
+                  activeTab={activeTab}
+                  inputRef={firstAddInputRef}
+                  onFocusFirstAddInput={focusFirstAddInput}
+                  onViewAll={() => setActiveTab('all')}
+                  onCreateProject={createProject}
+                  onUpdateProject={updateProject}
+                  onRequestDeleteProject={(project) => setPendingDelete({ type: 'project', project })}
+                />
+              ) : null}
+              {showPlanned ? (
+                <ProjectStatusSection
+                  status="planned"
+                  heading="Future Projects"
+                  sub="Plan before you start"
+                  addLabel="Add future project"
+                  placeholder="Name of a planned project"
+                  isFirstVisible={!showActive}
+                  projects={projects}
+                  totalProjectCount={projects.length}
+                  sortedGroups={sortedGroups}
+                  activeTab={activeTab}
+                  inputRef={!showActive ? firstAddInputRef : undefined}
+                  onFocusFirstAddInput={focusFirstAddInput}
+                  onViewAll={() => setActiveTab('all')}
+                  onCreateProject={createProject}
+                  onUpdateProject={updateProject}
+                  onRequestDeleteProject={(project) => setPendingDelete({ type: 'project', project })}
+                />
+              ) : null}
+            </div>
+          </>
+        )}
 
         <GlobalProjectSettingsModal
           isOpen={isGlobalSettingsOpen}
@@ -1259,7 +1786,13 @@ export function ProjectsView({
           groups={groups}
           onSaveGroup={saveGroup}
           onUpdateGroup={updateGroup}
-          onDeleteGroup={removeGroup}
+          onRequestDeleteGroup={requestDeleteGroup}
+        />
+
+        <ConfirmDeleteModal
+          target={pendingDelete}
+          onClose={() => setPendingDelete(null)}
+          onConfirm={confirmDelete}
         />
       </div>
     </SessionExpiredContext.Provider>
