@@ -126,21 +126,27 @@ function InviteSetup({ token }: { token: string }) {
 
   if (!isValidToken) {
     return (
-      <div className="w-full max-w-md bg-card border border-main rounded-[12px] p-6 sm:p-8 space-y-5 text-center">
-        <div className="w-11 h-11 rounded-[8px] bg-destructive-soft border border-destructive/30 text-destructive flex items-center justify-center mx-auto">
-          <AlertCircle className="w-5 h-5" aria-hidden="true" />
+      <div className="w-full max-w-md bg-card border border-main rounded-[12px] p-6 sm:p-8 space-y-6">
+        <div className="flex items-center gap-2.5 pb-4 border-b border-main">
+          <ZenithLogo className="w-7 h-7 flex-shrink-0" />
+          <span className="font-sans text-sm font-semibold text-main">Zenith</span>
         </div>
-        <div className="space-y-1.5">
-          <h1 className="font-serif text-[26px] font-medium tracking-[-0.02em] leading-[1.15] text-main">
-            Invitation invalid
-          </h1>
-          <p className="text-sm text-sub leading-[1.5]">
-            {tokenError || 'This invitation link is expired, invalid, or has already been used.'}
-          </p>
+        <div className="space-y-4 text-center">
+          <div className="w-11 h-11 rounded-[8px] bg-destructive-soft border border-destructive/30 text-destructive flex items-center justify-center mx-auto">
+            <AlertCircle className="w-5 h-5" aria-hidden="true" />
+          </div>
+          <div className="space-y-1.5">
+            <h1 className="font-serif text-[26px] font-medium tracking-[-0.02em] leading-[1.15] text-main">
+              Invitation invalid
+            </h1>
+            <p className="text-sm text-sub leading-[1.5]">
+              {tokenError || 'This invitation link is expired, invalid, or has already been used.'}
+            </p>
+          </div>
         </div>
         <Link
           href="/"
-          className="btn-secondary w-full min-h-[44px]"
+          className="btn-primary w-full min-h-[44px]"
         >
           Return to Zenith home
         </Link>

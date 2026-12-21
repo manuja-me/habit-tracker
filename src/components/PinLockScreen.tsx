@@ -341,13 +341,17 @@ export function PinLockScreen({ onUnlock, onCancel, className }: PinLockScreenPr
     ? pendingNewPin
       ? 'Confirm new PIN'
       : 'Update your PIN'
-    : 'Unlock Zenith';
+    : 'Unlock ledger';
 
   const subtitleText = legacyPinToUpgrade
     ? pendingNewPin
       ? 'Re-enter your new 6-digit PIN to save and unlock.'
       : 'Your 4-digit PIN is verified. Choose a new 6-digit PIN to upgrade your account.'
-    : 'Enter your 6-digit PIN to unlock Zenith.';
+    : 'Personal habits, daily planner, and projects.';
+
+  const todayLabel = isHydrated
+    ? new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric' }).format(new Date())
+    : '';
 
   const labelText = legacyPinToUpgrade
     ? pendingNewPin
@@ -393,24 +397,31 @@ export function PinLockScreen({ onUnlock, onCancel, className }: PinLockScreenPr
           isOverlay ? 'shadow-dialog dialog-panel-in' : ''
         }`}
       >
-        <div className="border-b border-subtle pb-5 space-y-3">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-center gap-2.5">
+        <div className="border-b border-main pb-5 space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
               <ZenithLogo className="w-7 h-7 flex-shrink-0" />
-              <span className="font-sans text-sm font-semibold text-sub">
+              <span className="font-sans text-sm font-semibold text-main">
                 Zenith
               </span>
             </div>
-            {onCancel && (
-              <button
-                type="button"
-                onClick={onCancel}
-                aria-label="Close"
-                className="-mr-2 -mt-2 flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-[8px] text-sub hover:text-main hover:bg-subtle transition-colors"
-              >
-                <X className="w-4 h-4" aria-hidden="true" />
-              </button>
-            )}
+            <div className="flex items-center gap-2">
+              {todayLabel && !onCancel && (
+                <span className="font-mono text-xs text-muted tabular-nums">
+                  {todayLabel}
+                </span>
+              )}
+              {onCancel && (
+                <button
+                  type="button"
+                  onClick={onCancel}
+                  aria-label="Close"
+                  className="-mr-2 flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-[8px] text-sub hover:text-main hover:bg-subtle transition-colors"
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="space-y-1">
@@ -436,21 +447,21 @@ export function PinLockScreen({ onUnlock, onCancel, className }: PinLockScreenPr
                 {labelText}
               </span>
 
-              <span className="grid grid-cols-6 gap-2" aria-hidden="true">
+              <span className="grid grid-cols-6 gap-1.5 sm:gap-2 w-full min-w-0" aria-hidden="true">
                 {[0, 1, 2, 3, 4, 5].map((index) => {
                   const isFilled = pin.length > index;
                   const isCurrent = pin.length === index && lockoutSeconds === null && !isVerifying;
                   return (
                     <span
                       key={index}
-                      className={`h-12 sm:h-14 rounded-[8px] flex items-center justify-center border transition-colors ${
+                      className={`min-w-0 w-full h-12 sm:h-14 rounded-[8px] flex items-center justify-center border transition-colors ${
                         errorMsg
                           ? 'border-destructive bg-destructive-soft'
                           : isFilled
                           ? 'border-accent bg-subtle'
                           : isCurrent
-                          ? 'border-strong bg-input'
-                          : 'border-main bg-input'
+                          ? 'border-strong bg-input ring-1 ring-[var(--border-strong)]'
+                          : 'border-[var(--border-strong)]/70 bg-input'
                       }`}
                     >
                       {isFilled ? (

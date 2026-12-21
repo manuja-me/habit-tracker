@@ -410,13 +410,14 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Editorial controls */
+/* Editorial controls inside @layer components so Tailwind utilities can override cleanly */
+@layer components {
 .btn-primary {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
-  min-height: 40px;
+  min-height: 44px;
   padding: 0.5rem 1rem;
   border-radius: var(--radius-md);
   border: 1px solid transparent;
@@ -445,7 +446,7 @@
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
-  min-height: 40px;
+  min-height: 44px;
   padding: 0.5rem 1rem;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-main);
@@ -517,6 +518,13 @@
   outline: 2px solid var(--accent);
   outline-offset: 1px;
   border-color: var(--accent);
+}
+}
+
+html.theme-switching *,
+html.theme-switching *::before,
+html.theme-switching *::after {
+  transition: none !important;
 }
 
 .shadow-dialog {

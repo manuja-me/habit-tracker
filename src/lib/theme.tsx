@@ -89,7 +89,13 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const setTheme = (newTheme: Theme | LegacyTheme) => {
     const resolved = normalizeTheme(newTheme) ?? 'light';
     setThemeState(resolved);
-    document.documentElement.setAttribute('data-theme', resolved);
+    const root = document.documentElement;
+    root.classList.add('theme-switching');
+    root.setAttribute('data-theme', resolved);
+    void root.offsetHeight;
+    requestAnimationFrame(() => {
+      root.classList.remove('theme-switching');
+    });
     try {
       localStorage.setItem(THEME_KEY, resolved);
     } catch (e) {
