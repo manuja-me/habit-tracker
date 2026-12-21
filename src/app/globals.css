@@ -260,7 +260,6 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     min-height: 100dvh;
-    transition: background-color 180ms ease, color 180ms ease;
   }
 
   a[href],
@@ -530,6 +529,9 @@
   top: 0.75rem;
   left: 0.75rem;
   z-index: 100;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
   padding: 0.625rem 1rem;
   border-radius: var(--radius-md);
   background-color: var(--accent);

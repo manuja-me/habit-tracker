@@ -18,22 +18,23 @@ export function ZenithLogo({ className = 'w-6 h-6', size }: ZenithLogoProps) {
     >
       <rect width="32" height="32" rx="7" fill="var(--accent)" />
       <path
-        d="M9 20.5a7 7 0 0 1 14 0"
+        d="M8.5 22L16 10.5L23.5 22"
         fill="none"
         stroke="var(--accent-fg)"
-        strokeWidth="2"
+        strokeWidth="2.1"
         strokeLinecap="round"
+        strokeLinejoin="round"
       />
-      <circle cx="16" cy="11" r="1.5" fill="var(--accent-fg)" />
       <line
-        x1="7"
-        y1="20.5"
-        x2="25"
-        y2="20.5"
+        x1="6.5"
+        y1="22"
+        x2="25.5"
+        y2="22"
         stroke="var(--accent-fg)"
         strokeWidth="2"
         strokeLinecap="round"
       />
+      <circle cx="16" cy="7.2" r="1.5" fill="var(--accent-fg)" />
     </svg>
   );
 }

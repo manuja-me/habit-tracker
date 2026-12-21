@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, Suspense, useId, useSyncExternalStore } from 'react';
+import Link from 'next/link';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { validateInviteTokenAction, completeInviteSetupAction } from '../../lib/server/auth';
 import { ShieldCheck, AlertCircle, ArrowRight, Check, Sun, Moon, Loader2 } from 'lucide-react';
@@ -137,13 +138,12 @@ function InviteSetup({ token }: { token: string }) {
             {tokenError || 'This invitation link is expired, invalid, or has already been used.'}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => router.push('/')}
+        <Link
+          href="/"
           className="btn-secondary w-full min-h-[44px]"
         >
-          Return to Zenith
-        </button>
+          Return to Zenith home
+        </Link>
       </div>
     );
   }
