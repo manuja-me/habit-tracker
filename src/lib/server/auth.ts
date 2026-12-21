@@ -375,6 +375,60 @@ export async function verifyPinAction(enteredPin: string): Promise<{
 }
 
 /**
+ * Server Action: Temporary localhost development bypass to open Zenith without PIN prompt.
+ * Strictly gated to NODE_ENV === 'development' and loopback Host headers.
+ */
+export async function devLocalhostUnlockAction(): Promise<{
+  success: boolean;
+  user?: SessionUser;
+}> {
+  if (process.env.NODE_ENV !== 'development') {
+    return { success: false };
+  }
+
+  const host = (await headers()).get('host') ?? '';
+  if (!/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(host)) {
+    return { success: false };
+  }
+
+  let ownerUser: SessionUser = {
+    userId: OWNER_USER_ID,
+    username: 'Owner',
+    role: 'owner',
+  };
+
+  const supabase = getServerSupabase();
+  if (supabase) {
+    try {
+      const { data, error } = await supabase
+        .from('app_users')
+        .select('id, username, role, deactivated_at')
+        .eq('id', OWNER_USER_ID)
+        .maybeSingle();
+
+      if (!error && data) {
+        if (data.deactivated_at) {
+          return { success: false };
+        }
+        ownerUser = {
+          userId: data.id,
+          username: data.username || 'Owner',
+          role: data.role === 'owner' ? 'owner' : 'member',
+        };
+      }
+    } catch {
+      // Fall back to default local owner identity when DB lookup fails in dev
+    }
+  }
+
+  const token = createSessionToken(ownerUser);
+  const cookieStore = await cookies();
+  cookieStore.set(COOKIE_NAME, token, COOKIE_OPTS);
+
+  return { success: true, user: ownerUser };
+}
+
+/**
  * Server Action: Check if client has a valid session cookie and return user metadata
  */
 export async function checkSessionUserAction(): Promise<{

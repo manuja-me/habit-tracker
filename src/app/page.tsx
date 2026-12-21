@@ -7,7 +7,7 @@ import { Habit } from '../lib/types';
 import { calculateHabitStats, isDaySuccessful } from '../lib/utils/streaks';
 import { getTodayDateString, isHabitDueOnDate } from '../lib/utils/date';
 import { calculateGamificationProfile } from '../lib/utils/gamification';
-import { checkSessionUserAction, lockSessionAction, type SessionUser } from '../lib/server/auth';
+import { checkSessionUserAction, devLocalhostUnlockAction, lockSessionAction, type SessionUser } from '../lib/server/auth';
 import { getUnlockedTabUserId, lockTab, unlockTab } from '../lib/utils/tab-session';
 import { useAppShortcuts } from '../lib/hooks/useAppShortcuts';
 import { useGamificationFeedback } from '../lib/hooks/useGamificationFeedback';
@@ -225,6 +225,19 @@ export default function HabitTrackerPage() {
           if (!isMounted) return;
           if (authenticated && sessionUser?.userId === tabUserId) {
             handleUnlockSuccess(sessionUser);
+            return;
+          }
+        }
+
+        const isLocalhostDev =
+          process.env.NODE_ENV === 'development' &&
+          typeof window !== 'undefined' &&
+          ['localhost', '127.0.0.1', '::1', '[::1]'].includes(window.location.hostname);
+        if (isLocalhostDev) {
+          const devRes = await devLocalhostUnlockAction();
+          if (!isMounted) return;
+          if (devRes.success && devRes.user) {
+            handleUnlockSuccess(devRes.user);
             return;
           }
         }

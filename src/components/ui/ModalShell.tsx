@@ -178,7 +178,7 @@ export function ModalShell({
           ) : null}
         </div>
 
-        <div className="flex-1 overflow-y-auto px-5 py-4">{children}</div>
+        <div className="flex-1 overflow-y-auto px-5 pt-4 pb-6">{children}</div>
 
         {footer ? (
           <div className="flex flex-wrap items-center justify-end gap-2 px-5 py-3.5 border-t border-subtle bg-main/40 flex-shrink-0">
