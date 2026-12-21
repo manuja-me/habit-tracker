@@ -1,260 +1,365 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
+import { Flame } from 'lucide-react';
 import { Habit, HabitLog } from '../lib/types';
-import { generateHeatmapData, calculateHabitStats } from '../lib/utils/streaks';
 import { formatDisplayDate } from '../lib/utils/date';
-import { getHabitIcon, COLOR_PALETTES } from '../lib/utils/icons';
-import { Flame, Info, Layers } from 'lucide-react';
+import { getHabitIcon } from '../lib/utils/icons';
+import { calculateHabitStats, generateHeatmapData } from '../lib/utils/streaks';
 
 interface MinimalHeatmapProps {
   habits: Habit[];
   logs: Record<string, HabitLog>;
 }
 
+interface SelectedDayDetail {
+  date: string;
+  count: number;
+  total: number;
+  completedHabits: string[];
+  scopeLabel: string;
+}
+
+const HEATMAP_LEVEL_VARS = [
+  'var(--heatmap-0)',
+  'var(--heatmap-1)',
+  'var(--heatmap-2)',
+  'var(--heatmap-3)',
+  'var(--heatmap-4)',
+] as const;
+
+function getCellBackground(level: number): string {
+  const clamped = Math.min(4, Math.max(0, Math.round(level)));
+  return HEATMAP_LEVEL_VARS[clamped];
+}
+
 export function MinimalHeatmap({ habits, logs }: MinimalHeatmapProps) {
-  const [hoveredDay, setHoveredDay] = useState<{
-    date: string;
-    count: number;
-    total: number;
-    completedHabits: string[];
-    habitTitle?: string;
-  } | null>(null);
+  const activeHabits = useMemo(() => habits.filter((h) => !h.archived), [habits]);
 
-  const activeHabits = useMemo(() => {
-    return habits.filter((h) => !h.archived);
-  }, [habits]);
-
-  // 1. Overall Heatmap Data (All Habits)
-  const overallHeatmapData = useMemo(() => {
-    return generateHeatmapData(habits, logs, 364);
-  }, [habits, logs]);
+  const overallHeatmapData = useMemo(
+    () => generateHeatmapData(habits, logs, 364),
+    [habits, logs]
+  );
 
   const overallWeeks = useMemo(() => {
-    const cols: typeof overallHeatmapData[] = [];
+    const cols: (typeof overallHeatmapData)[] = [];
     for (let i = 0; i < overallHeatmapData.length; i += 7) {
       cols.push(overallHeatmapData.slice(i, i + 7));
     }
     return cols;
   }, [overallHeatmapData]);
 
-  const activeDays = overallHeatmapData.filter((d) => d.count > 0 && d.total > 0).length;
-  const totalCheckins = overallHeatmapData.reduce((acc, d) => acc + (d.total > 0 ? d.count : 0), 0);
+  const latestDay = overallHeatmapData[overallHeatmapData.length - 1];
 
-  // 2. Individual Heatmap Data per Habit
+  const [selectedDay, setSelectedDay] = useState<SelectedDayDetail | null>(() =>
+    latestDay
+      ? {
+          date: latestDay.date,
+          count: latestDay.count,
+          total: latestDay.total,
+          completedHabits: latestDay.completedHabits,
+          scopeLabel: 'All habits',
+        }
+      : null
+  );
+
+  const activeDays = useMemo(
+    () => overallHeatmapData.filter((d) => d.count > 0 && d.total > 0).length,
+    [overallHeatmapData]
+  );
+
+  const totalCheckins = useMemo(
+    () => overallHeatmapData.reduce((acc, d) => acc + (d.total > 0 ? d.count : 0), 0),
+    [overallHeatmapData]
+  );
+
   const individualHeatmaps = useMemo(() => {
     return activeHabits.map((habit) => {
       const data = generateHeatmapData(habits, logs, 364, habit.id);
-      const cols: typeof data[] = [];
+      const cols: (typeof data)[] = [];
       for (let i = 0; i < data.length; i += 7) {
         cols.push(data.slice(i, i + 7));
       }
       const stats = calculateHabitStats(habit, logs);
-      const habitColor = COLOR_PALETTES.find((c) => c.hex.toLowerCase() === habit.color.toLowerCase()) || COLOR_PALETTES[0];
-      return {
-        habit,
-        stats,
-        weeks: cols,
-        habitColor,
-      };
+      return { habit, stats, weeks: cols };
     });
   }, [activeHabits, habits, logs]);
 
-  const getOverallLevelStyle = (level: number) => {
-    switch (level) {
-      case 1:
-        return 'bg-[#FF3B30]/25 border-[#FF3B30]/40';
-      case 2:
-        return 'bg-[#FF3B30]/50 border-[#FF3B30]/65';
-      case 3:
-        return 'bg-[#FF3B30]/75 border-[#FF3B30]/85';
-      case 4:
-        return 'bg-[#FF3B30] border-[#FF3B30]';
-      default:
-        return 'bg-[var(--heatmap-empty)] border-subtle hover:border-main';
-    }
-  };
-
-  const getIndividualDayStyle = (level: number) => {
-    if (level === 0) {
-      return 'bg-[var(--heatmap-empty)] border-subtle hover:border-main';
-    }
-    // High intensity fill matching habit color or Swiss Red
-    return 'border border-white/20';
-  };
+  const activeDetail: SelectedDayDetail | null =
+    selectedDay ||
+    (latestDay
+      ? {
+          date: latestDay.date,
+          count: latestDay.count,
+          total: latestDay.total,
+          completedHabits: latestDay.completedHabits,
+          scopeLabel: 'All habits',
+        }
+      : null);
 
   return (
-    <div className="w-full max-w-4xl xl:max-w-7xl mx-auto px-3.5 sm:px-6 space-y-4 sm:space-y-6">
-      {/* 1. TOP SECTION: Overall Consistency Heatmap (All Habits) */}
-      <div className="p-4 sm:p-5 rounded-none bg-card border border-main transition-colors space-y-4">
-        {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-subtle pb-3">
+    <div className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6 space-y-6">
+      <section
+        aria-labelledby="heatmap-heading"
+        className="bg-card border border-main rounded-[12px] p-4 sm:p-6 space-y-4"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-4 border-b border-subtle">
           <div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-sm sm:text-base font-black font-sans uppercase tracking-tight text-main">
-                Consistency Heatmap
-              </h2>
-            </div>
-            <p className="text-xs text-sub font-mono uppercase tracking-wider mt-0.5">
-              {totalCheckins} TOTAL LOGS ACROSS {activeDays} ACTIVE DAYS (PAST 52 WEEKS)
+            <h2
+              id="heatmap-heading"
+              className="font-serif text-2xl sm:text-[26px] font-medium tracking-[-0.02em] leading-[1.2] text-main"
+            >
+              Consistency heatmap
+            </h2>
+            <p className="text-xs sm:text-sm text-sub mt-1 font-mono tabular-nums">
+              {totalCheckins.toLocaleString()} completions across {activeDays.toLocaleString()} active {activeDays === 1 ? 'day' : 'days'} (past 52 weeks)
             </p>
           </div>
 
-          <div className="flex items-center gap-1.5 text-sub text-[10px] font-mono uppercase tracking-wider self-end sm:self-auto">
-            <span>LESS</span>
-            <div className="w-2.5 h-2.5 rounded-none bg-[var(--heatmap-empty)] border border-subtle" />
-            <div className="w-2.5 h-2.5 rounded-none bg-[#FF3B30]/25 border border-[#FF3B30]/40" />
-            <div className="w-2.5 h-2.5 rounded-none bg-[#FF3B30]/50 border border-[#FF3B30]/65" />
-            <div className="w-2.5 h-2.5 rounded-none bg-[#FF3B30]/75 border border-[#FF3B30]/85" />
-            <div className="w-2.5 h-2.5 rounded-none bg-[#FF3B30] border border-[#FF3B30]" />
-            <span>MORE</span>
+          <div
+            className="flex items-center gap-1.5 text-xs text-muted self-start sm:self-auto"
+            aria-label="Heatmap intensity legend from less to more completions"
+          >
+            <span>Less</span>
+            {HEATMAP_LEVEL_VARS.map((cssVar, idx) => (
+              <span
+                key={cssVar}
+                className="w-3 h-3 rounded-[3px] border border-subtle"
+                style={{ backgroundColor: cssVar }}
+                aria-hidden="true"
+                title={`Level ${idx}`}
+              />
+            ))}
+            <span>More</span>
           </div>
         </div>
 
-        {/* Heatmap Grid */}
-        <div className="overflow-x-auto -mx-3.5 px-3.5 sm:mx-0 sm:px-0 pb-2">
-          <div className="flex gap-1 min-w-[700px] justify-between">
-            {overallWeeks.map((week, wIdx) => (
-              <div key={wIdx} className="flex flex-col gap-1">
-                {week.map((day) => (
-                  <div
-                    key={day.date}
-                    onClick={() => setHoveredDay({ ...day, habitTitle: 'All Habits' })}
-                    onMouseEnter={() => setHoveredDay({ ...day, habitTitle: 'All Habits' })}
-                    onMouseLeave={() => setHoveredDay(null)}
-                    className={`w-3 h-3 rounded-none border transition-all duration-100 cursor-pointer touch-manipulation ${getOverallLevelStyle(
-                      day.level
-                    )}`}
-                  />
+        {activeHabits.length === 0 ? (
+          <div className="py-12 px-4 text-center max-w-md mx-auto">
+            <h3 className="font-serif text-xl font-medium text-main">
+              No habits to plot yet
+            </h3>
+            <p className="text-sm text-sub mt-2 leading-relaxed">
+              Your 52-week consistency grid fills in as you log habits. Add a habit from the Today view to begin recording daily history.
+            </p>
+          </div>
+        ) : (
+          <>
+            <div className="overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0 pb-2">
+              <div
+                className="flex gap-1 min-w-[680px] justify-between"
+                role="group"
+                aria-label="Overall daily completions over the past 52 weeks"
+              >
+                {overallWeeks.map((week, wIdx) => (
+                  <div key={wIdx} className="flex flex-col gap-1">
+                    {week.map((day) => {
+                      const isSelected =
+                        activeDetail?.scopeLabel === 'All habits' &&
+                        activeDetail.date === day.date;
+                      const ariaText =
+                        day.total === 0
+                          ? `${formatDisplayDate(day.date)}: No habits due`
+                          : `${formatDisplayDate(day.date)}: ${day.count} of ${day.total} completed`;
+
+                      return (
+                        <button
+                          key={day.date}
+                          type="button"
+                          onClick={() =>
+                            setSelectedDay({
+                              date: day.date,
+                              count: day.count,
+                              total: day.total,
+                              completedHabits: day.completedHabits,
+                              scopeLabel: 'All habits',
+                            })
+                          }
+                          onFocus={() =>
+                            setSelectedDay({
+                              date: day.date,
+                              count: day.count,
+                              total: day.total,
+                              completedHabits: day.completedHabits,
+                              scopeLabel: 'All habits',
+                            })
+                          }
+                          aria-label={ariaText}
+                          aria-pressed={isSelected}
+                          className={`w-3 h-3 rounded-[3px] border transition-transform duration-100 touch-manipulation ${
+                            day.level === 0 ? 'border-subtle' : 'border-transparent'
+                          } ${
+                            isSelected
+                              ? 'ring-2 ring-[var(--accent)] ring-offset-1 ring-offset-[var(--bg-card)]'
+                              : ''
+                          }`}
+                          style={{ backgroundColor: getCellBackground(day.level) }}
+                        />
+                      );
+                    })}
+                  </div>
                 ))}
               </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Hover detail */}
-        <div className="pt-2 border-t border-subtle text-xs font-mono text-main min-h-[1.75rem] flex items-center">
-          {hoveredDay ? (
-            <div className="flex items-center gap-2 animate-in fade-in duration-100 flex-wrap">
-              <span className="font-bold text-[#FF3B30]">
-                {formatDisplayDate(hoveredDay.date)}:
-              </span>
-              {hoveredDay.total === 0 ? (
-                <span className="text-sub">No habits active on this date</span>
-              ) : (
-                <span>
-                  {hoveredDay.count} / {hoveredDay.total} completed
-                </span>
-              )}
-              {hoveredDay.completedHabits && hoveredDay.completedHabits.length > 0 && (
-                <span className="text-sub text-[11px] truncate max-w-sm">
-                  ({hoveredDay.completedHabits.join(', ')})
-                </span>
-              )}
             </div>
-          ) : (
-            <span className="text-sub flex items-center gap-1.5 text-[11px] sm:text-xs">
-              <Info className="w-3.5 h-3.5 flex-shrink-0" /> Tap or hover any day block to inspect completions
-            </span>
-          )}
-        </div>
-      </div>
 
-      {/* 2. BOTTOM SECTION: Individual Habit Heatmaps */}
-      <div className="space-y-3 sm:space-y-4">
-        <div className="flex items-center justify-between px-1">
-          <div className="flex items-center gap-2">
-            <Layers className="w-4 h-4 text-[#FF3B30]" />
-            <h3 className="text-xs sm:text-sm font-bold font-mono uppercase text-main">
-              INDIVIDUAL HABIT HEATMAPS
-            </h3>
-          </div>
-          <span className="text-[11px] font-mono text-sub">
-            {activeHabits.length} HABITS
-          </span>
-        </div>
-
-        {individualHeatmaps.map(({ habit, stats, weeks, habitColor }) => {
-          const IconComp = getHabitIcon(habit.icon);
-
-          return (
             <div
-              key={habit.id}
-              className="p-3.5 sm:p-4 rounded-none bg-card border border-main transition-colors space-y-3"
+              aria-live="polite"
+              className="pt-3 border-t border-subtle flex flex-col sm:flex-row sm:items-baseline justify-between gap-2 text-sm"
             >
-              {/* Individual Habit Header */}
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <div className="flex items-center gap-2 min-w-0">
-                  <div
-                    className="w-6 h-6 rounded-none flex items-center justify-center border border-subtle flex-shrink-0"
-                    style={{ backgroundColor: habitColor.bg, color: habitColor.hex }}
-                  >
-                    <IconComp className="w-3.5 h-3.5" />
+              {activeDetail ? (
+                <>
+                  <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                    <span className="font-serif text-base font-medium text-main">
+                      {formatDisplayDate(activeDetail.date)}
+                    </span>
+                    <span className="text-xs text-muted">
+                      {activeDetail.scopeLabel}
+                    </span>
+                    <span className="font-mono text-xs tabular-nums text-positive font-medium">
+                      {activeDetail.total === 0
+                        ? 'No habits due'
+                        : `${activeDetail.count} of ${activeDetail.total} completed`}
+                    </span>
                   </div>
-                  <span className="text-xs sm:text-sm font-bold font-mono text-main truncate">
-                    {habit.title}
-                  </span>
-                  <span className="text-[10px] font-mono text-sub border border-subtle px-1.5 py-0.5 bg-input hidden xs:inline">
-                    {habit.category.toUpperCase()}
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-2 text-xs font-mono flex-shrink-0">
-                  <span className="text-amber-500 font-bold flex items-center gap-1 text-[11px]">
-                    <Flame className="w-3 h-3 fill-amber-500" /> {stats.currentStreak}D STREAK
-                  </span>
-                  <span className="text-sub">|</span>
-                  <span className="text-[#FF3B30] font-bold text-[11px]">
-                    {stats.completionRate30Days}% 30D
-                  </span>
-                  <span className="text-sub">|</span>
-                  <span className="text-sub text-[11px]">
-                    {stats.totalCompletions} LOGS
-                  </span>
-                </div>
-              </div>
-
-              {/* Individual Heatmap Grid */}
-              <div className="overflow-x-auto -mx-3.5 px-3.5 sm:mx-0 sm:px-0 pb-1">
-                <div className="flex gap-1 min-w-[700px] justify-between">
-                  {weeks.map((week, wIdx) => (
-                    <div key={wIdx} className="flex flex-col gap-1">
-                      {week.map((day) => {
-                        const isDone = day.count > 0 && day.total > 0;
-                        return (
-                          <div
-                            key={day.date}
-                            onClick={() =>
-                              setHoveredDay({
-                                ...day,
-                                habitTitle: habit.title,
-                              })
-                            }
-                            onMouseEnter={() =>
-                              setHoveredDay({
-                                ...day,
-                                habitTitle: habit.title,
-                              })
-                            }
-                            onMouseLeave={() => setHoveredDay(null)}
-                            className={`w-3 h-3 rounded-none border transition-all duration-100 cursor-pointer touch-manipulation ${getIndividualDayStyle(
-                              day.level
-                            )}`}
-                            style={{
-                              backgroundColor: isDone ? habit.color : undefined,
-                              borderColor: isDone ? `${habit.color}CC` : undefined,
-                            }}
-                          />
-                        );
-                      })}
-                    </div>
-                  ))}
-                </div>
-              </div>
+                  <div className="text-xs text-sub">
+                    {activeDetail.completedHabits.length > 0
+                      ? activeDetail.completedHabits.join(', ')
+                      : activeDetail.total === 0
+                      ? 'Nothing scheduled on this date.'
+                      : 'No completions recorded.'}
+                  </div>
+                </>
+              ) : (
+                <p className="text-xs text-sub">
+                  Select or focus any day square to inspect completions.
+                </p>
+              )}
             </div>
-          );
-        })}
-      </div>
+          </>
+        )}
+      </section>
+
+      {activeHabits.length > 0 && (
+        <section
+          aria-labelledby="individual-heatmaps-heading"
+          className="bg-card border border-main rounded-[12px] p-4 sm:p-6"
+        >
+          <div className="flex items-baseline justify-between gap-3 pb-3 border-b border-subtle">
+            <h3
+              id="individual-heatmaps-heading"
+              className="font-serif text-xl font-medium tracking-[-0.02em] text-main"
+            >
+              By habit
+            </h3>
+            <span className="text-xs font-mono tabular-nums text-muted">
+              {activeHabits.length} {activeHabits.length === 1 ? 'habit' : 'habits'}
+            </span>
+          </div>
+
+          <div className="divide-y divide-subtle">
+            {individualHeatmaps.map(({ habit, stats, weeks }) => {
+              const IconComp = getHabitIcon(habit.icon);
+
+              return (
+                <div key={habit.id} className="py-5 first:pt-4 last:pb-1 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`w-7 h-7 rounded-[6px] flex items-center justify-center flex-shrink-0 ${
+                          habit.nature === 'dont'
+                            ? 'bg-destructive-soft text-destructive'
+                            : 'bg-subtle text-sub'
+                        }`}
+                        aria-hidden="true"
+                      >
+                        <IconComp className="w-3.5 h-3.5" />
+                      </span>
+                      <span className="text-sm font-medium text-main truncate">
+                        {habit.title}
+                      </span>
+                      <span className="text-xs text-muted px-2 py-0.5 rounded-[4px] bg-subtle flex-shrink-0">
+                        {habit.category}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-3 text-xs font-mono tabular-nums text-sub flex-shrink-0">
+                      <span className="inline-flex items-center gap-1 text-accent font-medium">
+                        <Flame className="w-3.5 h-3.5" aria-hidden="true" />
+                        {stats.currentStreak}d streak
+                      </span>
+                      <span className="text-positive font-medium">
+                        {stats.completionRate30Days}% (30d)
+                      </span>
+                      <span className="text-muted">
+                        {stats.totalCompletions} logged
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0 pb-1">
+                    <div
+                      className="flex gap-1 min-w-[680px] justify-between"
+                      role="group"
+                      aria-label={`${habit.title} daily completions over the past 52 weeks`}
+                    >
+                      {weeks.map((week, wIdx) => (
+                        <div key={wIdx} className="flex flex-col gap-1">
+                          {week.map((day) => {
+                            const isSelected =
+                              activeDetail?.scopeLabel === habit.title &&
+                              activeDetail.date === day.date;
+                            const ariaText =
+                              day.total === 0
+                                ? `${habit.title}, ${formatDisplayDate(day.date)}: Not scheduled`
+                                : day.count > 0
+                                ? `${habit.title}, ${formatDisplayDate(day.date)}: Completed`
+                                : `${habit.title}, ${formatDisplayDate(day.date)}: Not completed`;
+
+                            return (
+                              <button
+                                key={day.date}
+                                type="button"
+                                onClick={() =>
+                                  setSelectedDay({
+                                    date: day.date,
+                                    count: day.count,
+                                    total: day.total,
+                                    completedHabits: day.completedHabits,
+                                    scopeLabel: habit.title,
+                                  })
+                                }
+                                onFocus={() =>
+                                  setSelectedDay({
+                                    date: day.date,
+                                    count: day.count,
+                                    total: day.total,
+                                    completedHabits: day.completedHabits,
+                                    scopeLabel: habit.title,
+                                  })
+                                }
+                                aria-label={ariaText}
+                                aria-pressed={isSelected}
+                                className={`w-3 h-3 rounded-[3px] border transition-transform duration-100 touch-manipulation ${
+                                  day.level === 0 ? 'border-subtle' : 'border-transparent'
+                                } ${
+                                  isSelected
+                                    ? 'ring-2 ring-[var(--accent)] ring-offset-1 ring-offset-[var(--bg-card)]'
+                                    : ''
+                                }`}
+                                style={{ backgroundColor: getCellBackground(day.level) }}
+                              />
+                            );
+                          })}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

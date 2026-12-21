@@ -1,22 +1,22 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
-import { format, parseISO, formatDistanceToNow } from 'date-fns';
+import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { format, formatDistanceToNow, parseISO } from 'date-fns';
 import {
-  Users,
-  UserPlus,
+  AlertOctagon,
+  AlertTriangle,
+  Clock,
   RefreshCw,
   ShieldCheck,
-  Clock,
   Trash2,
-  AlertTriangle,
-  AlertOctagon,
+  UserPlus,
 } from 'lucide-react';
 import {
-  getAdminUsersAction,
   adminDeleteUserAction,
   AdminUserRecord,
+  getAdminUsersAction,
 } from '../lib/server/actions';
+import { ModalShell } from './ui/ModalShell';
 
 interface AdminUsersViewProps {
   onOpenInvite?: () => void;
@@ -25,19 +25,35 @@ interface AdminUsersViewProps {
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
-export function AdminUsersView({ onOpenInvite }: AdminUsersViewProps) {
-  const [users, setUsers] = useState<AdminUserRecord[]>([]);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [deleteSuccessMsg, setDeleteSuccessMsg] = useState<string | null>(null);
-  const [confirmDeleteUserId, setConfirmDeleteUserId] = useState<string | null>(null);
-  const [isDeleting, setIsDeleting] = useState<boolean>(false);
+function formatDateSafe(dateStr: string | null | undefined, pattern: string): string {
+  if (!dateStr) return 'Unknown';
+  try {
+    const parsed = parseISO(dateStr);
+    if (isNaN(parsed.getTime())) return dateStr;
+    return format(parsed, pattern);
+  } catch {
+    return dateStr;
+  }
+}
 
+export function AdminUsersView({ onOpenInvite }: AdminUsersViewProps) {
+  const searchInputId = useId();
+  const [users, setUsers] = useState<AdminUserRecord[]>([]);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [userToDelete, setUserToDelete] = useState<AdminUserRecord | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
   const [nowTimestamp, setNowTimestamp] = useState(() => Date.now());
 
   const fetchUsers = useCallback(async (isRefresh = false) => {
-    if (isRefresh) setIsRefreshing(true);
+    if (isRefresh) {
+      setIsRefreshing(true);
+    } else {
+      setIsLoading(true);
+    }
     setErrorMsg(null);
 
     try {
@@ -46,11 +62,11 @@ export function AdminUsersView({ onOpenInvite }: AdminUsersViewProps) {
         setUsers(res.users);
         setNowTimestamp(Date.now());
       } else {
-        setErrorMsg(res.error || 'Failed to retrieve system users.');
+        setErrorMsg(res.error || 'Could not load member accounts.');
       }
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
-      setErrorMsg(message || 'A network error occurred while loading directory.');
+      setErrorMsg(message || 'Network error while loading member accounts.');
     } finally {
       setIsLoading(false);
       setIsRefreshing(false);
@@ -59,36 +75,40 @@ export function AdminUsersView({ onOpenInvite }: AdminUsersViewProps) {
 
   useEffect(() => {
     let ignore = false;
-    getAdminUsersAction().then((res) => {
-      if (ignore) return;
-      if (res.success && res.users) {
-        setUsers(res.users);
-        setNowTimestamp(Date.now());
-      } else {
-        setErrorMsg(res.error || 'Failed to retrieve system users.');
-      }
-      setIsLoading(false);
-    }).catch((err: unknown) => {
-      if (ignore) return;
-      const message = err instanceof Error ? err.message : String(err);
-      setErrorMsg(message || 'A network error occurred while loading directory.');
-      setIsLoading(false);
-    });
+    getAdminUsersAction()
+      .then((res) => {
+        if (ignore) return;
+        if (res.success && res.users) {
+          setUsers(res.users);
+          setNowTimestamp(Date.now());
+        } else {
+          setErrorMsg(res.error || 'Could not load member accounts.');
+        }
+        setIsLoading(false);
+      })
+      .catch((err: unknown) => {
+        if (ignore) return;
+        const message = err instanceof Error ? err.message : String(err);
+        setErrorMsg(message || 'Network error while loading member accounts.');
+        setIsLoading(false);
+      });
 
     return () => {
       ignore = true;
     };
   }, []);
 
-  const isUserInactive30Days = (u: AdminUserRecord) => {
-    if (u.role === 'owner') return false;
-    if (u.deactivated_at) return false;
-    const rawDate = u.last_login_at || u.created_at;
-    if (!rawDate) return false;
-    const timestamp = new Date(rawDate).getTime();
-    if (isNaN(timestamp)) return false;
-    return nowTimestamp - timestamp >= THIRTY_DAYS_MS;
-  };
+  const isUserInactive30Days = useCallback(
+    (u: AdminUserRecord) => {
+      if (u.role === 'owner' || u.deactivated_at) return false;
+      const rawDate = u.last_login_at || u.created_at;
+      if (!rawDate) return false;
+      const timestamp = new Date(rawDate).getTime();
+      if (isNaN(timestamp)) return false;
+      return nowTimestamp - timestamp >= THIRTY_DAYS_MS;
+    },
+    [nowTimestamp]
+  );
 
   const getDeactivationStatus = (deactivatedAt: string | null | undefined) => {
     if (!deactivatedAt) return null;
@@ -96,310 +116,417 @@ export function AdminUsersView({ onOpenInvite }: AdminUsersViewProps) {
     if (isNaN(deactTime)) return null;
     const remainingMs = SEVEN_DAYS_MS - (nowTimestamp - deactTime);
     if (remainingMs <= 0) {
-      return { isExpired: true, text: 'AUTO-PURGE EXPIRED' };
+      return 'Purge overdue';
     }
     const days = Math.floor(remainingMs / (1000 * 60 * 60 * 24));
     const hours = Math.floor((remainingMs % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
     const minutes = Math.floor((remainingMs % (1000 * 60 * 60)) / (1000 * 60));
-    const countdownText = days > 0
-      ? `AUTO-PURGE IN ${days}d ${hours}h`
-      : hours > 0
-      ? `AUTO-PURGE IN ${hours}h ${minutes}m`
-      : `AUTO-PURGE IN ${Math.max(1, minutes)}m`;
-    return { isExpired: false, text: countdownText };
+    if (days > 0) return `Purges in ${days}d ${hours}h`;
+    if (hours > 0) return `Purges in ${hours}h ${minutes}m`;
+    return `Purges in ${Math.max(1, minutes)}m`;
   };
 
-  const handleConfirmDelete = async (userId: string) => {
-    if (isDeleting) return;
+  const formatLastLogin = (dateStr: string | null) => {
+    if (!dateStr) return { text: 'No sign-in recorded', detail: null, isRecent: false };
+    try {
+      const parsed = parseISO(dateStr);
+      if (isNaN(parsed.getTime())) return { text: dateStr, detail: null, isRecent: false };
+      const diffMs = nowTimestamp - parsed.getTime();
+      const isRecent = diffMs < 1000 * 60 * 30;
+      return {
+        text: formatDistanceToNow(parsed, { addSuffix: true }),
+        detail: format(parsed, 'MMM d, yyyy, h:mm a'),
+        isRecent,
+      };
+    } catch {
+      return { text: dateStr, detail: null, isRecent: false };
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!userToDelete || isDeleting) return;
+    const target = userToDelete;
     setIsDeleting(true);
     setErrorMsg(null);
-    setDeleteSuccessMsg(null);
+    setSuccessMsg(null);
 
     try {
-      const res = await adminDeleteUserAction(userId);
+      const res = await adminDeleteUserAction(target.id);
       if (res.success) {
-        setConfirmDeleteUserId(null);
-        setUsers((prev) => prev.filter((u) => u.id !== userId));
-        setDeleteSuccessMsg('USER DELETED // All habits, logs, and account records permanently wiped.');
-        setTimeout(() => setDeleteSuccessMsg(null), 4000);
+        setUserToDelete(null);
+        setUsers((prev) => prev.filter((u) => u.id !== target.id));
+        setSuccessMsg(`Deleted ${target.username} and all associated habits and logs.`);
         await fetchUsers(true);
       } else {
-        setErrorMsg(res.error || 'Failed to delete user.');
+        setErrorMsg(res.error || 'Could not delete member account.');
       }
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
-      setErrorMsg(message || 'Error occurred while deleting user.');
+      setErrorMsg(message || 'Network error while deleting member account.');
     } finally {
       setIsDeleting(false);
     }
   };
 
-  const formatLastLogin = (dateStr: string | null) => {
-    if (!dateStr) return { text: 'Never / No login recorded', isRecent: false };
-    try {
-      const parsed = parseISO(dateStr);
-      const diffMs = nowTimestamp - parsed.getTime();
-      const isRecent = diffMs < 1000 * 60 * 30; // within 30 minutes
-      const relative = formatDistanceToNow(parsed, { addSuffix: true });
-      const exact = format(parsed, 'MMM dd, yyyy • h:mm a');
-      return { text: `${relative} (${exact})`, isRecent };
-    } catch {
-      return { text: dateStr, isRecent: false };
+  const filteredUsers = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    if (!query) return users;
+    return users.filter(
+      (u) =>
+        u.username.toLowerCase().includes(query) ||
+        u.role.toLowerCase().includes(query)
+    );
+  }, [users, searchQuery]);
+
+  const ownerCount = useMemo(
+    () => users.filter((u) => u.role === 'owner').length,
+    [users]
+  );
+  const inactiveCount = useMemo(
+    () => users.filter(isUserInactive30Days).length,
+    [users, isUserInactive30Days]
+  );
+  const deactivatingCount = useMemo(
+    () => users.filter((u) => u.role !== 'owner' && u.deactivated_at != null).length,
+    [users]
+  );
+
+  const renderStatus = (u: AdminUserRecord) => {
+    const deactText = getDeactivationStatus(u.deactivated_at);
+    const isInactive30 = isUserInactive30Days(u);
+
+    if (u.deactivated_at) {
+      return (
+        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-destructive">
+          <AlertOctagon className="w-3.5 h-3.5 flex-shrink-0" aria-hidden="true" />
+          <span>{deactText || 'Pending purge'}</span>
+        </span>
+      );
     }
+    if (isInactive30) {
+      return (
+        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-accent">
+          <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0" aria-hidden="true" />
+          <span>Inactive 30+ days</span>
+        </span>
+      );
+    }
+    return (
+      <span className="text-xs text-positive font-medium">
+        Active
+      </span>
+    );
   };
 
   return (
     <div className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6 space-y-6">
-      {/* Header bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-subtle">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <Users className="w-5 h-5 text-[#FF3B30]" />
-            <h2 className="text-lg font-black font-sans uppercase tracking-tight text-main">
-              System Directory & Users
-            </h2>
-          </div>
-          <p className="text-xs font-mono text-sub">
-            Registered accounts, membership roles, and authentication timestamps.
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-4 border-b border-subtle">
+        <div>
+          <h2 className="font-serif text-2xl sm:text-[26px] font-medium tracking-[-0.02em] leading-[1.2] text-main">
+            Member accounts
+          </h2>
+          <p className="text-sm text-sub mt-1">
+            Registered accounts, roles, and recent sign-in timestamps.
           </p>
         </div>
 
         <div className="flex items-center gap-2">
           <button
+            type="button"
             onClick={() => fetchUsers(true)}
             disabled={isLoading || isRefreshing}
-            className="flex items-center gap-1.5 px-3 py-2 border border-subtle bg-input hover:border-main text-sub hover:text-main text-xs font-mono font-bold uppercase transition-all cursor-pointer disabled:opacity-50"
-            title="Refresh Users"
+            className="btn-secondary min-h-[44px] sm:min-h-[40px]"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin text-[#FF3B30]' : ''}`} />
+            <RefreshCw
+              className={`w-4 h-4 ${isRefreshing ? 'animate-spin' : ''}`}
+              aria-hidden="true"
+            />
             <span>Refresh</span>
           </button>
 
           {onOpenInvite && (
             <button
+              type="button"
               onClick={onOpenInvite}
-              className="flex items-center gap-1.5 px-3.5 py-2 border border-[#FF3B30] bg-[#FF3B30] text-white hover:bg-[#E02D24] text-xs font-mono font-bold uppercase transition-all cursor-pointer shadow-xs active:scale-98"
+              className="btn-primary min-h-[44px] sm:min-h-[40px]"
             >
-              <UserPlus className="w-3.5 h-3.5" />
-              <span>Invite Member</span>
+              <UserPlus className="w-4 h-4" aria-hidden="true" />
+              <span>Invite member</span>
             </button>
           )}
         </div>
       </div>
 
-      {/* Privacy & Isolation Guarantee Banner */}
-      <div className="p-4 border border-subtle bg-card shadow-xs space-y-2">
-        <div className="flex items-center gap-2 text-xs font-mono font-bold uppercase tracking-wider text-main">
-          <ShieldCheck className="w-4 h-4 text-[#FF3B30]" />
-          <span>Security Protocol // Zero Cross-User Visibility</span>
-        </div>
-        <p className="text-xs font-mono text-sub leading-relaxed">
-          Zenith enforces strict multi-tenant data boundaries. Each member&apos;s habits, completions, and daily planner notes are completely isolated. User PINs are cryptographically salted and hashed with SHA-256 — neither administrators nor database queries can access another user&apos;s private data or credentials.
+      <div className="flex items-start gap-3 py-3 border-b border-subtle text-sm text-sub">
+        <ShieldCheck className="w-4 h-4 text-positive flex-shrink-0 mt-0.5" aria-hidden="true" />
+        <p className="leading-relaxed">
+          Strict account isolation is enforced. Each member&apos;s habits, logs, and notes stay private, and PINs are salted and hashed with SHA-256. Neither administrators nor queries can view another member&apos;s data or credentials.
         </p>
       </div>
 
-      {/* Status Notifications */}
       {errorMsg && (
-        <div className="p-3 border border-red-500/50 bg-red-500/10 text-red-400 text-xs font-mono">
-          {errorMsg}
+        <div
+          role="alert"
+          className="rounded-[8px] border border-[var(--destructive)]/40 bg-destructive-soft px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        >
+          <p className="text-sm text-destructive">{errorMsg}</p>
+          <button
+            type="button"
+            onClick={() => fetchUsers(users.length > 0)}
+            disabled={isLoading || isRefreshing}
+            className="btn-secondary min-h-[44px] sm:min-h-[36px] self-start sm:self-auto"
+          >
+            Retry
+          </button>
         </div>
       )}
 
-      {deleteSuccessMsg && (
-        <div className="p-3 border border-emerald-500/50 bg-emerald-500/10 text-emerald-400 text-xs font-mono">
-          {deleteSuccessMsg}
+      {successMsg && (
+        <div
+          role="status"
+          className="rounded-[8px] border border-[var(--positive)]/40 bg-positive-soft px-4 py-3 text-sm text-positive"
+        >
+          {successMsg}
         </div>
       )}
 
-      {/* Users Count Summary (4 Cards) */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <div className="p-3.5 border border-main bg-card shadow-xs">
-          <div className="text-[10px] font-mono uppercase tracking-wider text-sub">Total Users</div>
-          <div className="text-2xl font-black font-sans text-main mt-1">
-            {isLoading ? '...' : users.length}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-px bg-subtle rounded-[12px] border border-main overflow-hidden">
+        <div className="p-4 bg-card">
+          <div className="text-xs text-muted">Total accounts</div>
+          <div className="mt-1 font-serif text-3xl font-medium tabular-nums text-main">
+            {isLoading ? '-' : users.length}
           </div>
         </div>
-
-        <div className="p-3.5 border border-main bg-card shadow-xs">
-          <div className="text-[10px] font-mono uppercase tracking-wider text-sub">Owner / Admin</div>
-          <div className="text-2xl font-black font-sans text-main mt-1">
-            {isLoading ? '...' : users.filter((u) => u.role === 'owner').length}
+        <div className="p-4 bg-card">
+          <div className="text-xs text-muted">Owners</div>
+          <div className="mt-1 font-serif text-3xl font-medium tabular-nums text-main">
+            {isLoading ? '-' : ownerCount}
           </div>
         </div>
-
-        <div className="p-3.5 border border-amber-500/50 bg-card shadow-xs">
-          <div className="text-[10px] font-mono uppercase tracking-wider text-amber-500 font-bold">
-            Inactive (30+ Days)
-          </div>
-          <div className="text-2xl font-black font-sans text-amber-500 mt-1">
-            {isLoading ? '...' : users.filter(isUserInactive30Days).length}
+        <div className="p-4 bg-card">
+          <div className="text-xs text-muted">Inactive (30+ days)</div>
+          <div className="mt-1 font-serif text-3xl font-medium tabular-nums text-accent">
+            {isLoading ? '-' : inactiveCount}
           </div>
         </div>
-
-        <div className="p-3.5 border border-rose-500/50 bg-card shadow-xs">
-          <div className="text-[10px] font-mono uppercase tracking-wider text-rose-500 font-bold">
-            Deactivating (7d)
-          </div>
-          <div className="text-2xl font-black font-sans text-rose-500 mt-1">
-            {isLoading ? '...' : users.filter((u) => u.role !== 'owner' && u.deactivated_at != null).length}
+        <div className="p-4 bg-card">
+          <div className="text-xs text-muted">Deactivating (7 days)</div>
+          <div className="mt-1 font-serif text-3xl font-medium tabular-nums text-destructive">
+            {isLoading ? '-' : deactivatingCount}
           </div>
         </div>
       </div>
 
-      {/* Users List */}
-      <div className="border border-main bg-card shadow-xs overflow-hidden">
-        <div className="px-4 py-3 border-b border-subtle flex items-center justify-between bg-subtle">
-          <span className="text-xs font-mono font-bold uppercase tracking-wider text-main">
-            Registered Accounts ({users.length})
-          </span>
-          <span className="text-[10px] font-mono text-sub uppercase">
-            LIVE SYNCHRONIZED
-          </span>
+      <section
+        aria-label="Member directory"
+        className="bg-card border border-main rounded-[12px] overflow-hidden"
+      >
+        <div className="p-4 border-b border-subtle flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <div className="w-full sm:max-w-xs">
+            <label
+              htmlFor={searchInputId}
+              className="block text-xs font-medium text-sub mb-1.5"
+            >
+              Filter members
+            </label>
+            <input
+              id={searchInputId}
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search by username or role"
+              className="input-editorial"
+            />
+          </div>
+          <div className="text-xs font-mono tabular-nums text-muted">
+            {isLoading
+              ? 'Loading...'
+              : `${filteredUsers.length} of ${users.length} shown`}
+          </div>
         </div>
 
         {isLoading ? (
-          <div className="p-8 text-center text-xs font-mono text-sub">
-            Loading system directory...
+          <div role="status" className="py-12 px-4 text-center text-sm text-sub">
+            Loading member accounts...
           </div>
-        ) : users.length === 0 ? (
-          <div className="p-8 text-center text-xs font-mono text-sub">
-            No registered users found.
+        ) : filteredUsers.length === 0 ? (
+          <div className="py-12 px-4 text-center space-y-3">
+            <p className="text-sm text-sub">
+              {users.length === 0
+                ? 'No member accounts found.'
+                : `No members match "${searchQuery.trim()}".`}
+            </p>
+            {searchQuery.trim() && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="btn-secondary min-h-[44px] sm:min-h-[36px]"
+              >
+                Clear filter
+              </button>
+            )}
           </div>
         ) : (
-          <div className="divide-y divide-subtle">
-            {users.map((u) => {
-              const loginInfo = formatLastLogin(u.last_login_at);
-              const isOwner = u.role === 'owner';
-              const createdDate = format(parseISO(u.created_at), 'MMM dd, yyyy');
-              const deactInfo = getDeactivationStatus(u.deactivated_at);
-              const isInactive30 = isUserInactive30Days(u);
+          <>
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-subtle text-xs font-medium text-muted">
+                    <th scope="col" className="py-3 pl-4 pr-3">Member</th>
+                    <th scope="col" className="py-3 px-3">Role</th>
+                    <th scope="col" className="py-3 px-3">Status</th>
+                    <th scope="col" className="py-3 px-3">Joined</th>
+                    <th scope="col" className="py-3 px-3">Last sign-in</th>
+                    <th scope="col" className="py-3 pl-3 pr-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-subtle">
+                  {filteredUsers.map((u) => {
+                    const isOwner = u.role === 'owner';
+                    const loginInfo = formatLastLogin(u.last_login_at);
+                    const createdDate = formatDateSafe(u.created_at, 'MMM d, yyyy');
 
-              return (
-                <div
-                  key={u.id}
-                  className={`p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-colors ${
-                    u.deactivated_at
-                      ? 'bg-rose-500/5 hover:bg-rose-500/10'
-                      : isInactive30
-                      ? 'bg-amber-500/5 hover:bg-amber-500/10'
-                      : 'hover:bg-subtle/50'
-                  }`}
-                >
-                  <div className="flex items-start sm:items-center gap-3">
-                    <div
-                      className={`w-9 h-9 flex items-center justify-center font-mono font-bold text-xs border select-none shrink-0 ${
-                        isOwner
-                          ? 'border-[#FF3B30] bg-[#FF3B30]/15 text-[#FF3B30]'
-                          : u.deactivated_at
-                          ? 'border-rose-500 bg-rose-500/20 text-rose-500'
-                          : isInactive30
-                          ? 'border-amber-500 bg-amber-500/20 text-amber-500'
-                          : 'border-main bg-input text-main'
-                      }`}
-                    >
-                      {u.username.slice(0, 2).toUpperCase()}
-                    </div>
-
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-sans font-bold text-main">
+                    return (
+                      <tr key={u.id} className="hover:bg-subtle/30 transition-colors">
+                        <th scope="row" className="py-3.5 pl-4 pr-3 font-medium text-sm text-main">
                           {u.username}
-                        </span>
-                        <span
-                          className={`text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 border ${
-                            isOwner
-                              ? 'border-[#FF3B30] text-[#FF3B30] bg-[#FF3B30]/10'
-                              : 'border-subtle text-sub bg-input'
-                          }`}
-                        >
-                          {isOwner ? 'OWNER / ADMIN' : 'MEMBER'}
-                        </span>
-
-                        {/* Deactivation Badge */}
-                        {u.deactivated_at && (
-                          <span className="text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 border border-rose-500/60 text-rose-500 bg-rose-500/10 flex items-center gap-1">
-                            <AlertOctagon className="w-2.5 h-2.5" />
-                            <span>DEACTIVATING // {deactInfo?.text || 'PENDING WIPE'}</span>
-                          </span>
-                        )}
-
-                        {/* Inactivity Badge */}
-                        {isInactive30 && (
-                          <span className="text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 border border-amber-500/60 text-amber-500 bg-amber-500/10 flex items-center gap-1">
-                            <AlertTriangle className="w-2.5 h-2.5" />
-                            <span>INACTIVE 30+ DAYS // NO LOGIN IN A LONG TIME</span>
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="text-[11px] font-mono text-sub">
-                        Joined on {createdDate}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Right Column: Last Logged In Timestamp + Delete Action */}
-                  <div className="flex flex-col sm:items-end gap-2 pt-2 sm:pt-0 border-t sm:border-t-0 border-subtle">
-                    <div className="flex items-center gap-1.5 text-main text-[11px] font-mono">
-                      <span
-                        className={`w-2 h-2 rounded-full inline-block ${
-                          loginInfo.isRecent ? 'bg-emerald-500 animate-pulse' : 'bg-neutral-500'
-                        }`}
-                        title={loginInfo.isRecent ? 'Active recently' : 'Inactive'}
-                      />
-                      <Clock className="w-3 h-3 text-sub" />
-                      <span className="font-bold">Last Logged In:</span>
-                      <span className="text-sub">{loginInfo.text}</span>
-                    </div>
-
-                    {/* Admin Delete User Button (Non-Owner Only) */}
-                    {!isOwner && (
-                      <div className="flex items-center">
-                        {confirmDeleteUserId === u.id ? (
-                          <div className="flex items-center gap-1.5 p-1 bg-rose-500/10 border border-rose-500 animate-in fade-in">
-                            <span className="text-[10px] font-mono text-rose-500 font-bold px-1 uppercase">
-                              CONFIRM WIPE?
-                            </span>
-                            <button
-                              type="button"
-                              disabled={isDeleting}
-                              onClick={() => handleConfirmDelete(u.id)}
-                              className="px-2 py-0.5 bg-rose-500 text-white font-mono font-bold text-[10px] uppercase hover:bg-rose-600 transition-colors cursor-pointer disabled:opacity-50"
-                            >
-                              {isDeleting ? 'WIPING...' : 'YES, DELETE'}
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isDeleting}
-                              onClick={() => setConfirmDeleteUserId(null)}
-                              className="px-2 py-0.5 bg-card text-sub hover:text-main font-mono text-[10px] uppercase border border-subtle transition-colors cursor-pointer"
-                            >
-                              CANCEL
-                            </button>
+                        </th>
+                        <td className="py-3.5 px-3 text-xs text-sub">
+                          {isOwner ? 'Owner' : 'Member'}
+                        </td>
+                        <td className="py-3.5 px-3">
+                          {renderStatus(u)}
+                        </td>
+                        <td className="py-3.5 px-3 text-xs font-mono tabular-nums text-sub whitespace-nowrap">
+                          {createdDate}
+                        </td>
+                        <td className="py-3.5 px-3 text-xs text-sub">
+                          <div className="flex items-center gap-1.5">
+                            <Clock className="w-3.5 h-3.5 text-muted flex-shrink-0" aria-hidden="true" />
+                            <span>{loginInfo.text}</span>
+                            {loginInfo.isRecent && (
+                              <span className="text-positive font-medium">(recent)</span>
+                            )}
                           </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setConfirmDeleteUserId(u.id);
-                              setErrorMsg(null);
-                            }}
-                            className="flex items-center gap-1 px-2.5 py-1 text-[11px] font-mono font-bold text-sub hover:text-rose-500 border border-subtle hover:border-rose-500/60 bg-input hover:bg-rose-500/5 transition-all cursor-pointer"
-                            title="Permanently delete user without needing PIN"
-                          >
-                            <Trash2 className="w-3 h-3 text-sub hover:text-rose-500" />
-                            <span>DELETE USER</span>
-                          </button>
-                        )}
+                          {loginInfo.detail && (
+                            <div className="text-[11px] font-mono tabular-nums text-muted mt-0.5">
+                              {loginInfo.detail}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3.5 pl-3 pr-4 text-right">
+                          {isOwner ? (
+                            <span className="text-xs text-muted">Protected</span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setUserToDelete(u);
+                                setErrorMsg(null);
+                              }}
+                              aria-label={`Delete member ${u.username}`}
+                              className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-[8px] border border-main bg-input text-xs font-medium text-destructive hover:bg-destructive-soft hover:border-[var(--destructive)] transition-colors"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Delete</span>
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            <ul className="md:hidden divide-y divide-subtle">
+              {filteredUsers.map((u) => {
+                const isOwner = u.role === 'owner';
+                const loginInfo = formatLastLogin(u.last_login_at);
+                const createdDate = formatDateSafe(u.created_at, 'MMM d, yyyy');
+
+                return (
+                  <li key={u.id} className="p-4 space-y-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-base font-medium text-main truncate">
+                          {u.username}
+                        </div>
+                        <div className="text-xs text-muted mt-0.5">
+                          {isOwner ? 'Owner' : 'Member'}, joined{' '}
+                          <span className="font-mono tabular-nums">{createdDate}</span>
+                        </div>
                       </div>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+                      <div className="flex-shrink-0">{renderStatus(u)}</div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3 pt-2 border-t border-subtle">
+                      <div className="text-xs text-sub flex items-center gap-1.5 min-w-0">
+                        <Clock className="w-3.5 h-3.5 text-muted flex-shrink-0" aria-hidden="true" />
+                        <span className="truncate">{loginInfo.text}</span>
+                      </div>
+
+                      {!isOwner && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setUserToDelete(u);
+                            setErrorMsg(null);
+                          }}
+                          aria-label={`Delete member ${u.username}`}
+                          className="inline-flex items-center justify-center gap-1.5 min-h-[44px] min-w-[44px] px-3 rounded-[8px] border border-main bg-input text-xs font-medium text-destructive hover:bg-destructive-soft hover:border-[var(--destructive)] transition-colors flex-shrink-0 touch-manipulation"
+                        >
+                          <Trash2 className="w-4 h-4" aria-hidden="true" />
+                          <span>Delete</span>
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </>
         )}
-      </div>
+      </section>
+
+      <ModalShell
+        isOpen={userToDelete !== null}
+        onClose={() => {
+          if (!isDeleting) setUserToDelete(null);
+        }}
+        title="Delete member account"
+        description={
+          userToDelete
+            ? `Permanently delete ${userToDelete.username} and all associated habits, logs, and notes? This cannot be undone.`
+            : undefined
+        }
+        maxWidth="sm"
+        footer={
+          <>
+            <button
+              type="button"
+              disabled={isDeleting}
+              onClick={() => setUserToDelete(null)}
+              className="btn-secondary min-h-[44px] sm:min-h-[40px]"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={isDeleting}
+              onClick={handleConfirmDelete}
+              className="inline-flex items-center justify-center gap-2 min-h-[44px] sm:min-h-[40px] px-4 rounded-[8px] bg-destructive text-[var(--destructive-fg)] text-sm font-medium transition-opacity hover:opacity-90 disabled:opacity-50"
+            >
+              {isDeleting ? 'Deleting...' : 'Delete account'}
+            </button>
+          </>
+        }
+      >
+        <p className="text-sm text-sub leading-relaxed">
+          All habit definitions, completion history, and daily planner notes belonging to{' '}
+          <span className="font-medium text-main">{userToDelete?.username}</span> will be removed immediately.
+        </p>
+      </ModalShell>
     </div>
   );
 }
