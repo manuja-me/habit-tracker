@@ -2,20 +2,25 @@
 
 import React, { createContext, useContext, useEffect, useState } from 'react';
 
-export type Theme = 'gruvbox-dark' | 'gruvbox-light';
-export type GruvboxAccent = 'orange' | 'aqua' | 'yellow' | 'green' | 'blue';
+export type Theme = 'light' | 'dark';
+export type AccentId = 'terracotta' | 'forest' | 'ochre' | 'slate' | 'plum';
+/** @deprecated Use AccentId instead. Kept for backward compatibility. */
+export type GruvboxAccent = AccentId;
+
+type LegacyTheme = 'gruvbox-light' | 'gruvbox-dark' | 'oled';
+type LegacyAccent = 'orange' | 'aqua' | 'yellow' | 'green' | 'blue';
 
 interface ThemeContextType {
   theme: Theme;
-  accent: GruvboxAccent;
-  setTheme: (theme: Theme) => void;
-  setAccent: (accent: GruvboxAccent) => void;
+  accent: AccentId;
+  setTheme: (theme: Theme | LegacyTheme) => void;
+  setAccent: (accent: AccentId | LegacyAccent) => void;
   toggleTheme: () => void;
 }
 
 const ThemeContext = createContext<ThemeContextType>({
-  theme: 'gruvbox-dark',
-  accent: 'orange',
+  theme: 'light',
+  accent: 'terracotta',
   setTheme: () => {},
   setAccent: () => {},
   toggleTheme: () => {},
@@ -24,28 +29,55 @@ const ThemeContext = createContext<ThemeContextType>({
 const THEME_KEY = 'zenith_theme_v2';
 const ACCENT_KEY = 'zenith_accent_v1';
 
+function normalizeTheme(raw: string | null | undefined): Theme | null {
+  if (raw === 'light' || raw === 'gruvbox-light') return 'light';
+  if (raw === 'dark' || raw === 'gruvbox-dark' || raw === 'oled') return 'dark';
+  return null;
+}
+
+function normalizeAccent(raw: string | null | undefined): AccentId {
+  switch (raw) {
+    case 'forest':
+    case 'green':
+    case 'aqua':
+      return 'forest';
+    case 'ochre':
+    case 'yellow':
+      return 'ochre';
+    case 'slate':
+    case 'blue':
+      return 'slate';
+    case 'plum':
+      return 'plum';
+    case 'terracotta':
+    case 'orange':
+    default:
+      return 'terracotta';
+  }
+}
+
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setThemeState] = useState<Theme>(() => {
-    if (typeof window === 'undefined') return 'gruvbox-dark';
+    if (typeof window === 'undefined') return 'light';
     try {
-      const savedTheme = localStorage.getItem(THEME_KEY) || localStorage.getItem('zenith_theme_v1');
-      if (savedTheme === 'gruvbox-light' || savedTheme === 'light') return 'gruvbox-light';
-      if (savedTheme === 'gruvbox-dark' || savedTheme === 'dark' || savedTheme === 'oled') return 'gruvbox-dark';
-      const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-      return prefersDark ? 'gruvbox-dark' : 'gruvbox-light';
+      const saved =
+        normalizeTheme(localStorage.getItem(THEME_KEY)) ??
+        normalizeTheme(localStorage.getItem('zenith_theme_v1'));
+      if (saved) return saved;
+      const attr = normalizeTheme(document.documentElement.getAttribute('data-theme'));
+      if (attr) return attr;
+      return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
     } catch {
-      return 'gruvbox-dark';
+      return 'light';
     }
   });
 
-  const [accent, setAccentState] = useState<GruvboxAccent>(() => {
-    if (typeof window === 'undefined') return 'orange';
+  const [accent, setAccentState] = useState<AccentId>(() => {
+    if (typeof window === 'undefined') return 'terracotta';
     try {
-      const savedAccent = (localStorage.getItem(ACCENT_KEY) as GruvboxAccent) || 'orange';
-      if (['orange', 'aqua', 'yellow', 'green', 'blue'].includes(savedAccent)) return savedAccent;
-      return 'orange';
+      return normalizeAccent(localStorage.getItem(ACCENT_KEY));
     } catch {
-      return 'orange';
+      return 'terracotta';
     }
   });
 
@@ -54,29 +86,30 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     document.documentElement.setAttribute('data-accent', accent);
   }, [theme, accent]);
 
-  const setTheme = (newTheme: Theme) => {
-    setThemeState(newTheme);
-    document.documentElement.setAttribute('data-theme', newTheme);
+  const setTheme = (newTheme: Theme | LegacyTheme) => {
+    const resolved = normalizeTheme(newTheme) ?? 'light';
+    setThemeState(resolved);
+    document.documentElement.setAttribute('data-theme', resolved);
     try {
-      localStorage.setItem(THEME_KEY, newTheme);
+      localStorage.setItem(THEME_KEY, resolved);
     } catch (e) {
       console.warn('Could not save theme to localStorage', e);
     }
   };
 
-  const setAccent = (newAccent: GruvboxAccent) => {
-    setAccentState(newAccent);
-    document.documentElement.setAttribute('data-accent', newAccent);
+  const setAccent = (newAccent: AccentId | LegacyAccent) => {
+    const resolved = normalizeAccent(newAccent);
+    setAccentState(resolved);
+    document.documentElement.setAttribute('data-accent', resolved);
     try {
-      localStorage.setItem(ACCENT_KEY, newAccent);
+      localStorage.setItem(ACCENT_KEY, resolved);
     } catch (e) {
       console.warn('Could not save accent to localStorage', e);
     }
   };
 
   const toggleTheme = () => {
-    const nextTheme: Theme = theme === 'gruvbox-dark' ? 'gruvbox-light' : 'gruvbox-dark';
-    setTheme(nextTheme);
+    setTheme(theme === 'dark' ? 'light' : 'dark');
   };
 
   return (

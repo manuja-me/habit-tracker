@@ -8,38 +8,53 @@ interface ProgressProps extends React.HTMLAttributes<HTMLDivElement> {
   indicatorColor?: string;
   size?: 'sm' | 'md' | 'lg';
   showLabel?: boolean;
+  label?: string;
 }
 
 export const Progress = React.forwardRef<HTMLDivElement, ProgressProps>(
-  ({ value = 0, max = 100, indicatorColor, size = 'md', showLabel = false, className = '', ...props }, ref) => {
-    const percentage = Math.min(100, Math.max(0, Math.round(((value || 0) / max) * 100)));
+  (
+    {
+      value = 0,
+      max = 100,
+      indicatorColor,
+      size = 'md',
+      showLabel = false,
+      label = 'Progress',
+      className = '',
+      ...props
+    },
+    ref
+  ) => {
+    const safeMax = max > 0 ? max : 100;
+    const clampedValue = Math.min(safeMax, Math.max(0, value || 0));
+    const percentage = Math.round((clampedValue / safeMax) * 100);
 
     const heightClass = {
-      sm: 'h-2',
-      md: 'h-3',
-      lg: 'h-4',
+      sm: 'h-1.5',
+      md: 'h-2',
+      lg: 'h-2.5',
     }[size];
 
     return (
       <div className={`w-full flex items-center gap-2.5 ${className}`} ref={ref} {...props}>
         <div
           role="progressbar"
-          aria-valuenow={value}
+          aria-label={label}
+          aria-valuenow={clampedValue}
           aria-valuemin={0}
-          aria-valuemax={max}
-          className={`relative w-full ${heightClass} overflow-hidden rounded-none bg-subtle border border-main`}
+          aria-valuemax={safeMax}
+          className={`relative w-full ${heightClass} overflow-hidden rounded-full bg-subtle`}
         >
           <div
-            className="h-full rounded-none transition-all duration-200 ease-out"
+            className="h-full w-full origin-left rounded-full transition-transform duration-200 ease-out"
             style={{
-              width: `${percentage}%`,
-              backgroundColor: indicatorColor || '#FF3B30',
-              boxShadow: percentage > 0 ? `0 0 10px ${indicatorColor || 'rgba(255, 59, 48, 0.3)'}` : 'none',
+              transform: `scaleX(${percentage / 100})`,
+              backgroundColor: indicatorColor || 'var(--positive)',
             }}
           />
         </div>
         {showLabel && (
-          <span className="text-xs font-mono font-bold text-main min-w-[2.5rem] text-right">
+          <span className="text-xs font-mono font-medium tabular-nums text-sub min-w-[2.75rem] text-right">
             {percentage}%
           </span>
         )}

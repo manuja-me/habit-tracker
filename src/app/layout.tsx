@@ -1,25 +1,33 @@
 import type { Metadata, Viewport } from 'next';
 import { connection } from 'next/server';
-import { Inter, JetBrains_Mono } from 'next/font/google';
+import { Newsreader, IBM_Plex_Sans, IBM_Plex_Mono } from 'next/font/google';
 import './globals.css';
 import { ThemeProvider } from '../lib/theme';
 import { ServiceWorkerRegister } from '../components/ServiceWorkerRegister';
 
-const inter = Inter({
-  variable: '--font-inter',
+const newsreader = Newsreader({
+  variable: '--font-newsreader',
+  subsets: ['latin'],
+  display: 'swap',
+  axes: ['opsz'],
+});
+
+const ibmPlexSans = IBM_Plex_Sans({
+  variable: '--font-ibm-plex-sans',
   subsets: ['latin'],
   display: 'swap',
 });
 
-const jetbrainsMono = JetBrains_Mono({
-  variable: '--font-jetbrains-mono',
+const ibmPlexMono = IBM_Plex_Mono({
+  variable: '--font-ibm-plex-mono',
+  weight: ['400', '500', '600'],
   subsets: ['latin'],
   display: 'swap',
 });
 
 export const metadata: Metadata = {
-  title: 'Zenith — Swiss Style Habit System',
-  description: 'Ultra-fast, modular, and disciplined Swiss International Typographic habit system.',
+  title: 'Zenith: Daily Habit Ledger',
+  description: 'Quiet personal habit tracker, daily planner, and project ledger.',
   applicationName: 'Zenith',
   appleWebApp: {
     capable: true,
@@ -43,13 +51,36 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: '(prefers-color-scheme: light)', color: '#F7F7F8' },
-    { media: '(prefers-color-scheme: dark)', color: '#090A0E' },
+    { media: '(prefers-color-scheme: light)', color: '#F5F2EB' },
+    { media: '(prefers-color-scheme: dark)', color: '#161513' },
   ],
   width: 'device-width',
   initialScale: 1,
   viewportFit: 'cover',
 };
+
+const themeInitScript = `
+(function() {
+  try {
+    var t = localStorage.getItem('zenith_theme_v2') || localStorage.getItem('zenith_theme_v1');
+    var theme;
+    if (t === 'light' || t === 'gruvbox-light') theme = 'light';
+    else if (t === 'dark' || t === 'gruvbox-dark' || t === 'oled') theme = 'dark';
+    else theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-theme', theme);
+
+    var a = localStorage.getItem('zenith_accent_v1');
+    var map = {
+      terracotta: 'terracotta', orange: 'terracotta',
+      forest: 'forest', green: 'forest', aqua: 'forest',
+      ochre: 'ochre', yellow: 'ochre',
+      slate: 'slate', blue: 'slate',
+      plum: 'plum'
+    };
+    document.documentElement.setAttribute('data-accent', map[a] || 'terracotta');
+  } catch (e) {}
+})();
+`;
 
 export default async function RootLayout({
   children,
@@ -60,10 +91,16 @@ export default async function RootLayout({
   return (
     <html
       lang="en"
-      className={`${inter.variable} ${jetbrainsMono.variable} h-full antialiased`}
+      className={`${newsreader.variable} ${ibmPlexSans.variable} ${ibmPlexMono.variable} h-full antialiased`}
       suppressHydrationWarning
     >
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+      </head>
       <body className="min-h-full flex flex-col bg-main text-main font-sans">
+        <a href="#main-content" className="skip-link">
+          Skip to main content
+        </a>
         <ThemeProvider>
           <ServiceWorkerRegister />
           {children}
