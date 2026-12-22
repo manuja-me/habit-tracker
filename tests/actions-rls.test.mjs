@@ -1,0 +1,134 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+
+const actionsSource = readFileSync(new URL('../src/lib/server/actions.ts', import.meta.url), 'utf8');
+const authSource = readFileSync(new URL('../src/lib/server/auth.ts', import.meta.url), 'utf8');
+const callbackSource = readFileSync(new URL('../src/app/auth/callback/route.ts', import.meta.url), 'utf8');
+
+function extractExportedFunction(source, name) {
+  const start = source.indexOf(`export async function ${name}`);
+  assert.notEqual(start, -1, `Expected exported function ${name}`);
+  const rest = source.slice(start + 1);
+  const nextExport = rest.search(/\nexport\s+(?:async\s+function|interface|const)\b/);
+  return nextExport === -1 ? source.slice(start) : source.slice(start, start + 1 + nextExport);
+}
+
+test('actions.ts removes all legacy PIN, owner, service_role, and admin account remnants', () => {
+  for (const forbidden of [
+    'OWNER_USER_ID',
+    'service_role',
+    'SUPABASE_SERVICE_ROLE_KEY',
+    'adminDeleteUserAction',
+    'getAdminUsersAction',
+    'createServiceSupabaseClient',
+  ]) {
+    assert.equal(actionsSource.includes(forbidden), false, `Forbidden remnant found in actions.ts: ${forbidden}`);
+  }
+});
+
+test('actions.ts enforces requireAuth via requireExpectedAccount and scopes every table read/write to user.id', () => {
+  const helperBody = actionsSource.match(/async function requireExpectedAccount[\s\S]*?\n\}/)?.[0] ?? '';
+  assert.ok(helperBody.includes('await requireAuth()'), 'requireExpectedAccount must call requireAuth()');
+  assert.ok(helperBody.includes('auth.user.id !== expectedUserId'), 'requireExpectedAccount must reject account mismatch');
+
+  const scopedActions = [
+    'getHabitsAndLogsAction',
+    'recordAccountVisitAction',
+    'saveHabitAction',
+    'deleteHabitAction',
+    'saveHabitLogAction',
+    'reorderHabitsAction',
+    'saveDayNoteAction',
+    'getProjectsAction',
+    'saveProjectAction',
+    'saveProjectGroupAction',
+    'deleteProjectGroupAction',
+    'deleteProjectAction',
+  ];
+
+  for (const name of scopedActions) {
+    const body = extractExportedFunction(actionsSource, name);
+    assert.ok(body.includes('await requireExpectedAccount(expectedUserId)'), `${name} must enforce requireExpectedAccount`);
+    const hasUserScope = body.includes(".eq('user_id', user.id)") || body.includes(".eq('id', user.id)");
+    assert.ok(hasUserScope, `${name} must scope DB operations to user.id`);
+  }
+});
+
+test('actions.ts validates UUIDs, numeric bounds, cross-row ownership, and suppresses raw DB error messages', () => {
+  const saveHabit = extractExportedFunction(actionsSource, 'saveHabitAction');
+  assert.ok(saveHabit.includes('isValidUuid(habit.id)'));
+  assert.match(saveHabit, /habit\.target_value\s*<=\s*0\s*\|\|\s*habit\.target_value\s*>\s*1_000_000/);
+  assert.match(saveHabit, /habit\.order\s*<\s*0\s*\|\|\s*habit\.order\s*>\s*100_000/);
+  assert.ok(saveHabit.includes('isValidUuid(replacementId)'));
+  assert.match(
+    saveHabit,
+    /\.from\('habits'\)[\s\S]*?\.eq\('id',\s*replacementId\)[\s\S]*?\.eq\('user_id',\s*user\.id\)/,
+    'saveHabitAction must verify replacement_habit_id belongs to user.id'
+  );
+  assert.ok(saveHabit.includes('replacementId === habit.id'), 'saveHabitAction must forbid self-replacement');
+
+  const saveLog = extractExportedFunction(actionsSource, 'saveHabitLogAction');
+  assert.ok(saveLog.includes('isValidUuid(log.habit_id)'));
+  assert.match(saveLog, /log\.value\s*<\s*0\s*\|\|\s*log\.value\s*>\s*1_000_000/);
+  assert.match(
+    saveLog,
+    /\.from\('habits'\)[\s\S]*?\.eq\('id',\s*log\.habit_id\)[\s\S]*?\.eq\('user_id',\s*user\.id\)/,
+    'saveHabitLogAction must verify parent habit belongs to user.id'
+  );
+
+  const reorder = extractExportedFunction(actionsSource, 'reorderHabitsAction');
+  assert.ok(reorder.includes('isValidUuid(h.id)'));
+  assert.match(reorder, /h\.order\s*<\s*0\s*\|\|\s*h\.order\s*>\s*100_000/);
+
+  const saveProject = extractExportedFunction(actionsSource, 'saveProjectAction');
+  assert.ok(saveProject.includes('isValidUuid(project?.id)'));
+  assert.ok(saveProject.includes('isValidUuid(groupId)'));
+  assert.match(
+    saveProject,
+    /\.from\('project_groups'\)[\s\S]*?\.eq\('id',\s*groupId\)[\s\S]*?\.eq\('user_id',\s*user\.id\)/,
+    'saveProjectAction must verify group_id belongs to user.id'
+  );
+
+  for (const name of ['deleteHabitAction', 'saveProjectGroupAction', 'deleteProjectGroupAction', 'deleteProjectAction']) {
+    const body = extractExportedFunction(actionsSource, name);
+    assert.ok(body.includes('isValidUuid('), `${name} must validate UUID`);
+  }
+
+  // Raw DB errors must go through getErrorMessage allowlist rather than being returned verbatim
+  const errorHelper = actionsSource.match(/function getErrorMessage[\s\S]*?\n\}/)?.[0] ?? '';
+  assert.ok(errorHelper.includes('SAFE_CLIENT_ERRORS.has(err.message)'));
+  assert.ok(errorHelper.includes('return defaultMessage;'));
+  assert.equal(/\breturn\s+\{[^}]*error:\s*error\.message\b/.test(actionsSource), false, 'must not return raw Supabase error.message');
+});
+
+test('auth.ts verifies sessions with getUser(), never getSession(), and avoids account enumeration', () => {
+  assert.equal(authSource.includes('getSession('), false, 'auth.ts must never trust getSession() alone');
+
+  const getCurrentUser = extractExportedFunction(authSource, 'getCurrentUserAction');
+  assert.ok(getCurrentUser.includes('supabase.auth.getUser()'));
+  assert.ok(getCurrentUser.includes('isValidUuid(authUser.id)'));
+
+  const requireAuthBody = extractExportedFunction(authSource, 'requireAuth');
+  assert.ok(requireAuthBody.includes('supabase.auth.getUser()'));
+  assert.ok(requireAuthBody.includes('isValidUuid(authUser.id)'));
+
+  const signIn = extractExportedFunction(authSource, 'signInWithPasswordAction');
+  assert.ok(signIn.includes("'Invalid email or password.'"));
+  assert.equal(/\breturn\s+\{[^}]*error:\s*error\.message\b/.test(signIn), false, 'signIn must use generic error');
+
+  const signUp = extractExportedFunction(authSource, 'signUpWithPasswordAction');
+  assert.ok(signUp.includes('validatePassword('));
+  assert.ok(signUp.includes('validateDisplayName('));
+  assert.ok(signUp.includes('data.user.identities.length === 0'), 'signUp must mask existing-email enumeration');
+  assert.equal(/\breturn\s+\{[^}]*error:\s*error\.message\b/.test(signUp), false, 'signUp must suppress raw auth error.message');
+
+  const reset = extractExportedFunction(authSource, 'requestPasswordResetAction');
+  const successReturns = reset.match(/return\s*\{\s*success:\s*true\s*\}/g) ?? [];
+  assert.ok(successReturns.length >= 2, 'requestPasswordResetAction must return generic success on both errors and exceptions');
+  assert.equal(/\breturn\s+\{[^}]*error:\s*error\.message\b/.test(reset), false, 'reset must suppress raw auth error.message');
+
+  assert.ok(authSource.includes('safeAvatarUrl('));
+  assert.ok(callbackSource.includes('sanitizeRedirectPath('));
+  assert.ok(callbackSource.includes('exchangeCodeForSession('));
+});
