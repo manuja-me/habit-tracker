@@ -2,9 +2,10 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { format, parseISO, addDays, subDays } from 'date-fns';
-import { ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Pencil, RefreshCw } from 'lucide-react';
 import { useHabitStore } from '../lib/store';
 import { getTodayDateString, isPlannerNoteExpired } from '../lib/utils/date';
+import { hasLinks, parseTextWithLinks } from '../lib/utils/linkify';
 
 interface DayNoteRowProps {
   dateStr: string;
@@ -28,8 +29,10 @@ function DayNoteRow({
   onPendingChange,
 }: DayNoteRowProps) {
   const [draft, setDraft] = useState<string | null>(null);
+  const [isEditing, setIsEditing] = useState(false);
   const value = draft ?? initialValue;
   const isExpired = isPlannerNoteExpired(dateStr);
+  const showLinkView = !isEditing && value.trim().length > 0 && hasLinks(value);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const dateObj = parseISO(dateStr);
   const dayNum = format(dateObj, 'dd');
@@ -78,11 +81,23 @@ function DayNoteRow({
   }, [dateStr]);
 
   useEffect(() => {
-    adjustHeight();
+    if (!showLinkView) {
+      adjustHeight();
+    }
     if (typeof document !== 'undefined' && document.fonts?.ready) {
       document.fonts.ready.then(adjustHeight);
     }
-  }, [value]);
+  }, [value, showLinkView]);
+
+  useEffect(() => {
+    if (!isEditing) return;
+    const el = textareaRef.current;
+    if (!el) return;
+    el.focus();
+    const len = el.value.length;
+    el.setSelectionRange(len, len);
+    adjustHeight();
+  }, [isEditing]);
 
   useEffect(() => {
     const handleResize = () => adjustHeight();
@@ -165,27 +180,67 @@ function DayNoteRow({
         </div>
       </button>
 
-      {/* Note Textarea with Paired Label */}
+      {/* Note Textarea / Linkified View with Paired Label */}
       <div className="flex-1 p-3 flex flex-col justify-center min-h-[76px]">
-        <label htmlFor={noteId} className="sr-only">
-          Notes for {fullLabel}
-        </label>
-        <textarea
-          id={noteId}
-          ref={textareaRef}
-          rows={2}
-          value={value}
-          disabled={isExpired}
-          onChange={handleChange}
-          onBlur={flushDraft}
-          placeholder={
-            isExpired
-              ? 'Outside the 3-month note retention window.'
-              : `Notes and priorities for ${dayName}...`
-          }
-          style={{ fieldSizing: 'content', overflow: 'hidden' } as React.CSSProperties}
-          className="w-full min-h-[44px] rounded-[6px] bg-transparent px-1.5 py-1 text-sm font-sans text-main placeholder-muted-custom resize-none leading-relaxed overflow-hidden border border-transparent hover:border-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] focus-visible:bg-input/60 break-words disabled:text-muted disabled:opacity-75"
-        />
+        {showLinkView ? (
+          <div className="flex items-start gap-1.5 w-full">
+            <div className={`flex-1 min-w-0 min-h-[44px] rounded-[6px] px-1.5 py-1 text-sm font-sans text-main leading-relaxed whitespace-pre-wrap break-words border border-transparent ${
+              isExpired ? 'text-muted opacity-75' : ''
+            }`}>
+              {parseTextWithLinks(value).map((seg, idx) =>
+                seg.type === 'link' ? (
+                  <a
+                    key={idx}
+                    href={seg.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-accent underline decoration-[var(--accent)]/50 underline-offset-2 hover:text-accent-hover hover:decoration-[var(--accent-hover)] break-all transition-colors rounded-[2px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+                  >
+                    {seg.value}
+                  </a>
+                ) : (
+                  <React.Fragment key={idx}>{seg.value}</React.Fragment>
+                )
+              )}
+            </div>
+            {!isExpired && (
+              <button
+                type="button"
+                onClick={() => setIsEditing(true)}
+                aria-label={`Edit notes for ${fullLabel}`}
+                title="Edit note"
+                className="flex h-11 w-11 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-[6px] text-sub hover:text-main hover:bg-subtle transition-colors"
+              >
+                <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        ) : (
+          <>
+            <label htmlFor={noteId} className="sr-only">
+              Notes for {fullLabel}
+            </label>
+            <textarea
+              id={noteId}
+              ref={textareaRef}
+              rows={2}
+              value={value}
+              disabled={isExpired}
+              onChange={handleChange}
+              onBlur={() => {
+                flushDraft();
+                setIsEditing(false);
+              }}
+              placeholder={
+                isExpired
+                  ? 'Outside the 3-month note retention window.'
+                  : `Notes and priorities for ${dayName}...`
+              }
+              style={{ fieldSizing: 'content', overflow: 'hidden' } as React.CSSProperties}
+              className="w-full min-h-[44px] rounded-[6px] bg-transparent px-1.5 py-1 text-sm font-sans text-main placeholder-muted-custom resize-none leading-relaxed overflow-hidden border border-transparent hover:border-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] focus-visible:bg-input/60 break-words disabled:text-muted disabled:opacity-75"
+            />
+          </>
+        )}
       </div>
     </div>
   );
