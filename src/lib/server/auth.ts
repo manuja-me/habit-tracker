@@ -230,7 +230,7 @@ export async function signUpWithPasswordAction(
       password,
       options: {
         data: { display_name: cleanName },
-        ...(origin ? { emailRedirectTo: `${origin}/auth/callback?next=/` } : {}),
+        ...(origin ? { emailRedirectTo: `${origin}/auth/callback` } : {}),
       },
     });
 
