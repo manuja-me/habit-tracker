@@ -89,9 +89,11 @@ export function WeeklyGrid({
                 <span
                   className="inline-flex w-11 h-11 items-center justify-center text-muted text-xs select-none"
                   title="Not scheduled"
-                  aria-label={`${habit.title} not scheduled on ${dayLabel}`}
                 >
                   <span className="w-2.5 h-[1.5px] bg-border-main" aria-hidden="true" />
+                  <span className="sr-only">
+                    {habit.title} not scheduled on {dayLabel}
+                  </span>
                 </span>
               </td>
             );
@@ -116,8 +118,8 @@ export function WeeklyGrid({
                   aria-pressed={isCompleted}
                   aria-label={
                     isSlippedUp
-                      ? `Mark ${habit.title} clean on ${dayLabel}`
-                      : `Mark ${habit.title} slipped on ${dayLabel}`
+                      ? `${habit.title} on ${dayLabel}: slipped. Mark as clean`
+                      : `${habit.title} on ${dayLabel}: clean. Mark as slipped`
                   }
                   title={isSlippedUp ? 'Slipped. Click to mark clean' : 'Clean. Click if you slipped'}
                   className={`w-11 h-11 min-w-[44px] min-h-[44px] rounded-[8px] inline-flex items-center justify-center transition-[background-color,border-color,color,transform] duration-150 active:scale-95 touch-manipulation border ${
@@ -147,8 +149,8 @@ export function WeeklyGrid({
                 aria-pressed={isCompleted}
                 aria-label={
                   isCompleted
-                    ? `Mark ${habit.title} incomplete on ${dayLabel}`
-                    : `Mark ${habit.title} complete on ${dayLabel}`
+                    ? `${habit.title} on ${dayLabel}: completed. Mark incomplete`
+                    : `${habit.title} on ${dayLabel}: incomplete. Mark complete`
                 }
                 className={`w-11 h-11 min-w-[44px] min-h-[44px] rounded-[8px] inline-flex items-center justify-center transition-[background-color,border-color,color,transform] duration-150 active:scale-95 touch-manipulation border ${
                   isCompleted
@@ -175,7 +177,7 @@ export function WeeklyGrid({
       aria-labelledby="weekly-overview-heading"
       className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6"
     >
-      <div className="bg-card border border-main rounded-[12px] p-4 sm:p-6">
+      <div className="bg-card border border-main rounded-[12px] p-4 sm:p-6 overflow-hidden">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-4 border-b border-subtle">
           <div>
             <h2
@@ -232,7 +234,8 @@ export function WeeklyGrid({
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0 mt-2">
+          <>
+            <div className="overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0 mt-2">
             <table className="w-full text-left border-collapse min-w-[540px]">
               <thead>
                 <tr className="border-b border-main">
@@ -318,6 +321,10 @@ export function WeeklyGrid({
               </tbody>
             </table>
           </div>
+          <p className="mt-3 text-xs text-muted">
+            Scheduled days shown from each habit&apos;s start date.
+          </p>
+          </>
         )}
       </div>
     </section>

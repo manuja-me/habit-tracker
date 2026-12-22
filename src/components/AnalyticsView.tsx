@@ -88,7 +88,26 @@ export function AnalyticsView({ habits, logs, profile: propProfile }: AnalyticsV
 
   const avg30DayRate = profile.stats.avg30DayRate;
   const bestStreak = profile.stats.bestStreak;
-  const totalCompletions = profile.stats.totalCompletions;
+  const hasDontHabits = useMemo(
+    () => activeHabits.some((h) => h.nature === 'dont'),
+    [activeHabits]
+  );
+  const { buildCheckIns, cleanCheckIns, totalCheckIns } = useMemo(() => {
+    let build = 0;
+    let clean = 0;
+    for (const { habit, stats } of statsList) {
+      if (habit.nature === 'dont') {
+        clean += stats.totalCompletions;
+      } else {
+        build += stats.totalCompletions;
+      }
+    }
+    return {
+      buildCheckIns: build,
+      cleanCheckIns: clean,
+      totalCheckIns: build + clean,
+    };
+  }, [statsList]);
 
   const dayOfWeekPerformance = useMemo(() => {
     const dayCounts = [0, 0, 0, 0, 0, 0, 0];
@@ -169,7 +188,7 @@ export function AnalyticsView({ habits, logs, profile: propProfile }: AnalyticsV
               30-day consistency
             </h2>
             <p className="text-sm text-sub mt-1">
-              {totalCompletions === 0
+              {totalCheckIns === 0
                 ? 'No completions logged yet. Figures update as soon as you check off a habit.'
                 : `Computed from ${activeHabits.length} active ${activeHabits.length === 1 ? 'habit' : 'habits'} over your recorded history.`}
             </p>
@@ -204,10 +223,17 @@ export function AnalyticsView({ habits, logs, profile: propProfile }: AnalyticsV
             <div className="text-xs text-muted">Total check-ins</div>
             <div className="mt-1.5 flex items-baseline gap-1.5">
               <span className="font-serif text-4xl font-medium tracking-[-0.02em] text-main tabular-nums">
-                {totalCompletions.toLocaleString()}
+                {totalCheckIns.toLocaleString()}
               </span>
-              <span className="text-sm text-sub">logged</span>
+              <span className="text-sm text-sub">
+                {hasDontHabits ? 'total' : 'logged'}
+              </span>
             </div>
+            {hasDontHabits && (
+              <div className="mt-1 text-xs font-mono tabular-nums text-muted">
+                {buildCheckIns.toLocaleString()} build · {cleanCheckIns.toLocaleString()} clean
+              </div>
+            )}
           </div>
         </div>
 
@@ -387,7 +413,7 @@ export function AnalyticsView({ habits, logs, profile: propProfile }: AnalyticsV
 
                     <div className="flex items-center gap-3 text-xs font-mono tabular-nums flex-shrink-0">
                       <span className="text-muted">
-                        {stats.totalCompletions} logged
+                        {stats.totalCompletions} {habit.nature === 'dont' ? 'clean' : 'logged'}
                       </span>
                       <span
                         className={`font-medium ${

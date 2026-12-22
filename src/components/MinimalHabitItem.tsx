@@ -67,6 +67,7 @@ export function MinimalHabitItem({
 }: MinimalHabitItemProps) {
   const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
   const [isUrgeSurferOpen, setIsUrgeSurferOpen] = useState(false);
+  const [numericDraft, setNumericDraft] = useState<string | null>(null);
 
   const isDont = habit.nature === 'dont';
   const isCompleted = isHabitChecked(habit, log);
@@ -86,15 +87,50 @@ export function MinimalHabitItem({
 
   const handleToggleClick = (e: React.MouseEvent) => {
     e.stopPropagation();
+    setNumericDraft(null);
     const { completed, value } = getToggledLog(habit, log);
     onToggle(habit.id, dateStr, completed, value);
   };
 
   const handleIncrement = (e: React.MouseEvent, amount: number) => {
     e.stopPropagation();
+    setNumericDraft(null);
     const { completed, value } = getSteppedLog(habit, log, amount);
     onToggle(habit.id, dateStr, completed, value);
   };
+
+  const parseNonNegativeFinite = (raw: string): number | null => {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+  };
+
+  const applyNumericValue = (parsed: number) => {
+    if (parsed === currentValue) return;
+    const completed = isDont ? parsed <= habit.target_value : parsed >= habit.target_value;
+    onToggle(habit.id, dateStr, completed, parsed);
+  };
+
+  const handleNumericChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const raw = e.target.value;
+    setNumericDraft(raw);
+    const parsed = parseNonNegativeFinite(raw);
+    if (parsed !== null) {
+      applyNumericValue(parsed);
+    }
+  };
+
+  const commitNumericValue = (raw: string) => {
+    const parsed = parseNonNegativeFinite(raw);
+    setNumericDraft(null);
+    if (parsed !== null) {
+      applyNumericValue(parsed);
+    }
+  };
+
+  const numericInputId = `habit-count-${habit.id}-${dateStr}`;
+  const numericInputValue = numericDraft ?? String(currentValue);
 
   const stepAmount = getHabitStep(habit);
   const progressPercent =
@@ -308,6 +344,30 @@ export function MinimalHabitItem({
               >
                 <Minus className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
+
+              <label htmlFor={numericInputId} className="sr-only">
+                {habit.title} value ({habit.target_unit || 'count'})
+              </label>
+              <input
+                id={numericInputId}
+                type="number"
+                inputMode="numeric"
+                min={0}
+                step="any"
+                value={numericInputValue}
+                onClick={(e) => e.stopPropagation()}
+                onChange={handleNumericChange}
+                onBlur={(e) => commitNumericValue(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.currentTarget.blur();
+                  } else if (e.key === 'Escape') {
+                    setNumericDraft(null);
+                    e.currentTarget.blur();
+                  }
+                }}
+                className="input-editorial w-16 h-9 min-h-0 px-1.5 py-1 text-center font-mono text-sm tabular-nums"
+              />
 
               <button
                 type="button"

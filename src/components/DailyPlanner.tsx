@@ -5,13 +5,13 @@ import { format, parseISO, addDays, subDays } from 'date-fns';
 import { ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react';
 import { useHabitStore } from '../lib/store';
 import { getTodayDateString, isPlannerNoteExpired } from '../lib/utils/date';
-import { getUnlockedTabUserId } from '../lib/utils/tab-session';
 
 interface DayNoteRowProps {
   dateStr: string;
   initialValue: string;
   isToday: boolean;
   isSelected?: boolean;
+  userId?: string;
   onSave: (dateStr: string, content: string) => void;
   onSelect?: (dateStr: string) => void;
   onPendingChange?: (dateStr: string, pending: boolean) => void;
@@ -22,6 +22,7 @@ function DayNoteRow({
   initialValue,
   isToday,
   isSelected,
+  userId,
   onSave,
   onSelect,
   onPendingChange,
@@ -39,10 +40,15 @@ function DayNoteRow({
   const noteId = `planner-note-${dateStr}`;
   const pendingRef = useRef<{ timer: ReturnType<typeof setTimeout>; save: () => void } | null>(null);
   const onPendingChangeRef = useRef(onPendingChange);
+  const currentUserIdRef = useRef(userId);
 
   useEffect(() => {
     onPendingChangeRef.current = onPendingChange;
   }, [onPendingChange]);
+
+  useEffect(() => {
+    currentUserIdRef.current = userId;
+  }, [userId]);
 
   const adjustHeight = () => {
     const el = textareaRef.current;
@@ -103,11 +109,13 @@ function DayNoteRow({
     e.target.style.height = `${e.target.scrollHeight}px`;
 
     if (pendingRef.current) clearTimeout(pendingRef.current.timer);
-    const userId = getUnlockedTabUserId();
+    const activeUserId = userId;
     pendingRef.current = {
       timer: setTimeout(flushDraft, 750),
       save: () => {
-        if (userId && getUnlockedTabUserId() === userId) onSave(dateStr, nextVal);
+        if (activeUserId && currentUserIdRef.current === activeUserId) {
+          onSave(dateStr, nextVal);
+        }
       },
     };
   };
@@ -168,7 +176,6 @@ function DayNoteRow({
           rows={2}
           value={value}
           disabled={isExpired}
-          onFocus={() => onSelect?.(dateStr)}
           onChange={handleChange}
           onBlur={flushDraft}
           placeholder={
@@ -195,8 +202,15 @@ export function DailyPlanner({
   onSelectDate,
   className = '',
 }: DailyPlannerProps) {
-  const { dayNotes, saveDayNote, syncWithCloud, isSyncing, syncError, isCloudReady } =
-    useHabitStore();
+  const {
+    dayNotes,
+    currentUser,
+    saveDayNote,
+    syncWithCloud,
+    isSyncing,
+    syncError,
+    isCloudReady,
+  } = useHabitStore();
   const todayStr = getTodayDateString();
   const [prevSelectedDate, setPrevSelectedDate] = useState(selectedDate);
   const [anchorDate, setAnchorDate] = useState<string>(selectedDate || todayStr);
@@ -316,6 +330,7 @@ export function DailyPlanner({
             initialValue={dayNotes[dStr] || ''}
             isToday={dStr === todayStr}
             isSelected={dStr === selectedDate}
+            userId={currentUser?.id}
             onSave={saveDayNote}
             onSelect={onSelectDate}
             onPendingChange={handlePendingChange}
