@@ -91,6 +91,17 @@ export async function proxy(request: NextRequest) {
     request: { headers: requestHeaders },
   });
 
+  if (
+    pathname === '/' &&
+    isNavigationMethod &&
+    !isServerAction &&
+    request.nextUrl.searchParams.has('code')
+  ) {
+    const callbackUrl = request.nextUrl.clone();
+    callbackUrl.pathname = '/auth/callback';
+    return applySecurityHeaders(NextResponse.redirect(callbackUrl), csp);
+  }
+
   if (isPublicAssetOrAuthPath(pathname) && pathname !== '/login' && pathname !== '/register') {
     return applySecurityHeaders(response, csp);
   }

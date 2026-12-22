@@ -99,6 +99,11 @@ test('proxy.ts enforces nonce CSP, strict security headers, auth redirects, and 
   assert.equal(proxySource.includes('getSession('), false, 'proxy.ts must not trust getSession() alone');
   assert.match(proxySource, /if \(!hasUser && pathname === '\/'\)[\s\S]*?loginUrl\.pathname = '\/login'/);
   assert.match(proxySource, /if \(!supabaseConfig\)[\s\S]*?pathname === '\/'[\s\S]*?loginUrl\.pathname = '\/login'/);
+  assert.match(
+    proxySource,
+    /pathname === '\/'[\s\S]*?searchParams\.has\('code'\)[\s\S]*?callbackUrl\.pathname = '\/auth\/callback'/,
+    'proxy.ts must forward root PKCE ?code= callbacks to /auth/callback'
+  );
 
   // No hardcoded JWTs, Supabase project URLs, or service_role keys
   assert.equal(/eyJ[A-Za-z0-9_-]{10,}/.test(proxySource), false, 'proxy.ts must not hardcode JWTs');
