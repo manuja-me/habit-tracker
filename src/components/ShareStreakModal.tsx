@@ -7,7 +7,6 @@ import { calculateHabitStats, isDaySuccessful } from '../lib/utils/streaks';
 import { formatDisplayDate, formatShortDate, getTodayDateString } from '../lib/utils/date';
 import { calculateGamificationProfile, GamificationProfile } from '../lib/utils/gamification';
 import { ModalShell } from './ui/ModalShell';
-import { ZenithLogo } from './ui/ZenithLogo';
 
 interface ShareStreakModalProps {
   isOpen: boolean;
@@ -114,12 +113,9 @@ function ShareStreakModalDialog({
       ctx.strokeRect(36, 36, 1128, 608);
 
       // Header
-      ctx.fillStyle = accent;
-      ctx.fillRect(72, 72, 12, 34);
-
       ctx.fillStyle = textMain;
-      ctx.font = '600 30px Georgia, serif';
-      ctx.fillText('Zenith habit ledger', 98, 99);
+      ctx.font = '600 32px Georgia, serif';
+      ctx.fillText('Zenith', 72, 99);
 
       ctx.fillStyle = textSub;
       ctx.font = '500 16px monospace';
@@ -292,10 +288,9 @@ function ShareStreakModalDialog({
       <div className="space-y-4">
         <div className="rounded-[8px] border border-main bg-main p-4 sm:p-5">
           <div className="flex items-center justify-between gap-3 border-b border-subtle pb-3">
-            <div className="flex items-center gap-2">
-              <ZenithLogo className="h-5 w-5 shrink-0" />
-              <span className="font-serif text-lg font-medium text-main">Zenith ledger</span>
-            </div>
+            <span className="font-serif text-lg font-semibold tracking-[-0.02em] leading-none text-main">
+              Zenith
+            </span>
             <div className="flex items-center gap-2.5 text-xs text-sub">
               <span className="font-mono tabular-nums">Level {profile.level}</span>
               <span className="text-muted" aria-hidden="true">|</span>
