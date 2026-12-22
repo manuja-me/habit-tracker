@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { sanitizeRedirectPath } from '@/lib/auth/validation';
 
-const HOST_HEADER_RE = /^[a-zA-Z0-9.-]+(:\d+)?$/;
 const LOOPBACK_HOST_RE = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
 
 function resolveRedirectOrigin(request: NextRequest): string {
@@ -17,15 +16,6 @@ function resolveRedirectOrigin(request: NextRequest): string {
     } catch {
       // Fall back to request origin below
     }
-  }
-
-  const forwardedHost = request.headers.get('x-forwarded-host')?.split(',', 1)[0]?.trim();
-  if (
-    forwardedHost &&
-    !LOOPBACK_HOST_RE.test(request.nextUrl.host) &&
-    HOST_HEADER_RE.test(forwardedHost)
-  ) {
-    return `https://${forwardedHost}`;
   }
 
   return request.nextUrl.origin;

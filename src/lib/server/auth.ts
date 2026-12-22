@@ -74,24 +74,24 @@ async function getAppOrigin(): Promise<string | null> {
         return parsed.origin;
       }
     } catch {
-      // Fall through to sanitized request host headers
+      // Fall through to platform origin or loopback header
     }
   }
 
   const headerList = await headers();
-  const forwardedHost = headerList.get('x-forwarded-host')?.split(',', 1)[0]?.trim();
-  const rawHost = forwardedHost || headerList.get('host')?.trim() || '';
-  if (!rawHost) return null;
-
+  const rawHost = headerList.get('host')?.trim() || '';
   if (LOOPBACK_HOST_RE.test(rawHost)) {
     return `http://${rawHost}`;
   }
 
-  if (HOST_HEADER_RE.test(rawHost)) {
-    const proto = headerList.get('x-forwarded-proto')?.split(',', 1)[0]?.trim() === 'http'
-      ? 'http'
-      : 'https';
-    return `${proto}://${rawHost}`;
+  // Only trust Vercel-managed host env vars in production (never arbitrary x-forwarded-host).
+  const vercelHost = (
+    process.env.VERCEL_PROJECT_PRODUCTION_URL ||
+    process.env.VERCEL_URL ||
+    ''
+  ).trim();
+  if (vercelHost && HOST_HEADER_RE.test(vercelHost)) {
+    return `https://${vercelHost}`;
   }
 
   return null;
