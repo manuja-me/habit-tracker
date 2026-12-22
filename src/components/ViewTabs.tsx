@@ -7,19 +7,17 @@ import {
   PenLine,
   Activity,
   BarChart2,
-  Users,
   FolderKanban,
   MoreHorizontal,
   Check,
 } from 'lucide-react';
 import { ModalShell } from './ui/ModalShell';
 
-export type ActiveTab = 'today' | 'week' | 'planner' | 'projects' | 'heatmap' | 'analytics' | 'admin';
+export type ActiveTab = 'today' | 'week' | 'planner' | 'projects' | 'heatmap' | 'analytics';
 
 interface ViewTabsProps {
   activeTab: ActiveTab;
   onTabChange: (tab: ActiveTab) => void;
-  isAdmin?: boolean;
 }
 
 interface TabDef {
@@ -28,7 +26,7 @@ interface TabDef {
   icon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean }>;
 }
 
-export function ViewTabs({ activeTab, onTabChange, isAdmin = false }: ViewTabsProps) {
+export function ViewTabs({ activeTab, onTabChange }: ViewTabsProps) {
   const [isMoreOpen, setIsMoreOpen] = useState(false);
 
   const primaryTabs: TabDef[] = [
@@ -42,10 +40,6 @@ export function ViewTabs({ activeTab, onTabChange, isAdmin = false }: ViewTabsPr
     { id: 'heatmap', label: 'Heatmap', icon: Activity },
     { id: 'analytics', label: 'Stats', icon: BarChart2 },
   ];
-
-  if (isAdmin) {
-    secondaryTabs.push({ id: 'admin', label: 'Users', icon: Users });
-  }
 
   const allTabs = [...primaryTabs, ...secondaryTabs];
   const isSecondaryActive = secondaryTabs.some((t) => t.id === activeTab);

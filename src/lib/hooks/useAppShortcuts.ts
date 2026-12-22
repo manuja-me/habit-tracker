@@ -21,7 +21,6 @@ interface UseAppShortcutsOptions {
   onOpenSettingsModal: () => void;
   onOpenShortcutsModal: () => void;
   setActiveTab: (tab: ActiveTab) => void;
-  isAdmin?: boolean;
 }
 
 export function useAppShortcuts({
@@ -39,7 +38,6 @@ export function useAppShortcuts({
   onOpenSettingsModal,
   onOpenShortcutsModal,
   setActiveTab,
-  isAdmin = false,
 }: UseAppShortcutsOptions) {
   useEffect(() => {
     if (!isUnlocked) return;
@@ -85,7 +83,7 @@ export function useAppShortcuts({
         e.preventDefault();
         setSelectedDate(getTodayDateString());
       }
-      // Switch tabs: 1..7
+      // Switch tabs: 1..6
       else if (e.key === '1') {
         e.preventDefault();
         setActiveTab('today');
@@ -104,9 +102,6 @@ export function useAppShortcuts({
       } else if (e.key === '6') {
         e.preventDefault();
         setActiveTab('analytics');
-      } else if (e.key === '7' && isAdmin) {
-        e.preventDefault();
-        setActiveTab('admin');
       }
       // Toggle Shortcuts modal: ?
       else if (e.key === '?') {
@@ -132,6 +127,5 @@ export function useAppShortcuts({
     onOpenSettingsModal,
     onOpenShortcutsModal,
     setActiveTab,
-    isAdmin,
   ]);
 }

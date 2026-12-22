@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useSyncExternalStore } from 'react';
+import React, { useState, useSyncExternalStore } from 'react';
 import {
   Plus,
   Settings,
@@ -20,6 +20,12 @@ import { ZenithLogo } from './ui/ZenithLogo';
 import { PrestigeTier } from '../lib/utils/gamification';
 import { useTheme } from '../lib/theme';
 
+export interface HeaderUser {
+  displayName: string;
+  avatarUrl?: string | null;
+  email?: string;
+}
+
 interface HeaderProps {
   selectedDate: string;
   onSelectDate: (date: string) => void;
@@ -31,6 +37,7 @@ interface HeaderProps {
   prestigeTier?: PrestigeTier;
   totalXp?: number;
   progressPercent?: number;
+  user?: HeaderUser | null;
 }
 
 const emptySubscribe = () => () => {};
@@ -54,10 +61,20 @@ export function Header({
   prestigeTier,
   totalXp,
   progressPercent,
+  user,
 }: HeaderProps) {
   const { isSyncing, syncError } = useHabitStore();
   const { theme, toggleTheme } = useTheme();
   const isHydrated = useIsHydrated();
+  const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
+
+  const safeAvatar =
+    user?.avatarUrl &&
+    user.avatarUrl.startsWith('https://') &&
+    failedAvatarUrl !== user.avatarUrl
+      ? user.avatarUrl
+      : null;
+  const userInitial = (user?.displayName || user?.email || 'U').trim().charAt(0).toUpperCase() || 'U';
 
   const todayStr = getTodayDateString();
   const isToday = selectedDate === todayStr;
@@ -85,10 +102,39 @@ export function Header({
           </span>
           {playerLevel !== undefined && prestigeTier && (
             <span
-              className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] bg-subtle text-xs font-mono tabular-nums text-sub border border-subtle"
+              className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] bg-subtle text-xs font-mono tabular-nums text-sub border border-subtle flex-shrink-0"
               title={`Level ${playerLevel}, ${totalXp?.toLocaleString() || 0} XP${progressPercent !== undefined ? ` (${progressPercent}%)` : ''}`}
             >
               <span>Lv. {playerLevel}</span>
+            </span>
+          )}
+          {user && (
+            <span
+              className="inline-flex items-center gap-1.5 min-w-0"
+              title={user.email ? `${user.displayName} (${user.email})` : user.displayName}
+            >
+              {safeAvatar ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={safeAvatar}
+                  width={24}
+                  height={24}
+                  alt=""
+                  referrerPolicy="no-referrer"
+                  onError={() => setFailedAvatarUrl(safeAvatar)}
+                  className="h-6 w-6 rounded-full object-cover border border-subtle flex-shrink-0"
+                />
+              ) : (
+                <span
+                  aria-hidden="true"
+                  className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-subtle border border-subtle text-[11px] font-medium text-sub flex-shrink-0"
+                >
+                  {userInitial}
+                </span>
+              )}
+              <span className="hidden sm:inline max-w-[120px] truncate text-xs font-medium text-sub">
+                {user.displayName}
+              </span>
             </span>
           )}
         </div>

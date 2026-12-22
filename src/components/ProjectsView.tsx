@@ -15,7 +15,6 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import {
-  OWNER_USER_ID,
   Project,
   ProjectGroup,
   ProjectGroupKind,
@@ -44,8 +43,7 @@ function isAuthError(err?: string | null): boolean {
   return (
     err.includes('Unauthorized') ||
     err.includes('Valid session required') ||
-    err.includes('signed-in account changed') ||
-    err.includes('ACCOUNT DEACTIVATED')
+    err.includes('signed-in account changed')
   );
 }
 
@@ -118,14 +116,14 @@ function AddForm({
       </fieldset>
       {error ? (
         <div role="alert" className="mt-2 flex flex-wrap items-center gap-2 text-xs text-destructive">
-          <span>{isAuthError(error) ? 'Session expired. Unlock to save changes.' : error}</span>
+          <span>{isAuthError(error) ? 'Session expired. Sign in to save changes.' : error}</span>
           {isAuthError(error) && onSessionExpired ? (
             <button
               type="button"
               onClick={onSessionExpired}
               className="underline font-medium hover:text-main"
             >
-              Unlock with PIN
+              Sign in
             </button>
           ) : null}
         </div>
@@ -1351,7 +1349,6 @@ export function ProjectsView({
   const [pendingDelete, setPendingDelete] = useState<PendingDelete>(null);
 
   const tablistId = useId();
-  const allowLegacyFallback = !userId || userId === OWNER_USER_ID || userId === 'owner';
 
   useEffect(() => {
     let active = true;
@@ -1368,9 +1365,7 @@ export function ProjectsView({
         let initial: ProjectBoard = { projects: res.projects || [], groups: res.groups || [] };
         if (!res.isConfigured) {
           const raw = JSON.parse(
-            localStorage.getItem(getProjectsStorageKey(userId)) ||
-              (allowLegacyFallback ? localStorage.getItem(LOCAL_KEY) : null) ||
-              '{}'
+            localStorage.getItem(getProjectsStorageKey(userId)) || '{}'
           );
           const local = Array.isArray(raw) ? { projects: raw, groups: [] } : raw;
           initial = {
@@ -1394,9 +1389,7 @@ export function ProjectsView({
         let recoveredFromCache = false;
         try {
           const raw = JSON.parse(
-            localStorage.getItem(getProjectsStorageKey(userId)) ||
-              (allowLegacyFallback ? localStorage.getItem(LOCAL_KEY) : null) ||
-              '{}'
+            localStorage.getItem(getProjectsStorageKey(userId)) || '{}'
           );
           const local = Array.isArray(raw) ? { projects: raw, groups: [] } : raw;
           if (local.projects && local.projects.length > 0) {
@@ -1428,7 +1421,7 @@ export function ProjectsView({
     return () => {
       active = false;
     };
-  }, [userId, allowLegacyFallback, onSessionExpired, reloadTick]);
+  }, [userId, onSessionExpired, reloadTick]);
 
   // Replay pending edits over confirmed data so one failed save only rolls back its own change.
   const apply = useCallback(
@@ -1443,9 +1436,6 @@ export function ProjectsView({
           result = isCloud ? await op(next) : { success: true };
           if (result.success) {
             saved.current = next;
-            if (!isCloud && allowLegacyFallback) {
-              localStorage.setItem(LOCAL_KEY, JSON.stringify(next));
-            }
             localStorage.setItem(getProjectsStorageKey(userId), JSON.stringify(next));
           }
         } catch {
@@ -1471,7 +1461,7 @@ export function ProjectsView({
       });
       return write;
     },
-    [userId, isCloud, allowLegacyFallback, onSessionExpired]
+    [userId, isCloud, onSessionExpired]
   );
 
   const addProject = (p: Project) =>
@@ -1639,7 +1629,7 @@ export function ProjectsView({
                   onClick={onSessionExpired}
                   className="text-xs font-medium underline hover:text-main"
                 >
-                  Unlock with PIN
+                  Sign in
                 </button>
               ) : null}
               <button
@@ -1689,7 +1679,7 @@ export function ProjectsView({
                   onClick={onSessionExpired}
                   className="btn-primary min-h-[44px] sm:min-h-[40px]"
                 >
-                  Unlock with PIN
+                  Sign in
                 </button>
               ) : null}
             </div>

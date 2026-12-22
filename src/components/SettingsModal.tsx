@@ -2,45 +2,44 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  AlertTriangle,
   Bell,
   Check,
   Clock,
   Cloud,
   CloudOff,
   ExternalLink,
-  KeyRound,
   Keyboard,
-  Lock,
+  LogOut,
   Moon,
   RefreshCw,
   Share2,
-  Shield,
   Sun,
-  UserPlus,
-  UserX,
+  User,
 } from 'lucide-react';
 import { GithubIcon } from './ui/GithubIcon';
 import { ModalShell } from './ui/ModalShell';
 import { useHabitStore } from '../lib/store';
 import { AccentId, Theme, useTheme } from '../lib/theme';
-import { OWNER_USER_ID } from '../lib/types';
 import {
-  LAST_VISIT_STORAGE_KEY,
   formatLastVisitReadable,
   getLastVisitKey,
 } from '../lib/utils/presence';
-import { changePinAction, deactivateAccountAction } from '../lib/server/auth';
+import { validateDisplayName, validatePassword } from '../lib/auth/validation';
+import {
+  updatePasswordAction,
+  updateProfileAction,
+  type AppUser,
+} from '../lib/server/auth';
 
 export interface SettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onOpenInviteModal?: () => void;
   onOpenShortcutsModal?: () => void;
   onOpenShareModal?: () => void;
   onOpenNotificationModal?: () => void;
   onTriggerAbsenceCheck?: () => void;
-  onLockApp: () => void;
+  onSignOut: () => void | Promise<void>;
+  onProfileUpdated?: (user: AppUser) => void;
 }
 
 const THEMES: { id: Theme; label: string; desc: string; icon: typeof Sun }[] = [
@@ -64,47 +63,44 @@ export function SettingsModal(props: SettingsModalProps) {
 function SettingsModalDialog({
   isOpen,
   onClose,
-  onOpenInviteModal,
   onOpenShortcutsModal,
   onOpenShareModal,
   onOpenNotificationModal,
   onTriggerAbsenceCheck,
-  onLockApp,
+  onSignOut,
+  onProfileUpdated,
 }: SettingsModalProps) {
   const { isSyncing, isCloudReady, currentUser, syncWithCloud, syncError } = useHabitStore();
   const { theme, setTheme, accent, setAccent } = useTheme();
   const [justSynced, setJustSynced] = useState(false);
   const showSynced = justSynced && !syncError;
   const syncTimerRef = useRef<number | null>(null);
-  const pinTimerRef = useRef<number | null>(null);
 
   const [lastVisitDisplay] = useState(() => {
-    if (typeof window !== 'undefined') {
-      const userId = currentUser?.id;
-      const allowLegacyFallback = !userId || userId === OWNER_USER_ID || userId === 'owner';
-      const stored =
-        localStorage.getItem(getLastVisitKey(userId)) ??
-        (allowLegacyFallback ? localStorage.getItem(LAST_VISIT_STORAGE_KEY) : null);
+    if (typeof window !== 'undefined' && currentUser?.id) {
+      const stored = localStorage.getItem(getLastVisitKey(currentUser.id));
       return formatLastVisitReadable(stored);
     }
     return 'First recorded session';
   });
 
-  const [showDeactivatePrompt, setShowDeactivatePrompt] = useState(false);
-  const [deactivatePin, setDeactivatePin] = useState('');
-  const [isDeactivating, setIsDeactivating] = useState(false);
-  const [deactivateError, setDeactivateError] = useState<string | null>(null);
+  const [displayNameInput, setDisplayNameInput] = useState(currentUser?.username || '');
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
+  const [profileMsg, setProfileMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  const [showChangePin, setShowChangePin] = useState(false);
-  const [currentPinInput, setCurrentPinInput] = useState('');
-  const [newPinInput, setNewPinInput] = useState('');
-  const [isChangingPin, setIsChangingPin] = useState(false);
-  const [changePinMsg, setChangePinMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [newPasswordInput, setNewPasswordInput] = useState('');
+  const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
+  const [isSavingPassword, setIsSavingPassword] = useState(false);
+  const [passwordMsg, setPasswordMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  const [isSigningOut, setIsSigningOut] = useState(false);
+
+  const isEmailProvider = currentUser?.provider === 'email';
+  const providerLabel = currentUser?.provider === 'google' ? 'Google' : 'Email';
 
   useEffect(() => {
     return () => {
       if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
-      if (pinTimerRef.current) window.clearTimeout(pinTimerRef.current);
     };
   }, []);
 
@@ -116,57 +112,70 @@ function SettingsModalDialog({
     syncTimerRef.current = window.setTimeout(() => setJustSynced(false), 2000);
   };
 
-  const handleChangePinSubmit = async (e: React.FormEvent) => {
+  const handleProfileSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isChangingPin) return;
-    setChangePinMsg(null);
-    if (currentPinInput.length !== 4 && currentPinInput.length !== 6) {
-      setChangePinMsg({ type: 'err', text: 'Enter your current 4 or 6-digit PIN.' });
+    if (isSavingProfile) return;
+    setProfileMsg(null);
+    const check = validateDisplayName(displayNameInput);
+    if (!check.valid) {
+      setProfileMsg({ type: 'err', text: check.error || 'Enter a valid display name.' });
       return;
     }
-    if (newPinInput.length !== 6) {
-      setChangePinMsg({ type: 'err', text: 'New PIN must be exactly 6 digits.' });
-      return;
-    }
-    setIsChangingPin(true);
+    setIsSavingProfile(true);
     try {
-      const res = await changePinAction(currentPinInput, newPinInput);
-      if (res.success) {
-        setChangePinMsg({ type: 'ok', text: '6-digit PIN updated. Your data is unchanged.' });
-        setCurrentPinInput('');
-        setNewPinInput('');
-        if (pinTimerRef.current) window.clearTimeout(pinTimerRef.current);
-        pinTimerRef.current = window.setTimeout(() => setShowChangePin(false), 1500);
+      const res = await updateProfileAction(displayNameInput);
+      if (res.success && res.user) {
+        setDisplayNameInput(res.user.displayName);
+        onProfileUpdated?.(res.user);
+        setProfileMsg({ type: 'ok', text: 'Display name updated.' });
       } else {
-        setChangePinMsg({ type: 'err', text: res.error || 'Could not update PIN.' });
+        setProfileMsg({ type: 'err', text: res.error || 'Could not update display name.' });
       }
     } catch {
-      setChangePinMsg({ type: 'err', text: 'Unable to update PIN right now.' });
+      setProfileMsg({ type: 'err', text: 'Unable to update display name right now.' });
     } finally {
-      setIsChangingPin(false);
+      setIsSavingProfile(false);
     }
   };
 
-  const handleDeactivateConfirm = async () => {
-    if ((deactivatePin.length !== 6 && deactivatePin.length !== 4) || isDeactivating) return;
-    setIsDeactivating(true);
-    setDeactivateError(null);
-
+  const handlePasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSavingPassword) return;
+    setPasswordMsg(null);
+    const check = validatePassword(newPasswordInput);
+    if (!check.valid) {
+      setPasswordMsg({ type: 'err', text: check.error || 'Enter a valid password.' });
+      return;
+    }
+    if (newPasswordInput !== confirmPasswordInput) {
+      setPasswordMsg({ type: 'err', text: 'Passwords do not match.' });
+      return;
+    }
+    setIsSavingPassword(true);
     try {
-      const res = await deactivateAccountAction(deactivatePin);
+      const res = await updatePasswordAction(newPasswordInput);
       if (res.success) {
-        setShowDeactivatePrompt(false);
-        setDeactivatePin('');
-        onClose();
-        onLockApp();
+        setNewPasswordInput('');
+        setConfirmPasswordInput('');
+        setPasswordMsg({ type: 'ok', text: 'Password updated.' });
       } else {
-        setDeactivateError(res.error || 'Could not deactivate account.');
+        setPasswordMsg({ type: 'err', text: res.error || 'Could not update password.' });
       }
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : String(err);
-      setDeactivateError(message || 'Unable to deactivate account right now.');
+    } catch {
+      setPasswordMsg({ type: 'err', text: 'Unable to update password right now.' });
     } finally {
-      setIsDeactivating(false);
+      setIsSavingPassword(false);
+    }
+  };
+
+  const handleSignOutClick = async () => {
+    if (isSigningOut) return;
+    setIsSigningOut(true);
+    try {
+      onClose();
+      await onSignOut();
+    } finally {
+      setIsSigningOut(false);
     }
   };
 
@@ -176,7 +185,7 @@ function SettingsModalDialog({
       onClose={onClose}
       maxWidth="lg"
       title="Settings"
-      description="Appearance, cloud sync, reminders, and account security."
+      description="Appearance, cloud sync, reminders, and account settings."
       footer={
         <div className="flex w-full items-center justify-between gap-3">
           <a
@@ -409,241 +418,150 @@ function SettingsModalDialog({
           </div>
         </section>
 
-        {/* Account & Security */}
+        {/* Account */}
         <section className="space-y-3 border-t border-subtle pt-5">
-          <h3 className="text-xs font-medium text-sub">Account and security</h3>
-          <div className="space-y-3 rounded-[8px] border border-subtle bg-main/60 p-3.5">
+          <h3 className="text-xs font-medium text-sub">Account</h3>
+          <div className="space-y-4 rounded-[8px] border border-subtle bg-main/60 p-3.5">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-start gap-2.5">
-                <Shield className="mt-0.5 h-4 w-4 shrink-0 text-sub" aria-hidden="true" />
-                <div>
-                  <div className="text-sm font-medium text-main">
-                    {currentUser?.username || 'Owner'}
+              <div className="flex items-start gap-2.5 min-w-0">
+                <User className="mt-0.5 h-4 w-4 shrink-0 text-sub" aria-hidden="true" />
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="truncate text-sm font-medium text-main">
+                      {currentUser?.email || currentUser?.username || 'Signed in'}
+                    </span>
+                    <span className="inline-flex items-center rounded-[4px] border border-subtle bg-card px-1.5 py-0.5 text-[11px] font-medium text-sub">
+                      {providerLabel}
+                    </span>
                   </div>
                   <div className="text-xs text-sub">
-                    Role: {currentUser?.role || 'owner'}
+                    Signed in as {currentUser?.username || 'User'}
                   </div>
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  aria-expanded={showChangePin}
-                  onClick={() => {
-                    setShowChangePin((prev) => !prev);
-                    setChangePinMsg(null);
-                  }}
-                  className="btn-secondary min-h-[44px]"
-                >
-                  <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Change PIN</span>
-                </button>
-
-                {onOpenInviteModal && (currentUser?.role === 'owner' || !currentUser) ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      onOpenInviteModal();
-                    }}
-                    className="btn-secondary min-h-[44px]"
-                  >
-                    <UserPlus className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
-                    <span>Invite</span>
-                  </button>
-                ) : null}
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onLockApp();
-                  }}
-                  className="btn-ghost min-h-[44px] border border-main text-destructive hover:bg-destructive-soft hover:text-destructive"
-                >
-                  <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Lock</span>
-                </button>
-              </div>
+              <button
+                type="button"
+                disabled={isSigningOut}
+                onClick={handleSignOutClick}
+                className="btn-ghost min-h-[44px] shrink-0 border border-main text-destructive hover:bg-destructive-soft hover:text-destructive disabled:opacity-50"
+              >
+                <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{isSigningOut ? 'Signing out...' : 'Sign out'}</span>
+              </button>
             </div>
 
-            {showChangePin ? (
-              <form
-                onSubmit={handleChangePinSubmit}
-                className="space-y-3 border-t border-subtle pt-3"
-              >
-                <p className="text-xs text-sub">
-                  Switch to a new 6-digit PIN. Habits, logs, notes, and projects stay intact.
+            <form
+              onSubmit={handleProfileSubmit}
+              className="space-y-2 border-t border-subtle pt-3"
+              noValidate
+            >
+              <label htmlFor="settings-display-name" className="block text-xs font-medium text-sub">
+                Display name
+              </label>
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <input
+                  id="settings-display-name"
+                  type="text"
+                  autoComplete="name"
+                  maxLength={80}
+                  value={displayNameInput}
+                  onChange={(e) => {
+                    setDisplayNameInput(e.target.value);
+                    if (profileMsg) setProfileMsg(null);
+                  }}
+                  className="input-editorial min-w-0 flex-1"
+                />
+                <button
+                  type="submit"
+                  disabled={isSavingProfile}
+                  className="btn-secondary min-h-[44px] shrink-0"
+                >
+                  {isSavingProfile ? 'Saving...' : 'Save name'}
+                </button>
+              </div>
+              {profileMsg ? (
+                <p
+                  role={profileMsg.type === 'err' ? 'alert' : 'status'}
+                  aria-live="polite"
+                  className={`text-xs font-medium ${
+                    profileMsg.type === 'ok' ? 'text-positive' : 'text-destructive'
+                  }`}
+                >
+                  {profileMsg.text}
                 </p>
+              ) : null}
+            </form>
+
+            {isEmailProvider ? (
+              <form
+                onSubmit={handlePasswordSubmit}
+                className="space-y-3 border-t border-subtle pt-3"
+                noValidate
+              >
+                <div className="text-xs font-medium text-sub">Change password</div>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
-                    <label htmlFor="settings-current-pin" className="mb-1.5 block text-xs font-medium text-sub">
-                      Current PIN (4 or 6 digits)
+                    <label htmlFor="settings-new-password" className="mb-1.5 block text-xs font-medium text-sub">
+                      New password
                     </label>
                     <input
-                      id="settings-current-pin"
+                      id="settings-new-password"
                       type="password"
-                      inputMode="numeric"
-                      autoComplete="current-password"
-                      maxLength={6}
-                      value={currentPinInput}
-                      onChange={(e) =>
-                        setCurrentPinInput(e.target.value.replace(/\D/g, '').slice(0, 6))
-                      }
-                      className="input-editorial font-mono tabular-nums"
+                      autoComplete="new-password"
+                      maxLength={128}
+                      value={newPasswordInput}
+                      onChange={(e) => {
+                        setNewPasswordInput(e.target.value);
+                        if (passwordMsg) setPasswordMsg(null);
+                      }}
+                      className="input-editorial"
                     />
                   </div>
                   <div>
-                    <label htmlFor="settings-new-pin" className="mb-1.5 block text-xs font-medium text-sub">
-                      New 6-digit PIN
+                    <label htmlFor="settings-confirm-password" className="mb-1.5 block text-xs font-medium text-sub">
+                      Confirm password
                     </label>
                     <input
-                      id="settings-new-pin"
+                      id="settings-confirm-password"
                       type="password"
-                      inputMode="numeric"
                       autoComplete="new-password"
-                      maxLength={6}
-                      value={newPinInput}
-                      onChange={(e) =>
-                        setNewPinInput(e.target.value.replace(/\D/g, '').slice(0, 6))
-                      }
-                      className="input-editorial font-mono tabular-nums"
+                      maxLength={128}
+                      value={confirmPasswordInput}
+                      onChange={(e) => {
+                        setConfirmPasswordInput(e.target.value);
+                        if (passwordMsg) setPasswordMsg(null);
+                      }}
+                      className="input-editorial"
                     />
                   </div>
                 </div>
-                <div className="flex flex-wrap items-center justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowChangePin(false);
-                      setChangePinMsg(null);
-                    }}
-                    className="btn-ghost min-h-[44px]"
-                  >
-                    Cancel
-                  </button>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  {passwordMsg ? (
+                    <p
+                      role={passwordMsg.type === 'err' ? 'alert' : 'status'}
+                      aria-live="polite"
+                      className={`text-xs font-medium ${
+                        passwordMsg.type === 'ok' ? 'text-positive' : 'text-destructive'
+                      }`}
+                    >
+                      {passwordMsg.text}
+                    </p>
+                  ) : (
+                    <span className="text-xs text-muted">At least 8 characters.</span>
+                  )}
                   <button
                     type="submit"
-                    disabled={isChangingPin}
-                    className="btn-primary min-h-[44px]"
+                    disabled={isSavingPassword}
+                    className="btn-secondary min-h-[44px] shrink-0"
                   >
-                    {isChangingPin ? 'Saving...' : 'Save PIN'}
+                    {isSavingPassword ? 'Updating...' : 'Update password'}
                   </button>
                 </div>
-                {changePinMsg ? (
-                  <p
-                    role={changePinMsg.type === 'err' ? 'alert' : 'status'}
-                    className={`text-xs font-medium ${
-                      changePinMsg.type === 'ok' ? 'text-positive' : 'text-destructive'
-                    }`}
-                  >
-                    {changePinMsg.text}
-                  </p>
-                ) : null}
               </form>
             ) : null}
           </div>
         </section>
-
-        {/* Account deactivation (members only) */}
-        {currentUser && currentUser.role !== 'owner' ? (
-          <section className="space-y-3 border-t border-destructive/30 pt-5">
-            <h3 className="text-xs font-medium text-destructive">Deactivate account</h3>
-            <div className="space-y-3 rounded-[8px] border border-destructive/30 bg-destructive-soft p-3.5">
-              <div className="flex items-start gap-2.5">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
-                <p className="text-xs leading-relaxed text-sub">
-                  Deactivating starts a <strong className="text-main">7-day grace period</strong>{' '}
-                  before your account, habits, completions, and notes are permanently removed.
-                  Sign back in within 7 days to cancel.
-                </p>
-              </div>
-
-              {!showDeactivatePrompt ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowDeactivatePrompt(true);
-                    setDeactivatePin('');
-                    setDeactivateError(null);
-                  }}
-                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[8px] border border-destructive bg-card px-4 text-xs font-medium text-destructive transition-colors hover:bg-destructive hover:text-[var(--destructive-fg)]"
-                >
-                  <UserX className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Deactivate my account</span>
-                </button>
-              ) : (
-                <div className="space-y-3 border-t border-destructive/20 pt-3">
-                  <div>
-                    <label htmlFor="settings-deactivate-pin" className="mb-1.5 block text-xs font-medium text-main">
-                      Enter your PIN to confirm deactivation
-                    </label>
-                    <input
-                      id="settings-deactivate-pin"
-                      type="password"
-                      inputMode="numeric"
-                      autoComplete="current-password"
-                      maxLength={6}
-                      value={deactivatePin}
-                      onChange={(e) => {
-                        setDeactivatePin(e.target.value.replace(/\D/g, '').slice(0, 6));
-                        setDeactivateError(null);
-                      }}
-                      onKeyDown={(e) => {
-                        if (
-                          e.key === 'Enter' &&
-                          (deactivatePin.length === 6 || deactivatePin.length === 4) &&
-                          !isDeactivating
-                        ) {
-                          e.preventDefault();
-                          handleDeactivateConfirm();
-                        }
-                      }}
-                      className="input-editorial max-w-[180px] font-mono tabular-nums"
-                    />
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={
-                        (deactivatePin.length !== 6 && deactivatePin.length !== 4) || isDeactivating
-                      }
-                      onClick={handleDeactivateConfirm}
-                      className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[8px] bg-destructive px-4 text-xs font-medium text-[var(--destructive-fg)] transition-opacity disabled:opacity-50"
-                    >
-                      {isDeactivating ? (
-                        <>
-                          <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                          <span>Deactivating...</span>
-                        </>
-                      ) : (
-                        <span>Confirm deactivation</span>
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isDeactivating}
-                      onClick={() => {
-                        setShowDeactivatePrompt(false);
-                        setDeactivatePin('');
-                        setDeactivateError(null);
-                      }}
-                      className="btn-secondary min-h-[44px]"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                  {deactivateError ? (
-                    <p role="alert" className="text-xs font-medium text-destructive">
-                      {deactivateError}
-                    </p>
-                  ) : null}
-                </div>
-              )}
-            </div>
-          </section>
-        ) : null}
       </div>
     </ModalShell>
   );

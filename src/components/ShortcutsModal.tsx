@@ -17,7 +17,6 @@ const SHORTCUTS: { keys: string[]; desc: string }[] = [
   { keys: ['s', ','], desc: 'Open settings' },
   { keys: ['t'], desc: 'Jump to today' },
   { keys: ['1-6'], desc: 'Switch tabs (Today, Week, Planner, Projects, Heatmap, Stats)' },
-  { keys: ['7'], desc: 'Open Users tab (admin accounts)' },
   { keys: ['?'], desc: 'Open keyboard shortcuts' },
   { keys: ['Esc'], desc: 'Close active dialog' },
 ];
