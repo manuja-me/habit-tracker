@@ -104,7 +104,7 @@ All accent swatches pass WCAG AA (>= 4.5:1) against `--bg-main`, `--bg-card`, `-
 ## Key Components
 
 - `ModalShell`: accessible dialog (`role="dialog"`, `aria-modal="true"`, `aria-labelledby`, optional `aria-describedby`), Escape and backdrop dismiss, focus trap with restore on close, nested-safe body scroll lock, mobile bottom sheet with safe-area padding, 44x44 close control.
-- `ZenithLogo`: rounded horizon-and-sun SVG mark reading `var(--accent)` and `var(--accent-fg)`, `aria-hidden="true"`.
+- Wordmark (`Zenith`): typographic-only brand mark set in Newsreader serif (`font-serif font-semibold tracking-[-0.02em]`), no icon image.
 - `Progress`: accessible `role="progressbar"` with rounded pill track, tabular percentage label, compositor-only `scaleX` transform transition (no `transition-all`).
 
 ## R-31 Design Decisions

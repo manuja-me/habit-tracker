@@ -2,7 +2,6 @@
 
 import React, { useState, useSyncExternalStore } from 'react';
 import { Sun, Moon, Eye, EyeOff, AlertCircle, CheckCircle2, Info, Loader2 } from 'lucide-react';
-import { ZenithLogo } from '@/components/ui/ZenithLogo';
 import { useTheme } from '@/lib/theme';
 import { formatDisplayDate, getTodayDateString } from '@/lib/utils/date';
 
@@ -54,12 +53,9 @@ export function AuthCard({ title, description, children, footer }: AuthCardProps
       >
         <div className="w-full max-w-[420px] bg-card border border-main rounded-[12px] p-6 sm:p-8">
           <div className="flex items-center justify-between gap-3 pb-5 border-b border-subtle">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <ZenithLogo className="w-6 h-6 flex-shrink-0" />
-              <span className="text-base font-semibold tracking-[-0.015em] font-sans text-main">
-                Zenith
-              </span>
-            </div>
+            <span className="font-serif text-xl font-semibold tracking-[-0.02em] leading-none text-main">
+              Zenith
+            </span>
             <time
               className="font-mono text-xs tabular-nums text-muted whitespace-nowrap min-h-[1rem]"
               suppressHydrationWarning

@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
-import { ZenithLogo } from './ui/ZenithLogo';
 import { Progress } from './ui/progress';
 
 interface LoadingScreenProps {
@@ -119,12 +118,9 @@ export function LoadingScreen({
         aria-live="polite"
         className="flex flex-col items-center text-center gap-5 w-full max-w-xs"
       >
-        <div className="flex items-center gap-2.5">
-          <ZenithLogo className="w-7 h-7 flex-shrink-0" />
-          <span className="font-serif text-xl font-medium tracking-[-0.02em] text-main">
-            Zenith
-          </span>
-        </div>
+        <span className="font-serif text-2xl font-semibold tracking-[-0.02em] leading-none text-main">
+          Zenith
+        </span>
 
         <div className="w-full space-y-2.5">
           <div className="flex items-baseline justify-between gap-3">

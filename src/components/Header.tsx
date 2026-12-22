@@ -16,7 +16,6 @@ import { useHabitStore } from '../lib/store';
 import { formatDisplayDate, getTodayDateString, formatDate, parseDate } from '../lib/utils/date';
 import { addDays, subDays } from 'date-fns';
 import { Progress } from './ui/progress';
-import { ZenithLogo } from './ui/ZenithLogo';
 import { PrestigeTier } from '../lib/utils/gamification';
 import { useTheme } from '../lib/theme';
 
@@ -96,8 +95,7 @@ export function Header({
       {/* Top Bar: Brand & Controls */}
       <div className="flex items-center justify-between gap-2 pb-3 sm:pb-4 border-b border-subtle">
         <div className="flex items-center gap-2.5 min-w-0">
-          <ZenithLogo className="w-6 h-6 flex-shrink-0" />
-          <span className="text-base font-semibold tracking-[-0.015em] font-sans text-main">
+          <span className="font-serif text-xl font-semibold tracking-[-0.02em] leading-none text-main">
             Zenith
           </span>
           {playerLevel !== undefined && prestigeTier && (
