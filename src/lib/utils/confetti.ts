@@ -1,14 +1,30 @@
 import confetti from 'canvas-confetti';
 
+let celebrationInstance: confetti.CreateTypes | null = null;
+
+function getConfetti(): confetti.CreateTypes {
+  if (!celebrationInstance) {
+    celebrationInstance = confetti.create(undefined, {
+      resize: true,
+      useWorker: false,
+    });
+  }
+  return celebrationInstance;
+}
+
 export function triggerDailyCelebration() {
+  if (typeof window === 'undefined') return;
+
+  const fireConfetti = getConfetti();
   const count = 200;
-  const defaults = {
+  const defaults: confetti.Options = {
     origin: { y: 0.7 },
     zIndex: 9999,
+    disableForReducedMotion: true,
   };
 
   function fire(particleRatio: number, opts: confetti.Options) {
-    confetti({
+    fireConfetti({
       ...defaults,
       ...opts,
       particleCount: Math.floor(count * particleRatio),
