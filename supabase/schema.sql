@@ -242,7 +242,25 @@ CREATE POLICY "profiles_delete_own" ON public.profiles
     FOR DELETE TO authenticated
     USING ((select auth.uid()) = id);
 
--- habits policies (also ensures replacement_habit_id belongs to caller)
+CREATE OR REPLACE FUNCTION public.user_owns_habit(target_habit_id UUID)
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+    SELECT EXISTS (
+        SELECT 1
+        FROM public.habits
+        WHERE id = target_habit_id
+          AND user_id = (select auth.uid())
+    );
+$$;
+
+REVOKE ALL ON FUNCTION public.user_owns_habit(UUID) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.user_owns_habit(UUID) TO authenticated;
+
+-- habits policies (also ensures replacement_habit_id belongs to caller without self-referential RLS recursion)
 CREATE POLICY "habits_select_own" ON public.habits
     FOR SELECT TO authenticated
     USING ((select auth.uid()) = user_id);
@@ -253,10 +271,9 @@ CREATE POLICY "habits_insert_own" ON public.habits
         (select auth.uid()) = user_id
         AND (
             replacement_habit_id IS NULL
-            OR EXISTS (
-                SELECT 1 FROM public.habits r
-                WHERE r.id = replacement_habit_id
-                  AND r.user_id = (select auth.uid())
+            OR (
+                replacement_habit_id <> id
+                AND public.user_owns_habit(replacement_habit_id)
             )
         )
     );
@@ -268,10 +285,9 @@ CREATE POLICY "habits_update_own" ON public.habits
         (select auth.uid()) = user_id
         AND (
             replacement_habit_id IS NULL
-            OR EXISTS (
-                SELECT 1 FROM public.habits r
-                WHERE r.id = replacement_habit_id
-                  AND r.user_id = (select auth.uid())
+            OR (
+                replacement_habit_id <> id
+                AND public.user_owns_habit(replacement_habit_id)
             )
         )
     );

@@ -6,6 +6,10 @@ const migrationSql = readFileSync(
   new URL('../supabase/migrations/20261222000000_supabase_auth_schema.sql', import.meta.url),
   'utf8'
 );
+const rlsFixMigrationSql = readFileSync(
+  new URL('../supabase/migrations/20261223000000_fix_habits_rls_recursion.sql', import.meta.url),
+  'utf8'
+);
 const schemaSql = readFileSync(new URL('../supabase/schema.sql', import.meta.url), 'utf8');
 const proxySource = readFileSync(new URL('../src/proxy.ts', import.meta.url), 'utf8');
 const confettiSource = readFileSync(new URL('../src/lib/utils/confetti.ts', import.meta.url), 'utf8');
@@ -64,16 +68,6 @@ for (const [label, sql] of [
     );
     assert.match(
       sql,
-      /CREATE POLICY "habits_insert_own"[\s\S]*?FROM public\.habits r[\s\S]*?r\.id = replacement_habit_id[\s\S]*?r\.user_id = \(select auth\.uid\(\)\)/,
-      `${label} must enforce replacement_habit_id ownership on habits insert`
-    );
-    assert.match(
-      sql,
-      /CREATE POLICY "habits_update_own"[\s\S]*?FROM public\.habits r[\s\S]*?r\.id = replacement_habit_id[\s\S]*?r\.user_id = \(select auth\.uid\(\)\)/,
-      `${label} must enforce replacement_habit_id ownership on habits update`
-    );
-    assert.match(
-      sql,
       /CREATE POLICY "projects_insert_own"[\s\S]*?FROM public\.project_groups g[\s\S]*?g\.id = group_id[\s\S]*?g\.user_id = \(select auth\.uid\(\)\)/,
       `${label} must enforce group_id ownership on projects insert`
     );
@@ -86,6 +80,43 @@ for (const [label, sql] of [
     // Only allow app_users inside the initial DROP TABLE IF EXISTS cleanup statement
     const withoutDropBlock = sql.replace(/DROP TABLE IF EXISTS[\s\S]*?CASCADE;/, '');
     assert.equal(withoutDropBlock.includes('app_users'), false, `${label} must not reference app_users outside DROP TABLE cleanup`);
+  });
+}
+
+for (const [label, sql] of [
+  ['fix_habits_rls_recursion migration', rlsFixMigrationSql],
+  ['schema.sql', schemaSql],
+]) {
+  test(`${label}: avoids habits RLS 42P17 recursion with pinned user_owns_habit helper`, () => {
+    assert.match(
+      sql,
+      /CREATE OR REPLACE FUNCTION public\.user_owns_habit\(target_habit_id UUID\)[\s\S]*?SECURITY DEFINER[\s\S]*?SET search_path = public[\s\S]*?user_id = \(select auth\.uid\(\)\)/,
+      `${label} must define SECURITY DEFINER public.user_owns_habit with pinned search_path`
+    );
+    assert.ok(
+      sql.includes('REVOKE ALL ON FUNCTION public.user_owns_habit(UUID) FROM PUBLIC, anon;'),
+      `${label} must revoke public and anon execute on user_owns_habit`
+    );
+    assert.ok(
+      sql.includes('GRANT EXECUTE ON FUNCTION public.user_owns_habit(UUID) TO authenticated;'),
+      `${label} must grant execute on user_owns_habit to authenticated`
+    );
+    const bareAuthUid = sql.replaceAll('(select auth.uid())', '').match(/\bauth\.uid\(\)/);
+    assert.equal(bareAuthUid, null, `${label} must not contain unwrapped auth.uid() calls`);
+
+    for (const policy of ['habits_insert_own', 'habits_update_own']) {
+      const match = sql.match(new RegExp(`CREATE POLICY "${policy}"[\\s\\S]*?;`));
+      assert.ok(match, `${label} must define ${policy}`);
+      assert.ok(
+        match[0].includes('public.user_owns_habit(replacement_habit_id)'),
+        `${label} ${policy} must validate replacement_habit_id via user_owns_habit`
+      );
+      assert.equal(
+        /FROM\s+public\.habits\b/i.test(match[0]),
+        false,
+        `${label} ${policy} must not query public.habits directly (triggers 42P17)`
+      );
+    }
   });
 }
 
