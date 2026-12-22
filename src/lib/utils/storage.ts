@@ -1,5 +1,4 @@
 import type { Habit, HabitLog } from '../types';
-import { OWNER_USER_ID } from '../types';
 import { isPlannerNoteExpired } from './date';
 
 export const HABITS_STORAGE_KEY = 'zenith_habits_v1';
@@ -21,7 +20,7 @@ export function generateId(): string {
   }
   bytes[6] = (bytes[6] & 0x0f) | 0x40;
   bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
@@ -56,7 +55,11 @@ export function pruneExpiredDayNotes(
 
   for (const [dateStr, content] of Object.entries(dayNotes || {})) {
     const createdAtIso = meta[dateStr];
-    if (typeof content !== 'string' || !content.trim() || isPlannerNoteExpired(dateStr, createdAtIso, now)) {
+    if (
+      typeof content !== 'string' ||
+      !content.trim() ||
+      isPlannerNoteExpired(dateStr, createdAtIso, now)
+    ) {
       pruned = true;
       continue;
     }
@@ -68,16 +71,15 @@ export function pruneExpiredDayNotes(
 }
 
 export function persistLocalData(
-  habits: Habit[], 
-  logs: Record<string, HabitLog>, 
+  habits: Habit[],
+  logs: Record<string, HabitLog>,
   userId?: string
 ): void {
   if (typeof window === 'undefined') return;
   try {
-    const uid = userId;
     if (userId) localStorage.setItem(LAST_USER_KEY, userId);
-    localStorage.setItem(getHabitsStorageKey(uid), JSON.stringify(habits));
-    localStorage.setItem(getLogsStorageKey(uid), JSON.stringify(logs));
+    localStorage.setItem(getHabitsStorageKey(userId), JSON.stringify(habits));
+    localStorage.setItem(getLogsStorageKey(userId), JSON.stringify(logs));
   } catch (e) {
     console.error('Failed to save to localStorage', e);
   }
@@ -89,16 +91,15 @@ export function persistDayNotes(
 ): Record<string, string> {
   if (typeof window === 'undefined') return dayNotes;
   try {
-    const uid = userId;
     if (userId) localStorage.setItem(LAST_USER_KEY, userId);
     let existingMeta: Record<string, string> = {};
     try {
-      const rawMeta = localStorage.getItem(getDayNotesMetaStorageKey(uid));
+      const rawMeta = localStorage.getItem(getDayNotesMetaStorageKey(userId));
       if (rawMeta) existingMeta = JSON.parse(rawMeta);
     } catch {}
     const { dayNotes: cleanNotes, meta: cleanMeta } = pruneExpiredDayNotes(dayNotes, existingMeta);
-    localStorage.setItem(getDayNotesStorageKey(uid), JSON.stringify(cleanNotes));
-    localStorage.setItem(getDayNotesMetaStorageKey(uid), JSON.stringify(cleanMeta));
+    localStorage.setItem(getDayNotesStorageKey(userId), JSON.stringify(cleanNotes));
+    localStorage.setItem(getDayNotesMetaStorageKey(userId), JSON.stringify(cleanMeta));
     return cleanNotes;
   } catch (e) {
     console.error('Failed to save day notes to localStorage', e);
@@ -116,31 +117,18 @@ export function loadLocalData(userId?: string): {
   }
 
   try {
-    const uid = userId;
-    const legacyOwnerId = uid === OWNER_USER_ID ? 'owner' : undefined;
-    const allowLegacyFallback = !uid || uid === OWNER_USER_ID || uid === 'owner';
-    const storedHabits =
-      localStorage.getItem(getHabitsStorageKey(uid)) ??
-      (legacyOwnerId ? localStorage.getItem(getHabitsStorageKey(legacyOwnerId)) : null) ??
-      (allowLegacyFallback ? localStorage.getItem(HABITS_STORAGE_KEY) : null);
-    const storedLogs =
-      localStorage.getItem(getLogsStorageKey(uid)) ??
-      (legacyOwnerId ? localStorage.getItem(getLogsStorageKey(legacyOwnerId)) : null) ??
-      (allowLegacyFallback ? localStorage.getItem(LOGS_STORAGE_KEY) : null);
-    const storedDayNotes =
-      localStorage.getItem(getDayNotesStorageKey(uid)) ??
-      (legacyOwnerId ? localStorage.getItem(getDayNotesStorageKey(legacyOwnerId)) : null) ??
-      (allowLegacyFallback ? localStorage.getItem(DAY_NOTES_STORAGE_KEY) : null);
-    const storedDayNotesMeta =
-      localStorage.getItem(getDayNotesMetaStorageKey(uid)) ??
-      (legacyOwnerId ? localStorage.getItem(getDayNotesMetaStorageKey(legacyOwnerId)) : null) ??
-      (allowLegacyFallback ? localStorage.getItem(DAY_NOTES_META_STORAGE_KEY) : null);
+    const storedHabits = localStorage.getItem(getHabitsStorageKey(userId));
+    const storedLogs = localStorage.getItem(getLogsStorageKey(userId));
+    const storedDayNotes = localStorage.getItem(getDayNotesStorageKey(userId));
+    const storedDayNotesMeta = localStorage.getItem(getDayNotesMetaStorageKey(userId));
 
     let habits: Habit[] = [];
     if (storedHabits) {
       try {
         const parsed = JSON.parse(storedHabits);
-        if (Array.isArray(parsed)) habits = parsed.filter(habit => habit && typeof habit.id === 'string');
+        if (Array.isArray(parsed)) {
+          habits = parsed.filter((habit) => habit && typeof habit.id === 'string');
+        }
       } catch {}
     }
 
@@ -171,8 +159,8 @@ export function loadLocalData(userId?: string): {
     dayNotes = prunedResult.dayNotes;
     if (prunedResult.pruned) {
       try {
-        localStorage.setItem(getDayNotesStorageKey(uid), JSON.stringify(prunedResult.dayNotes));
-        localStorage.setItem(getDayNotesMetaStorageKey(uid), JSON.stringify(prunedResult.meta));
+        localStorage.setItem(getDayNotesStorageKey(userId), JSON.stringify(prunedResult.dayNotes));
+        localStorage.setItem(getDayNotesMetaStorageKey(userId), JSON.stringify(prunedResult.meta));
       } catch {}
     }
 

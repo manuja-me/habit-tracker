@@ -24,6 +24,21 @@ interface DailyHabitsListProps {
   onOpenAddModal: (nature?: 'do' | 'dont') => void;
 }
 
+const FILTER_OPTIONS = [
+  { id: 'all', label: 'All' },
+  { id: 'pending', label: 'Pending' },
+  { id: 'completed', label: 'Completed' },
+] as const;
+
+const EMPTY_STATS = {
+  currentStreak: 0,
+  longestStreak: 0,
+  totalCompletions: 0,
+  completionRate30Days: 0,
+  isCompletedToday: false,
+  todayValue: 0,
+};
+
 export function DailyHabitsList({
   habits,
   displayedDailyHabits,
@@ -66,149 +81,142 @@ export function DailyHabitsList({
     setDraggedHabitId(null);
   };
 
+  const isFirstRun = habits.length === 0;
+  const isFilteredEmpty = !isFirstRun && filterCategory !== 'all';
+
+  const emptyState = isFirstRun
+    ? {
+        title: 'No habits yet',
+        body: 'Add a daily routine to build or a habit you want to quit to start today’s ledger.',
+        actionLabel: 'Add habit',
+        onAction: () => onOpenAddModal('do'),
+        primary: true,
+      }
+    : filterCategory === 'completed'
+    ? {
+        title: 'No completed habits',
+        body: 'Nothing scheduled for this date is marked complete yet.',
+        actionLabel: 'Show all habits',
+        onAction: () => onSelectFilterCategory('all'),
+        primary: false,
+      }
+    : filterCategory === 'pending'
+    ? {
+        title: 'Nothing pending',
+        body: 'All habits scheduled for this date are already complete.',
+        actionLabel: 'Show all habits',
+        onAction: () => onSelectFilterCategory('all'),
+        primary: false,
+      }
+    : {
+        title: 'Nothing scheduled for today',
+        body: 'Your existing habits are scheduled for other days of the week.',
+        actionLabel: 'Add habit',
+        onAction: () => onOpenAddModal('do'),
+        primary: false,
+      };
+
+  const renderLedgerSection = (sectionHabits: Habit[], heading: string, headingId: string) => (
+    <section aria-labelledby={headingId} className="space-y-2">
+      <div className="flex items-baseline justify-between gap-2 px-0.5">
+        <h2 id={headingId} className="font-serif text-lg font-medium tracking-[-0.01em] text-main">
+          {heading}
+        </h2>
+        <span className="font-mono text-xs tabular-nums text-muted">
+          {sectionHabits.length}
+        </span>
+      </div>
+
+      <div
+        role="list"
+        className="divide-y divide-[var(--border-subtle)] border-t border-b border-main bg-card"
+      >
+        {sectionHabits.map((habit) => {
+          const globalIdx = displayedDailyHabits.findIndex((h) => h.id === habit.id);
+          return (
+            <MinimalHabitItem
+              key={habit.id}
+              habit={habit}
+              log={logs[`${habit.id}_${selectedDate}`]}
+              allLogs={logs}
+              allHabits={habits}
+              stats={statsMap[habit.id] || EMPTY_STATS}
+              dateStr={selectedDate}
+              isFocused={globalIdx === safeFocusedIndex}
+              isDraggable={true}
+              onToggle={onToggleHabit}
+              onEdit={onEditHabit}
+              onDelete={onDeleteHabit}
+              onDragStart={() => handleDragStart(habit.id)}
+              onDragOver={handleDragOver}
+              onDrop={() => handleDrop(habit.id)}
+              onDragEnd={() => setDraggedHabitId(null)}
+            />
+          );
+        })}
+      </div>
+    </section>
+  );
+
   return (
-    <div className="xl:col-span-7 space-y-4">
-      {/* Filter pills & count */}
-      <div className="flex items-center justify-between gap-3 mb-2">
-        <div className="flex items-center bg-card p-0.5 border border-main">
-          {[
-            { id: 'all', label: 'All' },
-            { id: 'pending', label: 'Pending' },
-            { id: 'completed', label: 'Completed' },
-          ].map((f) => (
-            <button
-              key={f.id}
-              onClick={() => onSelectFilterCategory(f.id)}
-              className={`h-7 px-3 text-xs font-sans font-bold uppercase tracking-tight transition-colors cursor-pointer select-none ${
-                filterCategory === f.id
-                  ? 'bg-subtle text-main border-b-2 border-b-[#FF3B30]'
-                  : 'text-sub hover:text-main'
-              }`}
-            >
-              {f.label}
-            </button>
-          ))}
+    <div className="xl:col-span-7 space-y-5">
+      {/* Filter Controls & Count */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-subtle pb-1">
+        <div role="group" aria-label="Filter habits" className="flex items-center gap-1">
+          {FILTER_OPTIONS.map((option) => {
+            const active = filterCategory === option.id;
+            return (
+              <button
+                key={option.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => onSelectFilterCategory(option.id)}
+                className={`relative min-h-[44px] sm:min-h-[38px] px-3 text-sm font-sans font-medium rounded-t-[6px] transition-colors ${
+                  active
+                    ? 'text-main bg-subtle/60 border-b-2 border-accent'
+                    : 'text-sub hover:text-main hover:bg-subtle/40 border-b-2 border-transparent'
+                }`}
+              >
+                {option.label}
+              </button>
+            );
+          })}
         </div>
 
-        <span className="text-xs font-mono text-sub">
+        <span className="font-mono text-xs tabular-nums text-muted pr-1">
           {displayedDailyHabits.length} {displayedDailyHabits.length === 1 ? 'habit' : 'habits'}
         </span>
       </div>
 
-      {/* Habit Lists */}
+      {/* Empty States or Editorial Ledger */}
       {displayedDailyHabits.length === 0 ? (
-        <div className="p-8 sm:p-12 text-center bg-card border border-main">
-          <h3 className="text-sm sm:text-base font-bold font-sans uppercase tracking-tight text-main mb-1">
-            {filterCategory === 'completed'
-              ? 'No habits completed yet today'
-              : filterCategory === 'pending'
-              ? 'All clear! No pending habits'
-              : 'No habits scheduled for today'}
-          </h3>
-          <p className="text-xs font-mono text-sub max-w-sm mx-auto mb-5">
-            {filterCategory === 'all'
-              ? 'Create daily routines to track your consistency.'
-              : 'Great job staying on track.'}
+        <div className="border-t border-b border-main bg-card px-6 py-12 text-center">
+          <h2 className="font-serif text-xl font-medium text-main">
+            {emptyState.title}
+          </h2>
+          <p className="mt-2 text-sm text-sub max-w-sm mx-auto leading-relaxed">
+            {emptyState.body}
           </p>
-          {filterCategory === 'all' && (
+          <div className="mt-5">
             <button
-              onClick={() => onOpenAddModal('do')}
-              className="inline-flex items-center gap-1.5 h-8 px-4 text-xs font-sans font-black uppercase tracking-tight bg-[#FF3B30] hover:bg-[#E02D24] text-white transition-all cursor-pointer"
+              type="button"
+              onClick={emptyState.onAction}
+              className={emptyState.primary ? 'btn-primary min-h-[44px]' : 'btn-secondary min-h-[44px]'}
             >
-              <Plus className="w-3.5 h-3.5 stroke-[3]" />
-              <span>Add Habit</span>
+              {!isFilteredEmpty && (
+                <Plus className="w-4 h-4" aria-hidden="true" />
+              )}
+              <span>{emptyState.actionLabel}</span>
             </button>
-          )}
+          </div>
         </div>
       ) : (
-        <div className="space-y-5">
-          {/* 1. Daily Habits (Do) */}
-          {doHabits.length > 0 && (
-            <div className="space-y-2.5">
-              {dontHabits.length > 0 && (
-                <div className="flex items-center justify-between pb-1 text-xs font-mono text-sub uppercase">
-                  <span>Daily Habits ({doHabits.length})</span>
-                </div>
-              )}
-              <div className="grid grid-cols-1 gap-2.5">
-                {doHabits.map((habit) => {
-                  const globalIdx = displayedDailyHabits.findIndex((h) => h.id === habit.id);
-                  return (
-                    <MinimalHabitItem
-                      key={habit.id}
-                      habit={habit}
-                      log={logs[`${habit.id}_${selectedDate}`]}
-                      allLogs={logs}
-                      allHabits={habits}
-                      stats={
-                        statsMap[habit.id] || {
-                          currentStreak: 0,
-                          longestStreak: 0,
-                          totalCompletions: 0,
-                          completionRate30Days: 0,
-                          isCompletedToday: false,
-                          todayValue: 0,
-                        }
-                      }
-                      dateStr={selectedDate}
-                      isFocused={globalIdx === safeFocusedIndex}
-                      isDraggable={true}
-                      onToggle={onToggleHabit}
-                      onEdit={onEditHabit}
-                      onDelete={onDeleteHabit}
-                      onDragStart={() => handleDragStart(habit.id)}
-                      onDragOver={handleDragOver}
-                      onDrop={() => handleDrop(habit.id)}
-                      onDragEnd={() => setDraggedHabitId(null)}
-                    />
-                  );
-                })}
-              </div>
-            </div>
-          )}
+        <div className="space-y-7">
+          {doHabits.length > 0 &&
+            renderLedgerSection(doHabits, 'Build', 'habits-section-build')}
 
-          {/* 2. Habits to Break (Don't) */}
-          {dontHabits.length > 0 && (
-            <div className="space-y-2.5 pt-2">
-              <div className="flex items-center justify-between pb-1 text-xs font-mono text-[#FF3B30] uppercase">
-                <span>Habits to Break ({dontHabits.length})</span>
-              </div>
-              <div className="grid grid-cols-1 gap-2.5">
-                {dontHabits.map((habit) => {
-                  const globalIdx = displayedDailyHabits.findIndex((h) => h.id === habit.id);
-                  return (
-                    <MinimalHabitItem
-                      key={habit.id}
-                      habit={habit}
-                      log={logs[`${habit.id}_${selectedDate}`]}
-                      allLogs={logs}
-                      allHabits={habits}
-                      stats={
-                        statsMap[habit.id] || {
-                          currentStreak: 0,
-                          longestStreak: 0,
-                          totalCompletions: 0,
-                          completionRate30Days: 0,
-                          isCompletedToday: false,
-                          todayValue: 0,
-                        }
-                      }
-                      dateStr={selectedDate}
-                      isFocused={globalIdx === safeFocusedIndex}
-                      isDraggable={true}
-                      onToggle={onToggleHabit}
-                      onEdit={onEditHabit}
-                      onDelete={onDeleteHabit}
-                      onDragStart={() => handleDragStart(habit.id)}
-                      onDragOver={handleDragOver}
-                      onDrop={() => handleDrop(habit.id)}
-                      onDragEnd={() => setDraggedHabitId(null)}
-                    />
-                  );
-                })}
-              </div>
-            </div>
-          )}
+          {dontHabits.length > 0 &&
+            renderLedgerSection(dontHabits, 'Quit', 'habits-section-quit')}
         </div>
       )}
     </div>

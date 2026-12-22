@@ -1,52 +1,178 @@
 'use client';
 
-import React from 'react';
-import { CheckSquare, Calendar, PenLine, Activity, BarChart2, Users, FolderKanban } from 'lucide-react';
+import React, { useState } from 'react';
+import {
+  CheckSquare,
+  Calendar,
+  PenLine,
+  Activity,
+  BarChart2,
+  FolderKanban,
+  MoreHorizontal,
+  Check,
+} from 'lucide-react';
+import { ModalShell } from './ui/ModalShell';
 
-export type ActiveTab = 'today' | 'week' | 'planner' | 'projects' | 'heatmap' | 'analytics' | 'admin';
+export type ActiveTab = 'today' | 'week' | 'planner' | 'projects' | 'heatmap' | 'analytics';
 
 interface ViewTabsProps {
   activeTab: ActiveTab;
   onTabChange: (tab: ActiveTab) => void;
-  isAdmin?: boolean;
 }
 
-export function ViewTabs({ activeTab, onTabChange, isAdmin = false }: ViewTabsProps) {
-  const tabs: { id: ActiveTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
+interface TabDef {
+  id: ActiveTab;
+  label: string;
+  icon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean }>;
+}
+
+export function ViewTabs({ activeTab, onTabChange }: ViewTabsProps) {
+  const [isMoreOpen, setIsMoreOpen] = useState(false);
+
+  const primaryTabs: TabDef[] = [
     { id: 'today', label: 'Today', icon: CheckSquare },
     { id: 'week', label: 'Week', icon: Calendar },
     { id: 'planner', label: 'Planner', icon: PenLine },
     { id: 'projects', label: 'Projects', icon: FolderKanban },
+  ];
+
+  const secondaryTabs: TabDef[] = [
     { id: 'heatmap', label: 'Heatmap', icon: Activity },
     { id: 'analytics', label: 'Stats', icon: BarChart2 },
   ];
 
-  if (isAdmin) {
-    tabs.push({ id: 'admin', label: 'Users', icon: Users });
-  }
+  const allTabs = [...primaryTabs, ...secondaryTabs];
+  const isSecondaryActive = secondaryTabs.some((t) => t.id === activeTab);
 
   return (
-    <div className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6 mb-5">
-      <div className="flex items-center gap-1 border-b border-subtle overflow-x-auto scrollbar-none pb-px">
-        {tabs.map((tab) => {
-          const Icon = tab.icon;
-          const isActive = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              onClick={() => onTabChange(tab.id)}
-              className={`flex items-center gap-2 h-9 px-3.5 text-xs font-sans font-bold uppercase tracking-tight transition-all cursor-pointer whitespace-nowrap select-none border-b-2 -mb-px ${
-                isActive
-                  ? 'border-[#FF3B30] text-main font-black'
-                  : 'border-transparent text-sub hover:text-main hover:border-subtle'
-              }`}
-            >
-              <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-[#FF3B30]' : 'text-sub'}`} />
-              <span>{tab.label}</span>
-            </button>
-          );
-        })}
-      </div>
-    </div>
+    <>
+      {/* Desktop hairline tab bar */}
+      <nav
+        aria-label="Primary views"
+        className="hidden md:block w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6 mb-6"
+      >
+        <div
+          role="tablist"
+          aria-label="App views"
+          className="flex items-center gap-1 border-b border-main"
+        >
+          {allTabs.map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => onTabChange(tab.id)}
+                className={`relative flex items-center gap-2 min-h-[44px] px-3.5 text-sm whitespace-nowrap select-none border-b-2 -mb-px transition-colors ${
+                  isActive
+                    ? 'border-accent text-main font-semibold'
+                    : 'border-transparent text-sub font-medium hover:text-main hover:border-border-strong'
+                }`}
+              >
+                <Icon
+                  className={`w-4 h-4 ${isActive ? 'text-accent' : 'text-muted'}`}
+                  aria-hidden={true}
+                />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Mobile bottom navigation bar */}
+      <nav
+        aria-label="Primary views"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-card border-t border-main pb-[env(safe-area-inset-bottom)]"
+      >
+        <div className="grid grid-cols-5">
+          {primaryTabs.map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                aria-current={isActive ? 'page' : undefined}
+                onClick={() => onTabChange(tab.id)}
+                className={`relative flex flex-col items-center justify-center gap-1 min-h-[56px] px-1 text-[11px] font-medium transition-colors touch-manipulation ${
+                  isActive ? 'text-accent' : 'text-sub hover:text-main'
+                }`}
+              >
+                {isActive && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-0 inset-x-3 h-[2px] bg-accent rounded-b-full"
+                  />
+                )}
+                <Icon className="w-[18px] h-[18px]" aria-hidden={true} />
+                <span className="truncate max-w-full">{tab.label}</span>
+              </button>
+            );
+          })}
+
+          <button
+            type="button"
+            aria-expanded={isMoreOpen}
+            aria-haspopup="dialog"
+            onClick={() => setIsMoreOpen(true)}
+            className={`relative flex flex-col items-center justify-center gap-1 min-h-[56px] px-1 text-[11px] font-medium transition-colors touch-manipulation ${
+              isSecondaryActive ? 'text-accent' : 'text-sub hover:text-main'
+            }`}
+          >
+            {isSecondaryActive && (
+              <span
+                aria-hidden="true"
+                className="absolute top-0 inset-x-3 h-[2px] bg-accent rounded-b-full"
+              />
+            )}
+            <MoreHorizontal className="w-[18px] h-[18px]" aria-hidden={true} />
+            <span>More</span>
+          </button>
+        </div>
+      </nav>
+
+      {/* Mobile More views sheet */}
+      <ModalShell
+        isOpen={isMoreOpen}
+        onClose={() => setIsMoreOpen(false)}
+        title="More views"
+        maxWidth="sm"
+      >
+        <div className="divide-y divide-subtle" role="list">
+          {secondaryTabs.map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="listitem"
+                aria-current={isActive ? 'page' : undefined}
+                onClick={() => {
+                  onTabChange(tab.id);
+                  setIsMoreOpen(false);
+                }}
+                className={`w-full flex items-center justify-between gap-3 min-h-[48px] px-2 py-2.5 text-left text-sm transition-colors hover:bg-subtle rounded-[8px] ${
+                  isActive ? 'text-main font-semibold' : 'text-sub font-medium'
+                }`}
+              >
+                <span className="flex items-center gap-3">
+                  <Icon
+                    className={`w-[18px] h-[18px] ${isActive ? 'text-accent' : 'text-muted'}`}
+                    aria-hidden={true}
+                  />
+                  <span>{tab.label}</span>
+                </span>
+                {isActive && <Check className="w-4 h-4 text-accent" aria-hidden="true" />}
+              </button>
+            );
+          })}
+        </div>
+      </ModalShell>
+    </>
   );
 }

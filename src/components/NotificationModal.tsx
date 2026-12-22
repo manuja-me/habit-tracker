@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Bell, Check, X, Clock, ShieldAlert } from 'lucide-react';
+import { Bell, Check, Clock, ShieldAlert } from 'lucide-react';
+import { ModalShell } from './ui/ModalShell';
 
 interface NotificationModalProps {
   isOpen: boolean;
@@ -11,7 +12,13 @@ interface NotificationModalProps {
 const NOTIF_TIME_KEY = 'zenith_reminder_time';
 const NOTIF_ENABLED_KEY = 'zenith_reminder_enabled';
 
-export function NotificationModal({ isOpen, onClose }: NotificationModalProps) {
+export function NotificationModal(props: NotificationModalProps) {
+  if (!props.isOpen) return null;
+  return <NotificationModalDialog {...props} />;
+}
+
+function NotificationModalDialog({ isOpen, onClose }: NotificationModalProps) {
+  const isSupported = typeof window !== 'undefined' && 'Notification' in window;
   const [permission, setPermission] = useState<NotificationPermission>(() => {
     if (typeof window !== 'undefined' && 'Notification' in window) {
       return Notification.permission;
@@ -31,134 +38,158 @@ export function NotificationModal({ isOpen, onClose }: NotificationModalProps) {
     return '20:30';
   });
   const [saved, setSaved] = useState(false);
-
-  if (!isOpen) return null;
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const handleRequestPermission = async () => {
-    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    if (!isSupported) return;
+    setErrorMsg(null);
     try {
       const res = await Notification.requestPermission();
       setPermission(res);
       if (res === 'granted') {
         setEnabled(true);
         localStorage.setItem(NOTIF_ENABLED_KEY, 'true');
-        new Notification('Zenith Reminders Active', {
-          body: `Daily check-in reminder scheduled for ${time}`,
+        new Notification('Zenith reminder enabled', {
+          body: `Daily check-in alert scheduled for ${time}.`,
           icon: '/icon.png',
         });
+      } else if (res === 'denied') {
+        setEnabled(false);
+        localStorage.setItem(NOTIF_ENABLED_KEY, 'false');
       }
-    } catch {}
+    } catch {
+      setErrorMsg('Could not request notification permission in this browser.');
+    }
   };
 
   const handleSave = () => {
     if (typeof window !== 'undefined') {
-      localStorage.setItem(NOTIF_ENABLED_KEY, String(enabled));
+      localStorage.setItem(NOTIF_ENABLED_KEY, String(enabled && permission === 'granted'));
       localStorage.setItem(NOTIF_TIME_KEY, time);
     }
     setSaved(true);
-    setTimeout(() => {
+    window.setTimeout(() => {
       setSaved(false);
       onClose();
-    }, 800);
+    }, 650);
   };
 
-  const isSupported = typeof window !== 'undefined' && 'Notification' in window;
-
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3.5 sm:p-4 bg-black/75 backdrop-blur-xs font-mono">
-      <div className="w-full max-w-md bg-card border border-main p-5 sm:p-6 shadow-2xl space-y-4 animate-in fade-in zoom-in-95 duration-100">
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-subtle pb-3">
-          <div className="flex items-center gap-2">
-            <div className="w-6 h-6 rounded-none bg-[#FF3B30]/15 text-[#FF3B30] border border-[#FF3B30]/30 flex items-center justify-center">
-              <Bell className="w-3.5 h-3.5" />
-            </div>
-            <h2 className="text-xs sm:text-sm font-bold uppercase tracking-wider text-main">
-              DAILY REMINDER NOTIFICATIONS
-            </h2>
-          </div>
-          <button
-            onClick={onClose}
-            className="p-1 text-sub hover:text-main hover:bg-input transition-colors"
-          >
-            <X className="w-4 h-4" />
+    <ModalShell
+      isOpen={isOpen}
+      onClose={onClose}
+      maxWidth="md"
+      title="Daily reminder"
+      description="Browser alert when habits remain incomplete while Zenith is open."
+      footer={
+        <>
+          <button type="button" onClick={onClose} className="btn-secondary min-h-[44px]">
+            Cancel
           </button>
-        </div>
-
+          <button
+            type="button"
+            onClick={handleSave}
+            disabled={!isSupported || permission !== 'granted'}
+            className="btn-primary min-h-[44px]"
+          >
+            {saved ? <Check className="h-4 w-4" aria-hidden="true" /> : null}
+            <span>{saved ? 'Saved' : 'Save settings'}</span>
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-4">
         {!isSupported ? (
-          <div className="p-3 bg-red-500/10 border border-red-500/30 text-red-400 text-xs">
-            Notifications are not supported in this browser environment.
+          <div
+            role="status"
+            className="rounded-[8px] border border-destructive/30 bg-destructive-soft p-3.5 text-sm text-destructive"
+          >
+            Browser notifications are not supported in this environment.
+          </div>
+        ) : permission === 'denied' ? (
+          <div
+            role="status"
+            className="space-y-2 rounded-[8px] border border-destructive/30 bg-destructive-soft p-3.5"
+          >
+            <div className="flex items-center gap-2 text-sm font-medium text-destructive">
+              <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>Notifications are blocked</span>
+            </div>
+            <p className="text-xs leading-relaxed text-sub">
+              Your browser blocked notifications for this site. Re-enable them in your browser site
+              settings, then reopen this dialog.
+            </p>
+          </div>
+        ) : permission === 'default' ? (
+          <div className="space-y-3 rounded-[8px] border border-subtle bg-main/60 p-4">
+            <div className="flex items-center gap-2 text-sm font-medium text-main">
+              <Bell className="h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
+              <span>Permission required</span>
+            </div>
+            <p className="text-xs leading-relaxed text-sub">
+              Allow browser notifications so Zenith can send a reminder at your chosen time if
+              habits are still unchecked.
+            </p>
+            <button
+              type="button"
+              onClick={handleRequestPermission}
+              className="btn-primary min-h-[44px] w-full"
+            >
+              Allow notifications
+            </button>
           </div>
         ) : (
           <div className="space-y-4">
-            {permission !== 'granted' ? (
-              <div className="p-3 bg-input border border-subtle space-y-2">
-                <div className="text-xs font-bold text-main flex items-center gap-1.5">
-                  <ShieldAlert className="w-4 h-4 text-amber-500" />
-                  BROWSER PERMISSION REQUIRED
-                </div>
-                <p className="text-[11px] text-sub">
-                  Allow browser notifications so Zenith can alert you when habits remain incomplete before day ends.
+            <div className="flex items-center justify-between gap-4 rounded-[8px] border border-subtle bg-main/60 p-3.5">
+              <div>
+                <div className="text-sm font-medium text-main">Reminder status</div>
+                <p className="text-xs text-sub">
+                  Notify once per day if habits are still pending.
                 </p>
-                <button
-                  onClick={handleRequestPermission}
-                  className="w-full py-2 font-bold text-xs bg-[#FF3B30] text-white hover:bg-[#E02D24] uppercase transition-colors"
-                >
-                  ALLOW NOTIFICATIONS
-                </button>
               </div>
-            ) : (
-              <div className="space-y-3">
-                <div className="flex items-center justify-between p-3 bg-input border border-subtle">
-                  <div>
-                    <div className="text-xs font-bold text-main">ENABLE DAILY REMINDER</div>
-                    <div className="text-[10px] text-sub">Notify if pending habits exist</div>
-                  </div>
-                  <button
-                    onClick={() => setEnabled(!enabled)}
-                    className={`h-10 sm:h-8 px-3.5 sm:px-3 text-xs font-bold font-mono transition-colors border flex items-center justify-center cursor-pointer touch-manipulation active:scale-95 ${
-                      enabled
-                        ? 'bg-[#FF3B30] text-white border-[#FF3B30]'
-                        : 'bg-card text-sub border-subtle'
-                    }`}
-                  >
-                    {enabled ? 'ENABLED' : 'DISABLED'}
-                  </button>
-                </div>
+              <button
+                type="button"
+                aria-pressed={enabled}
+                onClick={() => setEnabled((prev) => !prev)}
+                className={`min-h-[44px] shrink-0 rounded-[8px] border px-4 text-xs font-medium transition-colors ${
+                  enabled
+                    ? 'border-positive bg-positive text-[var(--positive-fg)]'
+                    : 'border-main bg-card text-sub hover:border-strong hover:text-main'
+                }`}
+              >
+                {enabled ? 'Enabled' : 'Disabled'}
+              </button>
+            </div>
 
-                <div className="p-3 bg-input border border-subtle space-y-1.5">
-                  <label className="text-xs font-bold text-main flex items-center gap-1.5">
-                    <Clock className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-[#FF3B30]" />
-                    REMINDER TIME (24H)
-                  </label>
-                  <input
-                    type="time"
-                    value={time}
-                    onChange={(e) => setTime(e.target.value)}
-                    className="w-full bg-card border border-main px-3 py-2.5 sm:py-2 text-sm font-mono text-main outline-none focus:border-[#FF3B30] min-h-[44px] sm:min-h-0"
-                  />
-                </div>
-              </div>
-            )}
+            <div>
+              <label
+                htmlFor="reminder-time"
+                className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-sub"
+              >
+                <Clock className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
+                <span>Reminder time (24-hour)</span>
+              </label>
+              <input
+                id="reminder-time"
+                type="time"
+                value={time}
+                onChange={(e) => setTime(e.target.value)}
+                className="input-editorial font-mono tabular-nums"
+              />
+            </div>
+
+            <p className="text-xs text-muted">
+              Permission is granted. Alerts trigger while Zenith is open in your browser.
+            </p>
           </div>
         )}
 
-        <div className="pt-3 border-t border-subtle flex items-center justify-end gap-2.5">
-          <button
-            onClick={onClose}
-            className="h-11 sm:h-9 px-4 text-xs font-mono font-medium text-sub hover:text-main uppercase cursor-pointer touch-manipulation flex items-center justify-center"
-          >
-            CANCEL
-          </button>
-          <button
-            onClick={handleSave}
-            className="flex items-center justify-center gap-1.5 h-11 sm:h-9 px-5 text-xs font-mono font-bold bg-[#FF3B30] text-white hover:bg-[#E02D24] uppercase transition-colors active:scale-95 cursor-pointer touch-manipulation"
-          >
-            {saved ? <Check className="w-4 h-4" /> : null}
-            {saved ? 'SAVED' : 'SAVE SETTINGS'}
-          </button>
-        </div>
+        {errorMsg ? (
+          <p role="alert" className="text-xs font-medium text-destructive">
+            {errorMsg}
+          </p>
+        ) : null}
       </div>
-    </div>
+    </ModalShell>
   );
 }

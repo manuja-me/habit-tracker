@@ -1,13 +1,15 @@
 'use client';
 
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import { useRouter } from 'next/navigation';
+import { Award, X } from 'lucide-react';
 import { useHabitStore, clearLocalUserData, loadLocalDataFromStorage, setCurrentUser } from '../lib/store';
 import { Habit } from '../lib/types';
 import { calculateHabitStats, isDaySuccessful } from '../lib/utils/streaks';
 import { getTodayDateString, isHabitDueOnDate } from '../lib/utils/date';
 import { calculateGamificationProfile } from '../lib/utils/gamification';
-import { checkSessionUserAction, lockSessionAction, type SessionUser } from '../lib/server/auth';
-import { getUnlockedTabUserId, lockTab, unlockTab } from '../lib/utils/tab-session';
+import { getCurrentUserAction, signOutAction, type AppUser } from '../lib/server/auth';
+import { createBrowserSupabaseClient } from '../lib/supabase/client';
 import { useAppShortcuts } from '../lib/hooks/useAppShortcuts';
 import { useGamificationFeedback } from '../lib/hooks/useGamificationFeedback';
 
@@ -19,15 +21,12 @@ import { MinimalHeatmap } from '../components/MinimalHeatmap';
 import { AnalyticsView } from '../components/AnalyticsView';
 import { DailyPlanner } from '../components/DailyPlanner';
 import { ProjectsView } from '../components/ProjectsView';
-import { AdminUsersView } from '../components/AdminUsersView';
 import { HabitModal, HabitFormData } from '../components/HabitModal';
 import { SettingsModal } from '../components/SettingsModal';
 import { ShortcutsModal } from '../components/ShortcutsModal';
 import { ShareStreakModal } from '../components/ShareStreakModal';
 import { NotificationModal } from '../components/NotificationModal';
-import { InviteFriendModal } from '../components/InviteFriendModal';
 import { AbsenceCatchUpModal } from '../components/AbsenceCatchUpModal';
-import { PinLockScreen } from '../components/PinLockScreen';
 import { LoadingScreen } from '../components/LoadingScreen';
 import { AppFooter } from '../components/AppFooter';
 import { 
@@ -38,10 +37,23 @@ import {
   LAST_ACKNOWLEDGED_ABSENCE_KEY
 } from '../lib/utils/presence';
 
+const VALID_TABS: readonly ActiveTab[] = [
+  'today',
+  'week',
+  'planner',
+  'projects',
+  'heatmap',
+  'analytics',
+];
+
+function isValidTab(value: string | null): value is ActiveTab {
+  return value !== null && (VALID_TABS as readonly string[]).includes(value);
+}
+
 export default function HabitTrackerPage() {
+  const router = useRouter();
   const [isUnlocked, setIsUnlocked] = useState<boolean | null>(null);
   const [isVaultReady, setIsVaultReady] = useState<boolean>(false);
-  const [isReauthOpen, setIsReauthOpen] = useState<boolean>(false);
 
   const {
     habits,
@@ -59,6 +71,7 @@ export default function HabitTrackerPage() {
 
   const [selectedDate, setSelectedDate] = useState<string>(getTodayDateString());
   const [activeTab, setActiveTab] = useState<ActiveTab>('today');
+  const [hasInitializedTab, setHasInitializedTab] = useState(false);
   const [filterCategory, setFilterCategory] = useState<string>('all');
   const [isHabitModalOpen, setIsHabitModalOpen] = useState(false);
   const [editingHabit, setEditingHabit] = useState<Habit | null>(null);
@@ -66,12 +79,41 @@ export default function HabitTrackerPage() {
   const [isShortcutsModalOpen, setIsShortcutsModalOpen] = useState(false);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [isNotificationModalOpen, setIsNotificationModalOpen] = useState(false);
-  const [isInviteModalOpen, setIsInviteModalOpen] = useState(false);
   const [absenceInfo, setAbsenceInfo] = useState<AbsenceDetectionResult | null>(null);
   const [isAbsenceModalOpen, setIsAbsenceModalOpen] = useState(false);
+  const [dismissedToastLevel, setDismissedToastLevel] = useState<number | null>(null);
 
   const [focusedIndex, setFocusedIndex] = useState<number>(0);
   const [modalInitialNature, setModalInitialNature] = useState<'do' | 'dont'>('do');
+
+  // Read initial ?tab= query parameter after mount to avoid hydration mismatch
+  useEffect(() => {
+    const param = new URLSearchParams(window.location.search).get('tab');
+    const timer = window.setTimeout(() => {
+      if (isValidTab(param)) {
+        setActiveTab(param);
+      }
+      setHasInitializedTab(true);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  // Sync activeTab into URL query parameter cleanly
+  useEffect(() => {
+    if (!hasInitializedTab) return;
+    const url = new URL(window.location.href);
+    const current = url.searchParams.get('tab');
+    if (activeTab === 'today') {
+      if (current === null) return;
+      url.searchParams.delete('tab');
+    } else {
+      if (current === activeTab) return;
+      url.searchParams.set('tab', activeTab);
+    }
+    const nextSearch = url.searchParams.toString();
+    const nextUrl = `${url.pathname}${nextSearch ? `?${nextSearch}` : ''}${url.hash}`;
+    window.history.replaceState(null, '', nextUrl);
+  }, [activeTab, hasInitializedTab]);
 
   // Inactivity / 24-hour absence check after cloud sync completes (checks account-wide activity across devices)
   useEffect(() => {
@@ -147,65 +189,96 @@ export default function HabitTrackerPage() {
     recordCurrentVisit(currentUser?.id, true);
   };
 
-  const handleUnlockSuccess = useCallback((sessionUser?: SessionUser) => {
-    if (!sessionUser) return;
-    unlockTab(sessionUser.userId);
-    setCurrentUser({
-      id: sessionUser.userId,
-      username: sessionUser.username,
-      role: sessionUser.role,
-    });
-    const localData = loadLocalDataFromStorage(sessionUser.userId);
-    const hasCachedHabits = localData.habits.length > 0;
-    setIsVaultReady(hasCachedHabits);
-    setIsUnlocked(true);
-    void syncWithCloud(hasCachedHabits);
-  }, [syncWithCloud]);
-
-  // A tab only restores the account it previously unlocked.
+  // Bootstrap authenticated Supabase user
   useEffect(() => {
-    if (isUnlocked !== null) return;
     let isMounted = true;
 
-    const checkAuth = async () => {
+    const bootstrap = async () => {
       try {
-        const tabUserId = getUnlockedTabUserId();
-        if (tabUserId) {
-          const { authenticated, user: sessionUser } = await checkSessionUserAction();
-          if (!isMounted) return;
-          if (authenticated && sessionUser?.userId === tabUserId) {
-            handleUnlockSuccess(sessionUser);
-            return;
-          }
+        const user = await getCurrentUserAction();
+        if (!isMounted) return;
+        if (!user) {
+          clearLocalUserData();
+          setIsUnlocked(false);
+          router.replace('/login');
+          return;
         }
+        setCurrentUser({
+          id: user.id,
+          username: user.displayName,
+          email: user.email,
+          avatarUrl: user.avatarUrl,
+          provider: user.provider,
+        });
+        const localData = loadLocalDataFromStorage(user.id);
+        const hasCachedHabits = localData.habits.length > 0;
+        setIsVaultReady(hasCachedHabits);
+        setIsUnlocked(true);
+        void syncWithCloud(hasCachedHabits);
       } catch {
         if (!isMounted) return;
+        clearLocalUserData();
+        setIsUnlocked(false);
+        router.replace('/login');
       }
-      lockTab();
-      clearLocalUserData();
-      setIsUnlocked(false);
     };
 
-    void checkAuth();
+    void bootstrap();
     return () => { isMounted = false; };
-  }, [isUnlocked, handleUnlockSuccess]);
+  }, [router, syncWithCloud]);
+
+  // Redirect if session signs out in another tab or expires
+  useEffect(() => {
+    const supabase = createBrowserSupabaseClient();
+    if (!supabase) return;
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'SIGNED_OUT') {
+        clearLocalUserData();
+        setCurrentUser(null);
+        setIsUnlocked(false);
+        setIsVaultReady(false);
+        router.replace('/login');
+      }
+    });
+    return () => {
+      subscription.unsubscribe();
+    };
+  }, [router]);
 
   const handleVaultReady = useCallback(() => {
     setIsVaultReady(true);
   }, []);
 
   const handleSessionExpired = useCallback(() => {
-    setIsReauthOpen(true);
-  }, []);
-
-  const handleLockApp = () => {
-    lockTab();
     clearLocalUserData();
+    setCurrentUser(null);
+    setIsUnlocked(false);
+    setIsVaultReady(false);
+    router.replace('/login');
+  }, [router]);
+
+  const handleSignOut = useCallback(async () => {
+    await signOutAction();
+    clearLocalUserData();
+    setCurrentUser(null);
     setActiveTab('today');
     setIsUnlocked(false);
     setIsVaultReady(false);
-    if (currentUser) void lockSessionAction(currentUser.id).catch(() => {});
-  };
+    router.replace('/login');
+    router.refresh();
+  }, [router]);
+
+  const handleProfileUpdated = useCallback((updated: AppUser) => {
+    setCurrentUser({
+      id: updated.id,
+      username: updated.displayName,
+      email: updated.email,
+      avatarUrl: updated.avatarUrl,
+      provider: updated.provider,
+    });
+  }, []);
 
   const dueHabits = useMemo(() => {
     return habits.filter((h) => isHabitDueOnDate(h, selectedDate));
@@ -312,19 +385,18 @@ export default function HabitTrackerPage() {
     }
   };
 
-  const hasOpenModal = 
+  const hasOpenModal =
     isSettingsModalOpen ||
-    isHabitModalOpen || 
-    isInviteModalOpen || 
-    isShortcutsModalOpen || 
-    isShareModalOpen || 
+    isHabitModalOpen ||
+    isShortcutsModalOpen ||
+    isShareModalOpen ||
     isNotificationModalOpen ||
     isAbsenceModalOpen;
 
   // Global Keyboard Shortcuts
   useAppShortcuts({
     activeTab,
-    isUnlocked: isUnlocked && isVaultReady,
+    isUnlocked: isUnlocked === true && isVaultReady,
     hasOpenModal,
     displayedDailyHabits,
     safeFocusedIndex,
@@ -337,26 +409,24 @@ export default function HabitTrackerPage() {
     onOpenSettingsModal: () => setIsSettingsModalOpen(true),
     onOpenShortcutsModal: () => setIsShortcutsModalOpen(true),
     setActiveTab,
-    isAdmin: currentUser?.role === 'owner',
   });
 
-  if (isUnlocked === false) {
-    return <PinLockScreen onUnlock={handleUnlockSuccess} />;
-  }
-
-  if (isUnlocked === null || !isVaultReady) {
+  if (!isUnlocked || !isVaultReady) {
     return (
       <LoadingScreen
-        message={isUnlocked === null ? 'VALIDATING SECURE SESSION...' : 'CONNECTING TO DATABASE...'}
-        statusText="ZENITH // SUPABASE CLOUD"
+        message={isUnlocked === false ? 'Redirecting to sign in' : isUnlocked === null ? 'Checking your session' : 'Loading your habits'}
+        statusText="Preparing your workspace"
         isReady={isUnlocked === true && isInitialSyncDone}
         onComplete={handleVaultReady}
       />
     );
   }
 
+  const showLevelUpToast =
+    levelUpToast !== null && dismissedToastLevel !== levelUpToast.level;
+
   return (
-    <div className="min-h-screen bg-main text-main pb-16 transition-colors font-mono">
+    <div className="min-h-[100dvh] flex flex-col bg-main text-main font-sans">
       {/* Top Header */}
       <Header
         selectedDate={selectedDate}
@@ -369,13 +439,25 @@ export default function HabitTrackerPage() {
         prestigeTier={gamificationProfile.tier}
         totalXp={gamificationProfile.totalXp}
         progressPercent={gamificationProfile.progressPercent}
+        user={
+          currentUser
+            ? {
+                displayName: currentUser.username,
+                avatarUrl: currentUser.avatarUrl,
+                email: currentUser.email,
+              }
+            : null
+        }
       />
 
       {/* Navigation Tabs */}
-      <ViewTabs activeTab={activeTab} onTabChange={setActiveTab} isAdmin={currentUser?.role === 'owner'} />
+      <ViewTabs
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
+      />
 
       {/* Main View Content */}
-      <main className="w-full">
+      <main id="main-content" tabIndex={-1} className="w-full flex-1 pb-24 md:pb-10">
         {activeTab === 'today' && (
           <div className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6">
             <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 xl:gap-8 items-start">
@@ -398,22 +480,23 @@ export default function HabitTrackerPage() {
                 onOpenAddModal={handleOpenAddModal}
               />
 
-              {/* Right Column: Desktop Full-Screen Daily Planner & Notes Overview Sidebar */}
-              <div className="hidden xl:block xl:col-span-5 sticky top-4 max-h-[calc(100vh-2rem)] overflow-y-auto space-y-4 pr-1">
-                <div className="bg-card p-4 sm:p-5 border border-main shadow-xs">
-                  <DailyPlanner
-                    selectedDate={selectedDate}
-                    onSelectDate={setSelectedDate}
-                  />
-                </div>
-              </div>
+              {/* Right Column: Desktop Daily Planner Sidebar separated by hairline */}
+              <aside
+                aria-label="Daily planner"
+                className="hidden xl:block xl:col-span-5 sticky top-4 max-h-[calc(100dvh-2rem)] overflow-y-auto border-l border-subtle pl-6 pr-1"
+              >
+                <DailyPlanner
+                  selectedDate={selectedDate}
+                  onSelectDate={setSelectedDate}
+                />
+              </aside>
             </div>
           </div>
         )}
 
         {activeTab === 'planner' && (
           <div className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6">
-            <div className="bg-card p-4 sm:p-6 border border-main shadow-xs">
+            <div className="pt-2 border-t border-subtle md:border-t-0 md:pt-0">
               <DailyPlanner
                 selectedDate={selectedDate}
                 onSelectDate={setSelectedDate}
@@ -447,25 +530,23 @@ export default function HabitTrackerPage() {
         {activeTab === 'analytics' && (
           <AnalyticsView habits={habits} logs={logs} profile={gamificationProfile} />
         )}
-
-        {activeTab === 'admin' && currentUser?.role === 'owner' && (
-          <AdminUsersView onOpenInvite={() => setIsInviteModalOpen(true)} />
-        )}
       </main>
 
       {/* Minimal Footer */}
-      <AppFooter onOpenShortcutsModal={() => setIsShortcutsModalOpen(true)} />
+      <div className="pb-20 md:pb-0">
+        <AppFooter onOpenShortcutsModal={() => setIsShortcutsModalOpen(true)} />
+      </div>
 
-      {/* Main Single Settings Modal (Houses all advanced features) */}
+      {/* Main Single Settings Modal */}
       <SettingsModal
         isOpen={isSettingsModalOpen}
         onClose={() => setIsSettingsModalOpen(false)}
-        onOpenInviteModal={() => setIsInviteModalOpen(true)}
         onOpenShortcutsModal={() => setIsShortcutsModalOpen(true)}
         onOpenShareModal={() => setIsShareModalOpen(true)}
         onOpenNotificationModal={() => setIsNotificationModalOpen(true)}
         onTriggerAbsenceCheck={handleTriggerAudit}
-        onLockApp={handleLockApp}
+        onSignOut={handleSignOut}
+        onProfileUpdated={handleProfileUpdated}
       />
 
       {/* Habit Create / Edit Modal */}
@@ -499,12 +580,6 @@ export default function HabitTrackerPage() {
         onClose={() => setIsNotificationModalOpen(false)}
       />
 
-      {/* Invite Friend Modal */}
-      <InviteFriendModal
-        isOpen={isInviteModalOpen}
-        onClose={() => setIsInviteModalOpen(false)}
-      />
-
       {/* 24-Hour Absence Audit Modal */}
       {absenceInfo && (
         <AbsenceCatchUpModal
@@ -517,33 +592,33 @@ export default function HabitTrackerPage() {
         />
       )}
 
-      {/* Level Up Celebratory Toast */}
-      {levelUpToast && (
-        <div className="fixed bottom-6 right-6 z-50 p-4 bg-card border-2 border-[#FF3B30] shadow-2xl animate-in slide-in-from-bottom-5 duration-200 flex items-center gap-3">
-          <div className="w-8 h-8 bg-[#FF3B30] text-white flex items-center justify-center font-black text-sm">
-            ★
+      {/* Level Up Editorial Toast */}
+      {showLevelUpToast && levelUpToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-24 md:bottom-6 right-4 sm:right-6 z-50 max-w-xs pl-4 pr-2 py-3 bg-card border border-main border-l-4 border-l-positive rounded-[12px] shadow-dialog dialog-panel-in flex items-center gap-3"
+        >
+          <div className="w-9 h-9 rounded-[8px] bg-positive-soft text-positive flex items-center justify-center flex-shrink-0">
+            <Award className="w-5 h-5" aria-hidden="true" />
           </div>
-          <div>
-            <div className="text-[10px] font-mono text-[#FF3B30] uppercase font-bold tracking-widest">
-              LEVEL UP ACHIEVED
+          <div className="min-w-0 flex-1">
+            <div className="text-xs font-medium text-positive">
+              Level reached
             </div>
-            <div className="text-sm font-black font-sans uppercase text-main">
-              LEVEL {levelUpToast.level} • {levelUpToast.tierName}
+            <div className="text-sm font-medium text-main tabular-nums truncate">
+              Level {levelUpToast.level}, {levelUpToast.tierName}
             </div>
           </div>
+          <button
+            type="button"
+            aria-label="Dismiss notification"
+            onClick={() => setDismissedToastLevel(levelUpToast.level)}
+            className="flex h-11 w-11 min-h-[44px] min-w-[44px] flex-shrink-0 items-center justify-center rounded-[8px] text-sub hover:text-main hover:bg-subtle transition-colors"
+          >
+            <X className="w-4 h-4" aria-hidden="true" />
+          </button>
         </div>
-      )}
-
-      {/* Session Re-authentication Modal */}
-      {isReauthOpen && (
-        <PinLockScreen
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex flex-col items-center justify-center p-3.5 sm:p-6 font-mono select-none outline-none focus:outline-none"
-          onUnlock={(sessionUser) => {
-            setIsReauthOpen(false);
-            handleUnlockSuccess(sessionUser);
-          }}
-          onCancel={() => setIsReauthOpen(false)}
-        />
       )}
     </div>
   );

@@ -1,6 +1,5 @@
 import { differenceInHours, differenceInCalendarDays, format, parseISO, subDays } from 'date-fns';
 import { getTodayDateString } from './date';
-import { getUnlockedTabUserId } from './tab-session';
 import { recordAccountVisitAction } from '../server/actions';
 
 export const LAST_VISIT_STORAGE_KEY = 'zenith_last_visit_at';
@@ -8,19 +7,12 @@ export const LAST_ACKNOWLEDGED_ABSENCE_KEY = 'zenith_last_ack_absence_at';
 
 let lastServerVisitPingMs = 0;
 
-function resolveUid(userId?: string): string | undefined {
-  if (typeof window === 'undefined') return userId;
-  return userId || getUnlockedTabUserId() || undefined;
-}
-
 export function getLastVisitKey(userId?: string): string {
-  const uid = resolveUid(userId);
-  return uid ? `${LAST_VISIT_STORAGE_KEY}_${uid}` : LAST_VISIT_STORAGE_KEY;
+  return userId ? `${LAST_VISIT_STORAGE_KEY}_${userId}` : LAST_VISIT_STORAGE_KEY;
 }
 
 function getLastAckKey(userId?: string): string {
-  const uid = resolveUid(userId);
-  return uid ? `${LAST_ACKNOWLEDGED_ABSENCE_KEY}_${uid}` : LAST_ACKNOWLEDGED_ABSENCE_KEY;
+  return userId ? `${LAST_ACKNOWLEDGED_ABSENCE_KEY}_${userId}` : LAST_ACKNOWLEDGED_ABSENCE_KEY;
 }
 
 export interface AbsenceDetectionResult {
@@ -28,19 +20,15 @@ export interface AbsenceDetectionResult {
   hoursAway: number;
   daysAway: number;
   previousVisitIso: string | null;
-  missedDates: string[]; // YYYY-MM-DD list of calendar days missed between last visit date and today
+  missedDates: string[];
 }
 
-/**
- * Checks if the user's account was inactive for 24+ hours across all devices.
- * Uses the more recent timestamp between local storage and cloud account activity.
- */
 export function checkInactivity(
   thresholdHours = 24,
   cloudLastActiveIso?: string | null,
   userId?: string
 ): AbsenceDetectionResult {
-  if (typeof window === 'undefined') {
+  if (typeof window === 'undefined' || !userId) {
     return {
       wasAway: false,
       hoursAway: 0,
@@ -50,16 +38,10 @@ export function checkInactivity(
     };
   }
 
-  const uid = resolveUid(userId);
-  const allowLegacyFallback = !uid || uid === 'owner';
-  const localVisit =
-    localStorage.getItem(getLastVisitKey(uid)) ??
-    (allowLegacyFallback ? localStorage.getItem(LAST_VISIT_STORAGE_KEY) : null);
-
+  const localVisit = localStorage.getItem(getLastVisitKey(userId));
   const localMs = localVisit ? Date.parse(localVisit) : 0;
   const cloudMs = cloudLastActiveIso ? Date.parse(cloudLastActiveIso) : 0;
 
-  // Use whichever activity timestamp is more recent across this device and the cloud account
   const effectiveVisit =
     cloudMs > (Number.isFinite(localMs) ? localMs : 0)
       ? cloudLastActiveIso!
@@ -67,13 +49,12 @@ export function checkInactivity(
 
   if (cloudMs > (Number.isFinite(localMs) ? localMs : 0) && cloudLastActiveIso) {
     try {
-      localStorage.setItem(getLastVisitKey(uid), cloudLastActiveIso);
+      localStorage.setItem(getLastVisitKey(userId), cloudLastActiveIso);
     } catch {}
   }
 
   if (!effectiveVisit) {
-    // First time visit on this account: record current visit immediately
-    recordCurrentVisit(uid, true);
+    recordCurrentVisit(userId, true);
     return {
       wasAway: false,
       hoursAway: 0,
@@ -89,10 +70,7 @@ export function checkInactivity(
     const hoursAway = differenceInHours(now, lastVisitDate);
     const daysAway = differenceInCalendarDays(now, lastVisitDate);
 
-    // If an absence was already acknowledged recently for this gap, don't re-trigger
-    const lastAck =
-      localStorage.getItem(getLastAckKey(uid)) ??
-      (allowLegacyFallback ? localStorage.getItem(LAST_ACKNOWLEDGED_ABSENCE_KEY) : null);
+    const lastAck = localStorage.getItem(getLastAckKey(userId));
     if (lastAck && parseISO(lastAck) >= lastVisitDate) {
       return {
         wasAway: false,
@@ -104,8 +82,6 @@ export function checkInactivity(
     }
 
     const wasAway = hoursAway >= thresholdHours;
-
-    // Calculate missed calendar dates (excluding today, only prior complete or partial missed days)
     const missedDates: string[] = [];
     if (wasAway && daysAway >= 1) {
       const todayStr = getTodayDateString();
@@ -136,20 +112,13 @@ export function checkInactivity(
   }
 }
 
-/**
- * Persists the current timestamp as the latest active visit locally and in Supabase.
- */
 export function recordCurrentVisit(userId?: string, forceServer = false): void {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || !userId) return;
   try {
     const nowIso = new Date().toISOString();
-    const uid = resolveUid(userId);
-    localStorage.setItem(getLastVisitKey(uid), nowIso);
-    if (!uid || uid === 'owner') {
-      localStorage.setItem(LAST_VISIT_STORAGE_KEY, nowIso);
-    }
+    localStorage.setItem(getLastVisitKey(userId), nowIso);
     const nowMs = Date.now();
-    if (userId && (forceServer || nowMs - lastServerVisitPingMs > 5 * 60 * 1000)) {
+    if (forceServer || nowMs - lastServerVisitPingMs > 5 * 60 * 1000) {
       lastServerVisitPingMs = nowMs;
       recordAccountVisitAction(userId).catch(() => {});
     }
@@ -158,27 +127,17 @@ export function recordCurrentVisit(userId?: string, forceServer = false): void {
   }
 }
 
-/**
- * Acknowledges that the user has seen or reviewed the absence catch-up screen.
- */
 export function acknowledgeAbsence(userId?: string): void {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || !userId) return;
   try {
     const nowIso = new Date().toISOString();
-    const uid = resolveUid(userId);
-    localStorage.setItem(getLastAckKey(uid), nowIso);
-    if (!uid || uid === 'owner') {
-      localStorage.setItem(LAST_ACKNOWLEDGED_ABSENCE_KEY, nowIso);
-    }
-    recordCurrentVisit(uid, true);
+    localStorage.setItem(getLastAckKey(userId), nowIso);
+    recordCurrentVisit(userId, true);
   } catch (e) {
     console.error('Failed to acknowledge absence', e);
   }
 }
 
-/**
- * Formats a readable summary of the last visit timestamp.
- */
 export function formatLastVisitReadable(isoString: string | null): string {
   if (!isoString) return 'First recorded session';
   try {
@@ -188,4 +147,3 @@ export function formatLastVisitReadable(isoString: string | null): string {
     return 'Unknown';
   }
 }
-

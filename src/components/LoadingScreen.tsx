@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
+import { ZenithLogo } from './ui/ZenithLogo';
+import { Progress } from './ui/progress';
 
 interface LoadingScreenProps {
   message?: string;
@@ -11,7 +13,7 @@ interface LoadingScreenProps {
 }
 
 export function LoadingScreen({
-  message = 'LOADING HABIT VAULT...',
+  message = 'Loading your habits',
   statusText,
   progress: targetProgress,
   isReady = false,
@@ -45,12 +47,10 @@ export function LoadingScreen({
 
     const startTimestamp = Date.now();
 
-    // Dynamic progressive animation curve
     const interval = setInterval(() => {
       setSimulatedProgress((prev) => {
         const elapsed = Date.now() - startTimestamp;
 
-        // If database connection is confirmed, glide rapidly to 100%
         if (isReadyRef.current) {
           if (prev >= 100) {
             clearInterval(interval);
@@ -66,7 +66,7 @@ export function LoadingScreen({
           return next;
         }
 
-        // Fail-safe: After 6 seconds, assume offline mode and complete
+        // Fail-safe: after 6 seconds, proceed with local cache
         if (elapsed > 6000) {
           if (prev >= 100) {
             clearInterval(interval);
@@ -82,7 +82,6 @@ export function LoadingScreen({
           return next;
         }
 
-        // While waiting for database connection, smoothly approach ~90%
         if (prev >= 90) return 90;
         const remaining = 90 - prev;
         const step = Math.max(0.4, remaining * 0.07 + Math.random() * 0.6);
@@ -93,7 +92,6 @@ export function LoadingScreen({
     return () => clearInterval(interval);
   }, [targetProgress, isReady]);
 
-  // When 100% is reached, give user 250ms to see the 100% complete state, then trigger onComplete
   useEffect(() => {
     if (isFinishing && onComplete) {
       const timer = setTimeout(() => {
@@ -106,54 +104,51 @@ export function LoadingScreen({
   const currentProgress = targetProgress !== undefined ? targetProgress : simulatedProgress;
   const roundedPct = Math.min(100, Math.max(0, Math.round(currentProgress)));
 
-  const getDynamicSubtitle = (pct: number) => {
-    if (pct >= 100) {
-      return isReady ? 'DATABASE CONNECTED // READY' : 'LOCAL VAULT // READY';
-    }
-    if (statusText && pct < 100) return statusText;
-    if (pct < 30) return 'INITIALIZING LOCAL STORAGE...';
-    if (pct < 60) return 'CONNECTING TO SUPABASE...';
-    if (pct < 88) return 'SYNCHRONIZING HABIT VAULT...';
-    return isReady ? 'DATABASE CONNECTED // READY' : 'AWAITING DATABASE HANDSHAKE...';
-  };
-
-  const getDynamicMessage = (pct: number) => {
-    if (pct >= 100) return 'HABIT VAULT READY';
-    if (isReady && pct >= 88) return 'FINALIZING SYNC...';
-    return message;
-  };
+  const displayMessage = roundedPct >= 100 ? 'Ready' : message;
+  const displaySubtitle =
+    roundedPct >= 100
+      ? isReady
+        ? 'Synced'
+        : 'Opening local copy'
+      : statusText || 'Preparing your workspace';
 
   return (
-    <div className="min-h-screen bg-main text-main flex flex-col items-center justify-center p-4 font-mono select-none">
-      <div className="flex flex-col gap-2.5 w-64 sm:w-80 animate-in fade-in duration-150">
-        {/* Top Header Row: Message & Percentage */}
-        <div className="flex items-center justify-between text-xs font-mono">
-          <span className="text-main font-bold tracking-wider uppercase text-[11px] truncate pr-2">
-            {getDynamicMessage(roundedPct)}
-          </span>
-          <span className="font-bold text-[var(--accent)] text-xs tabular-nums shrink-0">
-            {roundedPct}%
+    <main className="min-h-[100dvh] bg-main text-main flex flex-col items-center justify-center p-6">
+      <div
+        role="status"
+        aria-live="polite"
+        className="flex flex-col items-center text-center gap-5 w-full max-w-xs"
+      >
+        <div className="flex items-center gap-2.5">
+          <ZenithLogo className="w-7 h-7 flex-shrink-0" />
+          <span className="font-serif text-xl font-medium tracking-[-0.02em] text-main">
+            Zenith
           </span>
         </div>
 
-        {/* Progress Bar Track */}
-        <div className="w-full h-2 bg-input border border-main relative overflow-hidden">
-          <div
-            className="h-full bg-[var(--accent)] transition-all duration-100 ease-out"
-            style={{ width: `${roundedPct}%` }}
+        <div className="w-full space-y-2.5">
+          <div className="flex items-baseline justify-between gap-3">
+            <span className="text-sm font-medium text-main truncate">
+              {displayMessage}
+            </span>
+            <span className="text-xs font-mono tabular-nums text-muted shrink-0">
+              {roundedPct}%
+            </span>
+          </div>
+
+          <Progress
+            value={roundedPct}
+            max={100}
+            size="sm"
+            indicatorColor="var(--accent)"
+            label={displayMessage}
           />
-        </div>
 
-        {/* Bottom Status / Telemetry Row */}
-        <div className="flex items-center justify-between text-[10px] font-mono text-sub">
-          <span className="uppercase tracking-wider truncate pr-2 opacity-80">
-            {getDynamicSubtitle(roundedPct)}
-          </span>
-          <span className="opacity-60 text-[9px] uppercase tracking-widest shrink-0">
-            {roundedPct >= 100 ? (isReady ? 'CONNECTED' : 'OFFLINE') : 'CONNECTING'}
-          </span>
+          <p className="text-xs text-muted text-left">
+            {displaySubtitle}
+          </p>
         </div>
       </div>
-    </div>
+    </main>
   );
 }

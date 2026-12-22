@@ -7,6 +7,7 @@ export function GithubIcon({ className = 'w-4 h-4' }: { className?: string }) {
       fill="currentColor"
       className={className}
       aria-hidden="true"
+      focusable="false"
     >
       <path
         fillRule="evenodd"

@@ -217,22 +217,26 @@ test('Presence & inactivity: midnight rollover within threshold does not trigger
     removeItem: (k) => mockStorage.delete(k),
   };
 
-  const { checkInactivity, LAST_VISIT_STORAGE_KEY } = await import('../src/lib/utils/presence.ts');
+  const { checkInactivity, getLastVisitKey } = await import('../src/lib/utils/presence.ts');
+  const userId = '11111111-1111-4111-8111-111111111111';
+
+  // Missing userId never falls back to a shared/owner key
+  assert.equal(checkInactivity(24).wasAway, false);
 
   // Visit was 10 minutes ago across midnight (e.g. 23:55 yesterday, now 00:05 today)
   const tenMinutesAgo = new Date(Date.now() - 10 * 60 * 1000).toISOString();
-  mockStorage.set(LAST_VISIT_STORAGE_KEY, tenMinutesAgo);
+  mockStorage.set(getLastVisitKey(userId), tenMinutesAgo);
 
-  const resultRecent = checkInactivity(24);
+  const resultRecent = checkInactivity(24, null, userId);
   assert.equal(resultRecent.wasAway, false);
   assert.equal(resultRecent.hoursAway, 0);
   assert.deepEqual(resultRecent.missedDates, []);
 
   // Visit was 26 hours ago (exceeds 24h threshold)
   const twentySixHoursAgo = new Date(Date.now() - 26 * 3600 * 1000).toISOString();
-  mockStorage.set(LAST_VISIT_STORAGE_KEY, twentySixHoursAgo);
+  mockStorage.set(getLastVisitKey(userId), twentySixHoursAgo);
 
-  const resultAway = checkInactivity(24);
+  const resultAway = checkInactivity(24, null, userId);
   assert.equal(resultAway.wasAway, true);
   assert.ok(resultAway.hoursAway >= 24);
   assert.ok(resultAway.missedDates.length >= 1);
