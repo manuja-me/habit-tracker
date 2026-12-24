@@ -46,7 +46,7 @@ export function useAppShortcuts({
       if (hasOpenModal || e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
       const target = e.target;
       if (target instanceof Element && (
-        target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])') ||
+        target.closest('input, textarea, select, [role="combobox"], [role="listbox"], [contenteditable]:not([contenteditable="false"])') ||
         (e.key === ' ' && target.closest('button, a[href], [role="button"]'))
       )) return;
       if (document.querySelector('[aria-modal="true"]')) return;
