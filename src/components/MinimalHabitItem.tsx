@@ -338,9 +338,10 @@ export function MinimalHabitItem({
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
+                disabled={currentValue <= 0}
                 onClick={(e) => handleIncrement(e, -stepAmount)}
                 aria-label={`Decrease ${habit.title} by ${stepAmount}`}
-                className="min-w-[40px] min-h-[40px] sm:min-w-[34px] sm:min-h-[34px] flex items-center justify-center rounded-[8px] border border-main bg-input text-sub hover:text-main hover:bg-subtle transition-colors touch-manipulation"
+                className="h-10 w-10 sm:h-9 sm:w-9 flex items-center justify-center rounded-[8px] border border-main bg-input text-sub hover:border-strong hover:text-main hover:bg-subtle disabled:opacity-45 transition-colors touch-manipulation"
               >
                 <Minus className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
@@ -366,14 +367,14 @@ export function MinimalHabitItem({
                     e.currentTarget.blur();
                   }
                 }}
-                className="input-editorial w-16 h-9 min-h-0 px-1.5 py-1 text-center font-mono text-sm tabular-nums"
+                className="input-editorial w-[4.5rem] h-10 sm:h-9 min-h-0 px-2 py-1 text-center font-mono text-sm tabular-nums"
               />
 
               <button
                 type="button"
                 onClick={(e) => handleIncrement(e, stepAmount)}
                 aria-label={`Increase ${habit.title} by ${stepAmount}`}
-                className="min-h-[40px] sm:min-h-[34px] px-2.5 rounded-[8px] border border-accent-soft bg-accent-soft text-accent font-mono text-xs font-medium tabular-nums inline-flex items-center gap-1 hover:opacity-90 transition-opacity touch-manipulation"
+                className="h-10 sm:h-9 px-2.5 rounded-[8px] border border-accent-soft bg-accent-soft text-accent font-mono text-xs font-medium tabular-nums inline-flex items-center gap-1 hover:border-accent transition-colors touch-manipulation"
               >
                 <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>{stepAmount}</span>

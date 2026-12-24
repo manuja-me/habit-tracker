@@ -249,6 +249,7 @@
   html {
     background-color: var(--bg-main);
     color: var(--text-main);
+    accent-color: var(--accent);
     scroll-behavior: smooth;
   }
 
@@ -269,6 +270,7 @@
   label[for],
   [role="button"]:not([aria-disabled="true"]),
   [role="tab"]:not([aria-disabled="true"]),
+  [role="combobox"]:not(:disabled),
   input[type="checkbox"]:not(:disabled),
   input[type="radio"]:not(:disabled) {
     cursor: pointer;
@@ -280,6 +282,40 @@
   textarea:disabled,
   [aria-disabled="true"] {
     cursor: not-allowed;
+  }
+
+  /* Suppress native browser number spinners in favor of themed steppers */
+  input[type="number"] {
+    appearance: textfield;
+    -moz-appearance: textfield;
+  }
+
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="number"]::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+
+  /* Theme native time input segments and picker icon */
+  input[type="time"]::-webkit-datetime-edit-hour-field:focus,
+  input[type="time"]::-webkit-datetime-edit-minute-field:focus,
+  input[type="time"]::-webkit-datetime-edit-second-field:focus,
+  input[type="time"]::-webkit-datetime-edit-ampm-field:focus {
+    background-color: var(--accent-soft);
+    color: var(--accent);
+    border-radius: 3px;
+    outline: none;
+  }
+
+  input[type="time"]::-webkit-calendar-picker-indicator {
+    opacity: 0.72;
+    cursor: pointer;
+    border-radius: 4px;
+    transition: opacity 120ms ease;
+  }
+
+  input[type="time"]::-webkit-calendar-picker-indicator:hover {
+    opacity: 1;
   }
 
   :focus-visible {

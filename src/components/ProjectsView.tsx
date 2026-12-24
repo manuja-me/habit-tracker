@@ -31,6 +31,17 @@ import {
   deleteProjectGroupAction,
 } from '../lib/server/actions';
 import { ModalShell } from './ui/ModalShell';
+import { Select, type SelectItem } from './ui/Select';
+
+const STAGE_OPTIONS: SelectItem[] = [
+  { value: 'active', label: 'Ongoing (active)' },
+  { value: 'planned', label: 'Planned (future)' },
+];
+
+const GROUP_KIND_OPTIONS: SelectItem[] = [
+  { value: 'org', label: 'Organization' },
+  { value: 'person', label: 'Person' },
+];
 
 const LOCAL_KEY = 'zenith_projects_v1';
 const getProjectsStorageKey = (uid?: string) => (uid ? `zenith_projects_v1_${uid}` : LOCAL_KEY);
@@ -257,32 +268,23 @@ function TaskTitleEditor({
   );
 }
 
-function GroupSelectOptions({ groups }: { groups: ProjectGroup[] }) {
+function buildGroupSelectOptions(groups: ProjectGroup[]): SelectItem[] {
   const orgs = groups.filter((g) => g.kind === 'org');
   const people = groups.filter((g) => g.kind === 'person');
-  return (
-    <>
-      <option value="">Unassigned</option>
-      {orgs.length > 0 ? (
-        <optgroup label="Organizations">
-          {orgs.map((g) => (
-            <option key={g.id} value={g.id}>
-              {g.name}
-            </option>
-          ))}
-        </optgroup>
-      ) : null}
-      {people.length > 0 ? (
-        <optgroup label="People">
-          {people.map((g) => (
-            <option key={g.id} value={g.id}>
-              {g.name}
-            </option>
-          ))}
-        </optgroup>
-      ) : null}
-    </>
-  );
+  const items: SelectItem[] = [{ value: '', label: 'Unassigned' }];
+  if (orgs.length > 0) {
+    items.push({
+      label: 'Organizations',
+      options: orgs.map((g) => ({ value: g.id, label: g.name })),
+    });
+  }
+  if (people.length > 0) {
+    items.push({
+      label: 'People',
+      options: people.map((g) => ({ value: g.id, label: g.name })),
+    });
+  }
+  return items;
 }
 
 function ConfirmDeleteModal({
@@ -465,36 +467,31 @@ function ProjectSettingsModal({
             <label htmlFor={groupId} className="block text-xs font-medium text-sub">
               Organization or person
             </label>
-            <select
+            <Select
               id={groupId}
               value={project.group_id ?? ''}
-              onChange={(e) =>
-                void onChange((current) => ({ ...current, group_id: e.target.value || null }))
+              onChange={(val) =>
+                void onChange((current) => ({ ...current, group_id: val || null }))
               }
-              className="input-editorial"
-            >
-              <GroupSelectOptions groups={groups} />
-            </select>
+              options={buildGroupSelectOptions(groups)}
+            />
           </div>
 
           <div className="space-y-1.5">
             <label htmlFor={statusId} className="block text-xs font-medium text-sub">
               Stage
             </label>
-            <select
+            <Select
               id={statusId}
               value={project.status}
-              onChange={(e) =>
+              onChange={(val) =>
                 void onChange((current) => ({
                   ...current,
-                  status: e.target.value as ProjectStatus,
+                  status: val as ProjectStatus,
                 }))
               }
-              className="input-editorial"
-            >
-              <option value="active">Ongoing (active)</option>
-              <option value="planned">Planned (future)</option>
-            </select>
+              options={STAGE_OPTIONS}
+            />
           </div>
         </div>
 
@@ -721,15 +718,12 @@ function GlobalProjectSettingsModal({
               <label htmlFor={kindId} className="block text-xs font-medium text-sub">
                 Type
               </label>
-              <select
+              <Select
                 id={kindId}
                 value={kind}
-                onChange={(e) => setKind(e.target.value as ProjectGroupKind)}
-                className="input-editorial"
-              >
-                <option value="org">Organization</option>
-                <option value="person">Person</option>
-              </select>
+                onChange={(val) => setKind(val as ProjectGroupKind)}
+                options={GROUP_KIND_OPTIONS}
+              />
             </div>
           </div>
 
@@ -1148,14 +1142,12 @@ function CreateProjectRow({
         <label htmlFor={ownerId} className="block text-xs font-medium text-sub">
           Group
         </label>
-        <select
+        <Select
           id={ownerId}
           value={selectedOwner}
-          onChange={(e) => setOwner(e.target.value)}
-          className="input-editorial"
-        >
-          <GroupSelectOptions groups={groups} />
-        </select>
+          onChange={setOwner}
+          options={buildGroupSelectOptions(groups)}
+        />
       </div>
 
       <button type="submit" className="btn-secondary min-h-[44px] sm:w-auto w-full shrink-0">

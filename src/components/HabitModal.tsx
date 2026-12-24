@@ -3,8 +3,9 @@
 import React, { useState } from 'react';
 import { Habit, HabitCategory, HabitFrequency, HabitType, HabitNature } from '../lib/types';
 import { AVAILABLE_ICONS, COLOR_PALETTES } from '../lib/utils/icons';
-import { Check, PlusCircle, ShieldAlert, ShieldOff } from 'lucide-react';
+import { Check, Minus, Plus, PlusCircle, ShieldAlert, ShieldOff } from 'lucide-react';
 import { ModalShell } from './ui/ModalShell';
+import { Select } from './ui/Select';
 
 export type WeaningProtocolType = 'exponential' | 'linear' | 'rapid' | 'none';
 
@@ -355,19 +356,18 @@ function HabitModalDialog({
               <p className="mb-2 text-xs text-muted">
                 Pair a build habit to practice when cravings appear.
               </p>
-              <select
+              <Select
                 id="habit-replacement"
                 value={replacementHabitId}
-                onChange={(e) => setReplacementHabitId(e.target.value)}
-                className="input-editorial"
-              >
-                <option value="">None</option>
-                {replacementOptions.map((h) => (
-                  <option key={h.id} value={h.id}>
-                    {h.title} ({h.category})
-                  </option>
-                ))}
-              </select>
+                onChange={setReplacementHabitId}
+                options={[
+                  { value: '', label: 'None' },
+                  ...replacementOptions.map((h) => ({
+                    value: h.id,
+                    label: `${h.title} (${h.category})`,
+                  })),
+                ]}
+              />
             </div>
           </div>
         ) : null}
@@ -499,22 +499,54 @@ function HabitModalDialog({
                 <label htmlFor="habit-target-value" className="mb-1.5 block text-xs font-medium text-sub">
                   {nature === 'dont' ? 'Daily limit' : 'Target value'}
                 </label>
-                <input
-                  id="habit-target-value"
-                  type="number"
-                  min={1}
-                  step="any"
-                  required
-                  value={targetValue}
-                  aria-invalid={Boolean(targetError)}
-                  aria-describedby={targetError ? 'habit-target-error' : undefined}
-                  onChange={(e) => {
-                    setTargetValue(e.target.value);
-                    const n = Number(e.target.value);
-                    if (targetError && Number.isFinite(n) && n >= 1) setTargetError(null);
-                  }}
-                  className="input-editorial font-mono tabular-nums"
-                />
+                {(() => {
+                  const parsedTarget = Number(targetValue);
+                  const canDecrement = Number.isFinite(parsedTarget) && parsedTarget > 1;
+                  const stepTarget = (delta: number) => {
+                    const base = Number.isFinite(parsedTarget) ? parsedTarget : 1;
+                    const next = Math.max(1, Math.round((base + delta) * 1000) / 1000);
+                    setTargetValue(String(next));
+                    if (targetError) setTargetError(null);
+                  };
+                  return (
+                    <div className="flex items-stretch gap-1.5">
+                      <button
+                        type="button"
+                        disabled={!canDecrement}
+                        onClick={() => stepTarget(-1)}
+                        aria-label={`Decrease ${nature === 'dont' ? 'daily limit' : 'target value'} by 1`}
+                        className="flex min-h-[44px] w-11 shrink-0 items-center justify-center rounded-[8px] border border-main bg-input text-sub hover:border-strong hover:bg-subtle hover:text-main disabled:opacity-45 transition-colors touch-manipulation"
+                      >
+                        <Minus className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                      <input
+                        id="habit-target-value"
+                        type="number"
+                        inputMode="decimal"
+                        min={1}
+                        step="any"
+                        required
+                        value={targetValue}
+                        aria-invalid={Boolean(targetError)}
+                        aria-describedby={targetError ? 'habit-target-error' : undefined}
+                        onChange={(e) => {
+                          setTargetValue(e.target.value);
+                          const n = Number(e.target.value);
+                          if (targetError && Number.isFinite(n) && n >= 1) setTargetError(null);
+                        }}
+                        className="input-editorial min-w-0 flex-1 text-center font-mono tabular-nums"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => stepTarget(1)}
+                        aria-label={`Increase ${nature === 'dont' ? 'daily limit' : 'target value'} by 1`}
+                        className="flex min-h-[44px] w-11 shrink-0 items-center justify-center rounded-[8px] border border-main bg-input text-sub hover:border-strong hover:bg-subtle hover:text-main disabled:opacity-45 transition-colors touch-manipulation"
+                      >
+                        <Plus className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    </div>
+                  );
+                })()}
                 {targetError ? (
                   <p id="habit-target-error" role="alert" className="mt-1.5 text-xs font-medium text-destructive">
                     {targetError}
