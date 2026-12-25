@@ -119,9 +119,9 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <ThemeContext.Provider value={{ theme, accent, setTheme, setAccent, toggleTheme }}>
+    <ThemeContext value={{ theme, accent, setTheme, setAccent, toggleTheme }}>
       {children}
-    </ThemeContext.Provider>
+    </ThemeContext>
   );
 }
 

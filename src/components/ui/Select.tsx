@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown } from 'lucide-react';
+import { useModalPortalContainer } from './ModalShell';
 
 export interface SelectOption {
   value: string;
@@ -63,6 +64,7 @@ export function Select({
   const generatedId = useId();
   const triggerId = id ?? generatedId;
   const listboxId = `${triggerId}-listbox`;
+  const modalPortalContainer = useModalPortalContainer();
 
   const triggerRef = useRef<HTMLButtonElement>(null);
   const listboxRef = useRef<HTMLDivElement>(null);
@@ -424,7 +426,7 @@ export function Select({
         />
       </button>
 
-      {isOpen && menuPos && typeof document !== 'undefined'
+      {isOpen && menuPos && (modalPortalContainer || typeof document !== 'undefined')
         ? createPortal(
             <div
               ref={listboxRef}
@@ -457,7 +459,7 @@ export function Select({
                 )
               )}
             </div>,
-            document.body
+            modalPortalContainer ?? document.body
           )
         : null}
     </>
