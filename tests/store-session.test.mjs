@@ -102,7 +102,7 @@ registerHooks({
     }
     if (specifier === './server/actions') {
       return {
-        url: 'data:text/javascript,export const getHabitsAndLogsAction = globalThis.getTestHabits; export const getHistoricalHabitLogsAction = globalThis.getTestHistoricalLogs; export const saveHabitAction = globalThis.saveTestHabit, deleteHabitAction = async () => ({ success: true }), saveHabitLogAction = globalThis.writeTestLog, reorderHabitsAction = async () => ({ success: true }), saveDayNoteAction = globalThis.writeTestNote;',
+        url: 'data:text/javascript,export const getHabitsAndLogsAction = globalThis.getTestHabits; export const getHistoricalHabitLogsAction = globalThis.getTestHistoricalLogs; export const saveHabitAction = globalThis.saveTestHabit, deleteHabitAction = async () => ({ success: true }), saveHabitLogAction = globalThis.writeTestLog, saveHabitLogsBatchAction = globalThis.writeTestLog, reorderHabitsAction = async () => ({ success: true }), saveDayNoteAction = globalThis.writeTestNote;',
         shortCircuit: true,
       };
     }
