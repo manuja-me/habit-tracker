@@ -100,8 +100,8 @@ registerHooks({
         shortCircuit: true,
       };
     }
-    if (specifier === '@/lib/supabase/config') {
-      return nextResolve(new URL('../src/lib/supabase/config.ts', import.meta.url).href, context);
+    if (specifier.startsWith('@/')) {
+      return nextResolve(new URL(`../src/${specifier.slice(2)}.ts`, import.meta.url).href, context);
     }
     if (specifier === '../supabase/server') {
       return {
