@@ -196,7 +196,7 @@ test('confetti.ts disables web worker (CSP-safe) and respects reduced motion', (
 test('weekly quota migration and schema.sql allow weekly frequency and validate weekly_target (1..7)', () => {
   const weeklyMigrationSql = readFileSync(
     new URL(
-      '../supabase/migrations/20261225000001_add_weekly_quota_frequency.sql',
+      '../supabase/migrations/20261225000002_add_weekly_quota_frequency.sql',
       import.meta.url
     ),
     'utf8'
