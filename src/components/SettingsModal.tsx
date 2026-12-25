@@ -7,13 +7,18 @@ import {
   Clock,
   Cloud,
   CloudOff,
+  Download,
   ExternalLink,
+  FileJson,
+  FileSpreadsheet,
   Keyboard,
+  Loader2,
   LogOut,
   Moon,
   RefreshCw,
   Share2,
   Sun,
+  Upload,
   User,
 } from 'lucide-react';
 import { GithubIcon } from './ui/GithubIcon';
@@ -23,6 +28,8 @@ import { AccentId, Theme, useTheme } from '../lib/theme';
 import { formatLastVisitReadable, getLastVisitKey } from '../lib/utils/presence';
 import { validateDisplayName, validatePassword } from '../lib/auth/validation';
 import { updatePasswordAction, updateProfileAction, type AppUser } from '../lib/server/auth';
+import { exportFullHistoryAction } from '../lib/server/actions';
+import { buildCsvExport, buildJsonBackup, getExportFilename } from '../lib/utils/export-import';
 
 export interface SettingsModalProps {
   isOpen: boolean;
@@ -30,6 +37,7 @@ export interface SettingsModalProps {
   onOpenShortcutsModal?: () => void;
   onOpenShareModal?: () => void;
   onOpenNotificationModal?: () => void;
+  onOpenImportModal?: () => void;
   onTriggerAbsenceCheck?: () => void;
   onSignOut: () => void | Promise<void>;
   onProfileUpdated?: (user: AppUser) => void;
@@ -53,21 +61,46 @@ export function SettingsModal(props: SettingsModalProps) {
   return <SettingsModalDialog {...props} />;
 }
 
+function triggerFileDownload(content: string, filename: string, mimeType: string) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 function SettingsModalDialog({
   isOpen,
   onClose,
   onOpenShortcutsModal,
   onOpenShareModal,
   onOpenNotificationModal,
+  onOpenImportModal,
   onTriggerAbsenceCheck,
   onSignOut,
   onProfileUpdated,
 }: SettingsModalProps) {
-  const { isSyncing, isCloudReady, currentUser, syncWithCloud, syncError } = useHabitStore();
+  const {
+    allHabits,
+    logs,
+    dayNotes,
+    isSyncing,
+    isCloudReady,
+    currentUser,
+    syncWithCloud,
+    syncError,
+  } = useHabitStore();
   const { theme, setTheme, accent, setAccent } = useTheme();
   const [justSynced, setJustSynced] = useState(false);
   const showSynced = justSynced && !syncError;
   const syncTimerRef = useRef<number | null>(null);
+
+  const [exportingFormat, setExportingFormat] = useState<'json' | 'csv' | null>(null);
+  const [backupMsg, setBackupMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const [lastVisitDisplay] = useState(() => {
     if (typeof window !== 'undefined' && currentUser?.id) {
@@ -161,6 +194,62 @@ function SettingsModalDialog({
     }
   };
 
+  const handleExport = async (format: 'json' | 'csv') => {
+    if (exportingFormat) return;
+    setExportingFormat(format);
+    setBackupMsg(null);
+    try {
+      let exportHabits = allHabits;
+      let exportLogs = Object.values(logs);
+      let exportNotes = dayNotes;
+      let usedLocalFallback = !isCloudReady;
+
+      if (isCloudReady && currentUser?.id) {
+        const res = await exportFullHistoryAction(currentUser.id);
+        if (res.success && res.habits && res.logs) {
+          exportHabits = res.habits;
+          exportLogs = res.logs;
+          exportNotes = res.dayNotes || {};
+        } else if (!res.isConfigured) {
+          usedLocalFallback = true;
+        } else {
+          setBackupMsg({
+            type: 'err',
+            text: res.error || 'Could not export full history from cloud.',
+          });
+          return;
+        }
+      }
+
+      const filename = getExportFilename(format);
+      if (format === 'json') {
+        const backup = buildJsonBackup({
+          habits: exportHabits,
+          logs: exportLogs,
+          dayNotes: exportNotes,
+        });
+        triggerFileDownload(
+          JSON.stringify(backup, null, 2),
+          filename,
+          'application/json;charset=utf-8'
+        );
+      } else {
+        const csv = buildCsvExport(exportHabits, exportLogs);
+        triggerFileDownload(csv, filename, 'text/csv;charset=utf-8');
+      }
+
+      const sourceNote = usedLocalFallback ? ' from local storage' : '';
+      setBackupMsg({
+        type: 'ok',
+        text: `Exported ${exportHabits.length} habit${exportHabits.length === 1 ? '' : 's'} and ${exportLogs.length.toLocaleString()} log${exportLogs.length === 1 ? '' : 's'}${sourceNote} to ${filename}.`,
+      });
+    } catch {
+      setBackupMsg({ type: 'err', text: 'Unable to build export file right now.' });
+    } finally {
+      setExportingFormat(null);
+    }
+  };
+
   const handleSignOutClick = async () => {
     if (isSigningOut) return;
     setIsSigningOut(true);
@@ -178,7 +267,7 @@ function SettingsModalDialog({
       onClose={onClose}
       maxWidth="lg"
       title="Settings"
-      description="Appearance, cloud sync, reminders, and account settings."
+      description="Appearance, cloud sync, data backup, reminders, and account settings."
       footer={
         <div className="flex w-full items-center justify-between gap-3">
           <a
@@ -320,6 +409,80 @@ function SettingsModalDialog({
               Sync error: {syncError}
             </p>
           ) : null}
+        </section>
+
+        {/* Data and backup */}
+        <section className="space-y-3 border-t border-subtle pt-5">
+          <h3 className="text-xs font-medium text-sub">Data and backup</h3>
+          <div className="space-y-3 rounded-[8px] border border-subtle bg-main/60 p-3.5">
+            <div className="flex items-start gap-2.5">
+              <Download className="mt-0.5 h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
+              <div>
+                <div className="text-sm font-medium text-main">Export and import history</div>
+                <p className="text-xs text-sub">
+                  Download your complete active and archived habit history or import from Zenith
+                  JSON, Streaks, or Loop Habit Tracker CSV.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={exportingFormat !== null}
+                onClick={() => handleExport('json')}
+                className="btn-secondary min-h-[44px] flex-1 sm:flex-initial"
+              >
+                {exportingFormat === 'json' ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-accent" aria-hidden="true" />
+                ) : (
+                  <FileJson className="h-4 w-4 text-accent" aria-hidden="true" />
+                )}
+                <span>{exportingFormat === 'json' ? 'Exporting...' : 'Export JSON'}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={exportingFormat !== null}
+                onClick={() => handleExport('csv')}
+                className="btn-secondary min-h-[44px] flex-1 sm:flex-initial"
+              >
+                {exportingFormat === 'csv' ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-accent" aria-hidden="true" />
+                ) : (
+                  <FileSpreadsheet className="h-4 w-4 text-accent" aria-hidden="true" />
+                )}
+                <span>{exportingFormat === 'csv' ? 'Exporting...' : 'Export CSV'}</span>
+              </button>
+
+              {onOpenImportModal ? (
+                <button
+                  type="button"
+                  disabled={exportingFormat !== null}
+                  onClick={() => {
+                    onClose();
+                    onOpenImportModal();
+                  }}
+                  className="btn-secondary min-h-[44px] flex-1 sm:flex-initial"
+                >
+                  <Upload className="h-4 w-4 text-sub" aria-hidden="true" />
+                  <span>Import data</span>
+                </button>
+              ) : null}
+            </div>
+
+            {backupMsg ? (
+              <p
+                role={backupMsg.type === 'err' ? 'alert' : 'status'}
+                aria-live="polite"
+                className={`text-xs font-medium ${
+                  backupMsg.type === 'ok' ? 'text-positive' : 'text-destructive'
+                }`}
+              >
+                {backupMsg.text}
+              </p>
+            ) : null}
+          </div>
         </section>
 
         {/* Tools & Reminders */}

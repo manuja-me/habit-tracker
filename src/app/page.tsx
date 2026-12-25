@@ -28,6 +28,7 @@ import { DailyPlanner } from '../components/DailyPlanner';
 import { ProjectsView } from '../components/ProjectsView';
 import { HabitModal, HabitFormData } from '../components/HabitModal';
 import { SettingsModal } from '../components/SettingsModal';
+import { ImportDataModal } from '../components/ImportDataModal';
 import { ShortcutsModal } from '../components/ShortcutsModal';
 import { ShareStreakModal } from '../components/ShareStreakModal';
 import { NotificationModal } from '../components/NotificationModal';
@@ -81,6 +82,7 @@ export default function HabitTrackerPage() {
   const [isHabitModalOpen, setIsHabitModalOpen] = useState(false);
   const [editingHabit, setEditingHabit] = useState<Habit | null>(null);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [isShortcutsModalOpen, setIsShortcutsModalOpen] = useState(false);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [isNotificationModalOpen, setIsNotificationModalOpen] = useState(false);
@@ -397,6 +399,7 @@ export default function HabitTrackerPage() {
 
   const hasOpenModal =
     isSettingsModalOpen ||
+    isImportModalOpen ||
     isHabitModalOpen ||
     isShortcutsModalOpen ||
     isShareModalOpen ||
@@ -548,10 +551,14 @@ export default function HabitTrackerPage() {
         onOpenShortcutsModal={() => setIsShortcutsModalOpen(true)}
         onOpenShareModal={() => setIsShareModalOpen(true)}
         onOpenNotificationModal={() => setIsNotificationModalOpen(true)}
+        onOpenImportModal={() => setIsImportModalOpen(true)}
         onTriggerAbsenceCheck={handleTriggerAudit}
         onSignOut={handleSignOut}
         onProfileUpdated={handleProfileUpdated}
       />
+
+      {/* Import Habit Data Modal */}
+      <ImportDataModal isOpen={isImportModalOpen} onClose={() => setIsImportModalOpen(false)} />
 
       {/* Habit Create / Edit Modal */}
       <HabitModal
