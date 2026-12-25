@@ -415,7 +415,10 @@ test('store snapshot keeps activeHabits reference stable across note saves, flus
 });
 
 test('page.tsx decouples gamificationProfile from selectedDate and passes statsMap to AnalyticsView and MinimalHeatmap with fallback', () => {
-  const pageSrc = readFileSync(new URL('../src/app/page.tsx', import.meta.url), 'utf8');
+  const pageSrc = readFileSync(
+    new URL('../src/components/HabitTrackerClient.tsx', import.meta.url),
+    'utf8'
+  );
   const analyticsSrc = readFileSync(
     new URL('../src/components/AnalyticsView.tsx', import.meta.url),
     'utf8'

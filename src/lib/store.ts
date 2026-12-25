@@ -21,6 +21,7 @@ import {
   getHistoryLoadedStorageKey,
   getDayNotesStorageKey,
   getDayNotesMetaStorageKey,
+  persistLocalData,
   schedulePersistLocalData,
   flushScheduledPersistLocalData,
   cancelScheduledPersistLocalData,
@@ -38,6 +39,17 @@ export interface StoreUser {
   email?: string;
   avatarUrl?: string | null;
   provider?: string;
+}
+
+export interface InitialHabitStoreData {
+  user: StoreUser;
+  habits: Habit[];
+  logs: Record<string, HabitLog>;
+  dayNotes: Record<string, string>;
+  lastActiveAt: string | null;
+  isConfigured: boolean;
+  syncedAt?: string;
+  windowStartDate?: string;
 }
 
 export interface HabitStoreState {
@@ -58,6 +70,24 @@ export interface HabitStoreState {
 
 const INITIAL_HABITS: Habit[] = [];
 const INITIAL_ACTIVE_HABITS: Habit[] = [];
+
+export function createHabitStoreSnapshot(data: InitialHabitStoreData): HabitStoreState {
+  return {
+    habits: data.habits,
+    activeHabits: data.habits.filter((h) => !h.archived).sort((a, b) => a.order - b.order),
+    logs: data.logs,
+    dayNotes: data.dayNotes,
+    currentUser: data.user,
+    lastAccountActiveAt: data.lastActiveAt,
+    isLoading: false,
+    isInitialSyncDone: true,
+    isSyncing: false,
+    isHistoryLoaded: false,
+    isLoadingHistory: false,
+    syncError: null,
+    isCloudReady: data.isConfigured,
+  };
+}
 
 // Global in-memory state
 let globalHabits: Habit[] = INITIAL_HABITS;
@@ -609,6 +639,165 @@ export function loadLocalDataFromStorage(userId?: string): {
   return { habits, logs, dayNotes };
 }
 
+/**
+ * Synchronously seeds the client-side store from SSR initialData before the
+ * first client render. Does not read localStorage so the initial client DOM
+ * matches the server-rendered HTML without hydration mismatches.
+ */
+export function hydrateHabitStore(data: InitialHabitStoreData): void {
+  if (typeof window === 'undefined') return;
+  if (globalCurrentUser?.id && globalCurrentUser.id !== data.user.id) {
+    sessionGeneration++;
+    activeSyncPromise = null;
+    activeHistoryPromise = null;
+    activeWritePromise = null;
+    pendingWrites.clear();
+  }
+  globalCurrentUser = data.user;
+  globalHabits = data.habits;
+  globalLogs = data.logs;
+  globalDayNotes = data.dayNotes;
+  globalLastAccountActiveAt = data.lastActiveAt;
+  globalLogsWatermark = normalizeValidWatermark(data.syncedAt);
+  globalWindowStartDate = data.windowStartDate ?? null;
+  globalIsHistoryLoaded = false;
+  globalIsLoadingHistory = false;
+  globalIsCloudReady = data.isConfigured;
+  globalIsSyncing = false;
+  globalSyncError = null;
+  isStorageLoaded = true;
+  isInitialSyncDone = true;
+  lastSuccessfulSyncTime = Date.now();
+  storeSnapshot = {
+    habits: globalHabits,
+    activeHabits: getActiveHabits(globalHabits),
+    logs: globalLogs,
+    dayNotes: globalDayNotes,
+    currentUser: globalCurrentUser,
+    lastAccountActiveAt: globalLastAccountActiveAt,
+    isLoading: false,
+    isInitialSyncDone: true,
+    isSyncing: false,
+    isHistoryLoaded: globalIsHistoryLoaded,
+    isLoadingHistory: globalIsLoadingHistory,
+    syncError: null,
+    isCloudReady: globalIsCloudReady,
+  };
+}
+
+/**
+ * Reconciles hydrated SSR state with localStorage after mount.
+ * If unsynced offline mutations exist under `zenith_pending_keys_<userId>`,
+ * preserves those local edits, rehydrates pendingWrites, and flushes them
+ * before accepting server state. Otherwise persists fresh SSR data locally
+ * without firing a redundant getHabitsAndLogsAction call.
+ */
+export function reconcileHydratedLocalData(userId: string): boolean {
+  if (typeof window === 'undefined' || !userId || globalCurrentUser?.id !== userId) {
+    return false;
+  }
+
+  let pendingKeys: string[] = [];
+  try {
+    const raw = localStorage.getItem(`zenith_pending_keys_${userId}`);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        pendingKeys = parsed.filter((k): k is string => typeof k === 'string' && k.length > 0);
+      }
+    }
+  } catch {
+    pendingKeys = [];
+  }
+
+  if (pendingKeys.length > 0) {
+    const localData = loadLocalData(userId);
+    let mergedHabits = [...globalHabits];
+    const mergedLogs = { ...globalLogs };
+    const mergedNotes = { ...globalDayNotes };
+
+    for (const key of pendingKeys) {
+      if (key.startsWith('log:')) {
+        const logKey = key.slice(4);
+        if (localData.logs[logKey]) {
+          mergedLogs[logKey] = localData.logs[logKey];
+        }
+      } else if (key.startsWith('habit:')) {
+        const habitId = key.slice(6);
+        const localHabit = localData.habits.find((h) => h.id === habitId);
+        if (localHabit) {
+          const idx = mergedHabits.findIndex((h) => h.id === habitId);
+          if (idx >= 0) mergedHabits[idx] = localHabit;
+          else mergedHabits.push(localHabit);
+        } else {
+          mergedHabits = mergedHabits.filter((h) => h.id !== habitId);
+          for (const lk of Object.keys(mergedLogs)) {
+            if (mergedLogs[lk]?.habit_id === habitId) delete mergedLogs[lk];
+          }
+        }
+      } else if (key.startsWith('note:')) {
+        const dateStr = key.slice(5);
+        const localContent = localData.dayNotes[dateStr];
+        if (localContent && localContent.trim()) {
+          mergedNotes[dateStr] = localContent;
+        } else {
+          delete mergedNotes[dateStr];
+        }
+      } else if (key === 'order') {
+        const localOrder = new Map(localData.habits.map((h) => [h.id, h.order]));
+        mergedHabits = mergedHabits.map((h) => {
+          const ord = localOrder.get(h.id);
+          return ord === undefined ? h : { ...h, order: ord };
+        });
+      }
+    }
+
+    globalHabits = mergedHabits;
+    globalLogs = mergedLogs;
+    globalDayNotes = mergedNotes;
+    rehydratePendingWrites(userId);
+    updateStoreSnapshot();
+    void executeCloudSync(true);
+    return true;
+  }
+
+  try {
+    localStorage.setItem(LAST_USER_KEY, userId);
+    if (globalIsCloudReady) {
+      const cachedHistoryLoaded =
+        localStorage.getItem(getHistoryLoadedStorageKey(userId)) === 'true';
+      if (cachedHistoryLoaded && globalWindowStartDate) {
+        const localData = loadLocalData(userId);
+        const activeHabitIds = new Set(globalHabits.map((h) => h.id));
+        let restoredOlder = false;
+        const mergedLogs: Record<string, HabitLog> = { ...globalLogs };
+        for (const [key, log] of Object.entries(localData.logs)) {
+          if (
+            activeHabitIds.has(log.habit_id) &&
+            log.date < globalWindowStartDate &&
+            !(key in mergedLogs)
+          ) {
+            mergedLogs[key] = log;
+            restoredOlder = true;
+          }
+        }
+        globalIsHistoryLoaded = true;
+        if (restoredOlder) {
+          globalLogs = mergedLogs;
+        }
+        updateStoreSnapshot();
+      }
+      localStorage.setItem(`${INITIALIZED_KEY}_${userId}`, 'true');
+      if (globalLogsWatermark) {
+        localStorage.setItem(getLogsWatermarkStorageKey(userId), globalLogsWatermark);
+      }
+      persistLocalData(globalHabits, globalLogs, userId);
+      globalDayNotes = persistDayNotes(globalDayNotes, userId);
+    }
+  } catch {}
+  return false;
+}
+
 let activeSyncPromise: Promise<void> | null = null;
 let activeHistoryPromise: Promise<void> | null = null;
 
@@ -836,8 +1025,12 @@ function getServerSnapshot() {
   return INITIAL_STATE;
 }
 
-export function useHabitStore() {
-  const store = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+export function useHabitStore(initialSnapshot?: HabitStoreState) {
+  const store = useSyncExternalStore(
+    subscribe,
+    getSnapshot,
+    initialSnapshot ? () => initialSnapshot : getServerSnapshot
+  );
 
   useEffect(() => {
     initGlobalSyncCoordinator();
