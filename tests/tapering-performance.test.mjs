@@ -18,6 +18,12 @@ registerHooks({
         shortCircuit: true,
       };
     }
+    if (specifier === 'next/dynamic') {
+      return {
+        url: 'data:text/javascript,export default function dynamic() { return () => null; }',
+        shortCircuit: true,
+      };
+    }
     try {
       return nextResolve(specifier, context);
     } catch (err) {

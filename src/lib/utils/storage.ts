@@ -3,6 +3,8 @@ import { isPlannerNoteExpired } from './date';
 
 export const HABITS_STORAGE_KEY = 'zenith_habits_v1';
 export const LOGS_STORAGE_KEY = 'zenith_logs_v1';
+export const LOGS_WATERMARK_STORAGE_KEY = 'zenith_logs_watermark_v1';
+export const HISTORY_LOADED_STORAGE_KEY = 'zenith_history_loaded_v1';
 export const DAY_NOTES_STORAGE_KEY = 'zenith_day_notes_v1';
 export const DAY_NOTES_META_STORAGE_KEY = 'zenith_day_notes_meta_v1';
 export const INITIALIZED_KEY = 'zenith_initialized_v1';
@@ -30,6 +32,14 @@ export function getHabitsStorageKey(userId?: string): string {
 
 export function getLogsStorageKey(userId?: string): string {
   return userId ? `zenith_logs_${userId}` : LOGS_STORAGE_KEY;
+}
+
+export function getLogsWatermarkStorageKey(userId?: string): string {
+  return userId ? `zenith_logs_watermark_${userId}` : LOGS_WATERMARK_STORAGE_KEY;
+}
+
+export function getHistoryLoadedStorageKey(userId?: string): string {
+  return userId ? `zenith_history_loaded_${userId}` : HISTORY_LOADED_STORAGE_KEY;
 }
 
 export function getDayNotesStorageKey(userId?: string): string {
@@ -83,6 +93,72 @@ export function persistLocalData(
   } catch (e) {
     console.error('Failed to save to localStorage', e);
   }
+}
+
+interface PendingLocalPersistence {
+  habits: Habit[];
+  logs: Record<string, HabitLog>;
+  userId?: string;
+}
+
+let pendingPersistence: PendingLocalPersistence | null = null;
+let persistDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+let persistIdleHandle: number | null = null;
+
+function clearScheduledTimers(): void {
+  if (persistDebounceTimer !== null) {
+    clearTimeout(persistDebounceTimer);
+    persistDebounceTimer = null;
+  }
+  if (
+    persistIdleHandle !== null &&
+    typeof window !== 'undefined' &&
+    typeof window.cancelIdleCallback === 'function'
+  ) {
+    window.cancelIdleCallback(persistIdleHandle);
+    persistIdleHandle = null;
+  }
+}
+
+export function flushScheduledPersistLocalData(): boolean {
+  clearScheduledTimers();
+  const payload = pendingPersistence;
+  if (!payload) return false;
+  pendingPersistence = null;
+  persistLocalData(payload.habits, payload.logs, payload.userId);
+  return true;
+}
+
+export function cancelScheduledPersistLocalData(): void {
+  clearScheduledTimers();
+  pendingPersistence = null;
+}
+
+export function schedulePersistLocalData(
+  habits: Habit[],
+  logs: Record<string, HabitLog>,
+  userId?: string,
+  delayMs = 250
+): void {
+  if (typeof window === 'undefined') return;
+  pendingPersistence = { habits, logs, userId };
+  clearScheduledTimers();
+
+  persistDebounceTimer = setTimeout(() => {
+    persistDebounceTimer = null;
+    if (!pendingPersistence) return;
+    if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+      persistIdleHandle = window.requestIdleCallback(
+        () => {
+          persistIdleHandle = null;
+          flushScheduledPersistLocalData();
+        },
+        { timeout: 1000 }
+      );
+    } else {
+      flushScheduledPersistLocalData();
+    }
+  }, delayMs);
 }
 
 export function persistDayNotes(
