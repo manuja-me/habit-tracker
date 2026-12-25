@@ -70,9 +70,13 @@ interface DbProjectRecord {
   created_at: string;
 }
 
+const RECENT_LOG_WINDOW_DAYS = 60;
+const MAX_HISTORY_DAYS = 370;
+const WATERMARK_OVERLAP_MS = 5_000;
+const MAX_FUTURE_WATERMARK_SKEW_MS = 5 * 60 * 1000;
+
 type LogPage = {
   data: DbLogRecord[] | null;
-  count: number | null;
   error: { code: string; message: string } | null;
 };
 
@@ -84,8 +88,42 @@ async function readLogs(readPage: (start: number, end: number) => PromiseLike<Lo
     if (page.error) return { data: null, error: page.error };
     if (!page.data?.length) return { data: rows, error: null };
     rows.push(...page.data);
-    if (page.count !== null && rows.length >= page.count) return { data: rows, error: null };
+    if (page.data.length < pageSize) return { data: rows, error: null };
   }
+}
+
+function formatCutoffDate(now: Date, daysAgo: number): string {
+  const cutoff = new Date(now);
+  cutoff.setDate(cutoff.getDate() - daysAgo);
+  return cutoff.toISOString().split('T')[0];
+}
+
+function resolveWatermarkIso(sinceUpdatedAt: string | null | undefined, now: Date): string | null {
+  if (!sinceUpdatedAt || typeof sinceUpdatedAt !== 'string') return null;
+  const parsedMs = Date.parse(sinceUpdatedAt);
+  if (!Number.isFinite(parsedMs)) return null;
+  const nowMs = now.getTime();
+  const oldestAllowedMs = nowMs - MAX_HISTORY_DAYS * 24 * 60 * 60 * 1000;
+  if (parsedMs < oldestAllowedMs || parsedMs > nowMs + MAX_FUTURE_WATERMARK_SKEW_MS) {
+    return null;
+  }
+  return new Date(Math.max(0, parsedMs - WATERMARK_OVERLAP_MS)).toISOString();
+}
+
+function mapDbLogsToRecord(logsData: DbLogRecord[]): Record<string, HabitLog> {
+  const mappedLogs: Record<string, HabitLog> = {};
+  logsData.forEach((l) => {
+    mappedLogs[`${l.habit_id}_${l.date}`] = {
+      id: l.id,
+      habit_id: l.habit_id,
+      date: l.date,
+      completed: Boolean(l.completed),
+      value: Number(l.value) || 0,
+      created_at: l.created_at,
+      updated_at: l.updated_at,
+    };
+  });
+  return mappedLogs;
 }
 
 async function purgeExpiredDayNotes(
@@ -158,13 +196,24 @@ export interface ActionUserSummary {
   provider: string;
 }
 
-export async function getHabitsAndLogsAction(expectedUserId?: string): Promise<{
+export interface GetHabitsAndLogsOptions {
+  sinceUpdatedAt?: string | null;
+  windowDays?: number;
+}
+
+export async function getHabitsAndLogsAction(
+  expectedUserId?: string,
+  options?: GetHabitsAndLogsOptions
+): Promise<{
   success: boolean;
   isConfigured: boolean;
   habits?: Habit[];
   logs?: Record<string, HabitLog>;
   dayNotes?: Record<string, string>;
   lastActiveAt?: string | null;
+  syncMode?: 'window' | 'delta';
+  syncedAt?: string;
+  windowStartDate?: string;
   error?: string;
   user?: ActionUserSummary;
 }> {
@@ -179,9 +228,14 @@ export async function getHabitsAndLogsAction(expectedUserId?: string): Promise<{
     };
 
     const now = new Date();
-    const cutoffDate = new Date(now);
-    cutoffDate.setDate(cutoffDate.getDate() - 370);
-    const cutoffDateStr = cutoffDate.toISOString().split('T')[0];
+    const requestedWindowDays =
+      typeof options?.windowDays === 'number' && Number.isFinite(options.windowDays)
+        ? Math.min(MAX_HISTORY_DAYS, Math.max(1, Math.floor(options.windowDays)))
+        : RECENT_LOG_WINDOW_DAYS;
+    const maxHistoryCutoffDateStr = formatCutoffDate(now, MAX_HISTORY_DAYS);
+    const windowStartDateStr = formatCutoffDate(now, requestedWindowDays);
+    const watermarkIso = resolveWatermarkIso(options?.sinceUpdatedAt, now);
+    const isDelta = watermarkIso !== null;
     const plannerCutoffDateStr = getPlannerCutoffDateString(now);
 
     void purgeExpiredDayNotes(supabase, user.id, now).catch(() => {});
@@ -194,16 +248,24 @@ export async function getHabitsAndLogsAction(expectedUserId?: string): Promise<{
         .eq('archived', false)
         .order('sort_order', { ascending: true }),
       readLogs((start, end) =>
-        supabase
-          .from('habit_logs')
-          .select('id, habit_id, date, completed, value, created_at, updated_at', {
-            count: 'exact',
-          })
-          .eq('user_id', user.id)
-          .gte('date', cutoffDateStr)
-          .order('date', { ascending: false })
-          .order('id')
-          .range(start, end)
+        isDelta
+          ? supabase
+              .from('habit_logs')
+              .select('id, habit_id, date, completed, value, created_at, updated_at')
+              .eq('user_id', user.id)
+              .gte('date', maxHistoryCutoffDateStr)
+              .gte('updated_at', watermarkIso)
+              .order('updated_at', { ascending: false })
+              .order('id')
+              .range(start, end)
+          : supabase
+              .from('habit_logs')
+              .select('id, habit_id, date, completed, value, created_at, updated_at')
+              .eq('user_id', user.id)
+              .gte('date', windowStartDateStr)
+              .order('date', { ascending: false })
+              .order('id')
+              .range(start, end)
       ),
       supabase
         .from('day_notes')
@@ -224,6 +286,7 @@ export async function getHabitsAndLogsAction(expectedUserId?: string): Promise<{
     );
 
     let latestMs = 0;
+    let latestLogMs = 0;
     const trackTime = (iso?: string | null) => {
       if (!iso) return;
       const t = Date.parse(iso);
@@ -243,6 +306,8 @@ export async function getHabitsAndLogsAction(expectedUserId?: string): Promise<{
     logsData.forEach((l) => {
       trackTime(l.updated_at);
       trackTime(l.created_at);
+      const updatedMs = Date.parse(l.updated_at);
+      if (Number.isFinite(updatedMs) && updatedMs > latestLogMs) latestLogMs = updatedMs;
     });
 
     const dayNotesMap: Record<string, string> = {};
@@ -284,18 +349,8 @@ export async function getHabitsAndLogsAction(expectedUserId?: string): Promise<{
       };
     });
 
-    const mappedLogs: Record<string, HabitLog> = {};
-    logsData.forEach((l) => {
-      mappedLogs[`${l.habit_id}_${l.date}`] = {
-        id: l.id,
-        habit_id: l.habit_id,
-        date: l.date,
-        completed: Boolean(l.completed),
-        value: Number(l.value) || 0,
-        created_at: l.created_at,
-        updated_at: l.updated_at,
-      };
-    });
+    const mappedLogs = mapDbLogsToRecord(logsData);
+    const syncedAt = new Date(Math.max(now.getTime(), latestLogMs)).toISOString();
 
     return {
       success: true,
@@ -304,6 +359,9 @@ export async function getHabitsAndLogsAction(expectedUserId?: string): Promise<{
       logs: mappedLogs,
       dayNotes: dayNotesMap,
       lastActiveAt: latestMs > 0 ? new Date(latestMs).toISOString() : null,
+      syncMode: isDelta ? 'delta' : 'window',
+      syncedAt,
+      windowStartDate: isDelta ? undefined : windowStartDateStr,
       user: userSummary,
     };
   } catch (err: unknown) {
@@ -311,6 +369,84 @@ export async function getHabitsAndLogsAction(expectedUserId?: string): Promise<{
       success: false,
       isConfigured: Boolean(getPublicSupabaseConfig()),
       error: getErrorMessage(err, 'Failed to fetch data'),
+    };
+  }
+}
+
+export async function getHistoricalHabitLogsAction(
+  expectedUserId?: string,
+  beforeDate?: string
+): Promise<{
+  success: boolean;
+  isConfigured: boolean;
+  logs?: Record<string, HabitLog>;
+  rangeStartDate?: string;
+  rangeEndDate?: string;
+  error?: string;
+}> {
+  try {
+    const { supabase, user } = await requireExpectedAccount(expectedUserId);
+    const now = new Date();
+    const minCutoffDateStr = formatCutoffDate(now, MAX_HISTORY_DAYS);
+    const defaultUpperDateStr = formatCutoffDate(now, RECENT_LOG_WINDOW_DAYS);
+    const todayStr = now.toISOString().split('T')[0];
+
+    let upperDateStr = defaultUpperDateStr;
+    if (typeof beforeDate === 'string' && DATE_RE.test(beforeDate)) {
+      if (beforeDate > todayStr) {
+        upperDateStr = todayStr;
+      } else {
+        upperDateStr = beforeDate;
+      }
+    }
+
+    if (upperDateStr <= minCutoffDateStr) {
+      return {
+        success: true,
+        isConfigured: true,
+        logs: {},
+        rangeStartDate: minCutoffDateStr,
+        rangeEndDate: upperDateStr,
+      };
+    }
+
+    const [habitsRes, logsRes] = await Promise.all([
+      supabase.from('habits').select('id').eq('user_id', user.id).eq('archived', false),
+      readLogs((start, end) =>
+        supabase
+          .from('habit_logs')
+          .select('id, habit_id, date, completed, value, created_at, updated_at')
+          .eq('user_id', user.id)
+          .gte('date', minCutoffDateStr)
+          .lt('date', upperDateStr)
+          .order('date', { ascending: false })
+          .order('id')
+          .range(start, end)
+      ),
+    ]);
+
+    if (habitsRes.error) throw habitsRes.error;
+    if (logsRes.error) throw logsRes.error;
+
+    const validHabitIdSet = new Set(
+      ((habitsRes.data as Array<{ id: string }>) || []).map((h) => h.id)
+    );
+    const logsData = ((logsRes.data as DbLogRecord[]) || []).filter((l) =>
+      validHabitIdSet.has(l.habit_id)
+    );
+
+    return {
+      success: true,
+      isConfigured: true,
+      logs: mapDbLogsToRecord(logsData),
+      rangeStartDate: minCutoffDateStr,
+      rangeEndDate: upperDateStr,
+    };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      isConfigured: Boolean(getPublicSupabaseConfig()),
+      error: getErrorMessage(err, 'Failed to fetch historical logs'),
     };
   }
 }
