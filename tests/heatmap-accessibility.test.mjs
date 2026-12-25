@@ -10,6 +10,15 @@ import ts from 'typescript';
 // Resolve extensionless TypeScript imports and transpile TSX when running under Node's test runner
 registerHooks({
   resolve(specifier, context, nextResolve) {
+    if (specifier === 'next/headers') {
+      return {
+        url: 'data:text/javascript,export const cookies = async () => ({ getAll: () => [], set: () => {} }); export const headers = async () => new Headers();',
+        shortCircuit: true,
+      };
+    }
+    if (specifier === 'next/server') {
+      return nextResolve('next/server.js', context);
+    }
     try {
       return nextResolve(specifier, context);
     } catch (err) {

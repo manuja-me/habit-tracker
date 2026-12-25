@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Flame } from 'lucide-react';
+import { useHabitStore } from '../lib/store';
 import { Habit, HabitLog } from '../lib/types';
 import { formatDisplayDate } from '../lib/utils/date';
 import { getHabitIcon } from '../lib/utils/icons';
@@ -197,6 +198,12 @@ function HeatmapGrid({
 }
 
 export function MinimalHeatmap({ habits, logs }: MinimalHeatmapProps) {
+  const { loadHistoricalLogs } = useHabitStore();
+
+  useEffect(() => {
+    void loadHistoricalLogs();
+  }, [loadHistoricalLogs]);
+
   const activeHabits = useMemo(() => habits.filter((h) => !h.archived), [habits]);
 
   const overallHeatmapData = useMemo(() => generateHeatmapData(habits, logs, 364), [habits, logs]);
