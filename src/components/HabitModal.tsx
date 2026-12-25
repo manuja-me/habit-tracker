@@ -2,8 +2,9 @@
 
 import React, { useState } from 'react';
 import { Habit, HabitCategory, HabitFrequency, HabitType, HabitNature } from '../lib/types';
-import { AVAILABLE_ICONS, COLOR_PALETTES } from '../lib/utils/icons';
-import { Check, Minus, Plus, PlusCircle, ShieldAlert, ShieldOff } from 'lucide-react';
+import { AVAILABLE_ICONS } from '../lib/utils/icons';
+import { DEFAULT_HABIT_COLOR, HABIT_CATEGORIES } from '../lib/utils/categories';
+import { Minus, Plus, PlusCircle, ShieldAlert, ShieldOff } from 'lucide-react';
 import { ModalShell } from './ui/ModalShell';
 import { Select } from './ui/Select';
 
@@ -36,16 +37,6 @@ export interface HabitModalProps {
   initialNature?: HabitNature;
   availableHabits?: Habit[];
 }
-
-const CATEGORIES: { id: HabitCategory; label: string }[] = [
-  { id: 'productivity', label: 'Productivity' },
-  { id: 'health', label: 'Health' },
-  { id: 'fitness', label: 'Fitness' },
-  { id: 'mindfulness', label: 'Mindfulness' },
-  { id: 'learning', label: 'Learning' },
-  { id: 'finance', label: 'Finance' },
-  { id: 'lifestyle', label: 'Lifestyle' },
-];
 
 const DAYS_OF_WEEK = [
   { day: 1, short: 'M', label: 'Monday' },
@@ -97,7 +88,7 @@ function HabitModalDialog({
   const [category, setCategory] = useState<HabitCategory>(
     editingHabit?.category || (defaultNat === 'dont' ? 'health' : 'productivity')
   );
-  const [color, setColor] = useState(editingHabit?.color || COLOR_PALETTES[0].hex);
+  const color = editingHabit?.color?.trim() || DEFAULT_HABIT_COLOR;
   const [icon, setIcon] = useState(
     editingHabit?.icon || (defaultNat === 'dont' ? 'ShieldOff' : 'Flame')
   );
@@ -377,7 +368,7 @@ function HabitModalDialog({
         <fieldset className="space-y-2 border-t border-subtle pt-4">
           <legend className="text-xs font-medium text-sub">Category</legend>
           <div className="flex flex-wrap gap-2">
-            {CATEGORIES.map((cat) => {
+            {HABIT_CATEGORIES.map((cat) => {
               const isSelected = category === cat.id;
               return (
                 <button
@@ -398,66 +389,40 @@ function HabitModalDialog({
           </div>
         </fieldset>
 
-        {/* Color & Icon */}
-        <div className="grid grid-cols-1 gap-5 border-t border-subtle pt-4 sm:grid-cols-2">
-          <fieldset className="space-y-2">
-            <legend className="text-xs font-medium text-sub">Marker color</legend>
-            <div className="flex flex-wrap gap-2">
-              {COLOR_PALETTES.map((c) => {
-                const isSelected = color.toLowerCase() === c.hex.toLowerCase();
-                return (
-                  <button
-                    type="button"
-                    key={c.name}
-                    aria-label={c.name}
-                    aria-pressed={isSelected}
-                    title={c.name}
-                    onClick={() => setColor(c.hex)}
-                    className={`flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-[8px] border transition-colors sm:h-9 sm:w-9 sm:min-h-[36px] sm:min-w-[36px] ${
-                      isSelected
-                        ? 'border-strong ring-2 ring-[var(--accent)] ring-offset-1 ring-offset-[var(--bg-card)]'
-                        : 'border-black/15 opacity-85 hover:opacity-100'
-                    }`}
-                    style={{ backgroundColor: c.hex }}
-                  >
-                    {isSelected ? (
-                      <Check className="h-4 w-4 text-[#1C1917] stroke-[2.5]" aria-hidden="true" />
-                    ) : null}
-                  </button>
-                );
-              })}
-            </div>
-          </fieldset>
-
-          <fieldset className="space-y-2">
+        {/* Symbol */}
+        <fieldset className="space-y-2 border-t border-subtle pt-4">
+          <div className="flex items-baseline justify-between gap-2">
             <legend className="text-xs font-medium text-sub">Symbol</legend>
-            <div className="flex flex-wrap gap-2">
-              {Object.keys(AVAILABLE_ICONS)
-                .slice(0, 7)
-                .map((iconName) => {
-                  const IconComp = AVAILABLE_ICONS[iconName];
-                  const isSelected = icon === iconName;
-                  return (
-                    <button
-                      type="button"
-                      key={iconName}
-                      aria-label={iconName}
-                      aria-pressed={isSelected}
-                      title={iconName}
-                      onClick={() => setIcon(iconName)}
-                      className={`flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-[8px] border transition-colors sm:h-9 sm:w-9 sm:min-h-[36px] sm:min-w-[36px] ${
-                        isSelected
-                          ? 'border-accent bg-accent-soft text-accent'
-                          : 'border-main bg-input text-sub hover:border-strong hover:text-main'
-                      }`}
-                    >
-                      <IconComp className="h-4 w-4" aria-hidden="true" />
-                    </button>
-                  );
-                })}
-            </div>
-          </fieldset>
-        </div>
+            <span className="font-mono text-[11px] text-muted">{icon}</span>
+          </div>
+          <div className="grid max-h-[156px] grid-cols-6 gap-1.5 overflow-y-auto p-0.5 sm:max-h-none sm:grid-cols-10">
+            {Object.keys(AVAILABLE_ICONS).map((iconName) => {
+              const IconComp = AVAILABLE_ICONS[iconName];
+              const isSelected = icon === iconName;
+              const selectedClasses =
+                nature === 'dont'
+                  ? 'border-destructive bg-destructive-soft text-destructive'
+                  : 'border-accent bg-accent-soft text-accent';
+              return (
+                <button
+                  type="button"
+                  key={iconName}
+                  aria-label={iconName}
+                  aria-pressed={isSelected}
+                  title={iconName}
+                  onClick={() => setIcon(iconName)}
+                  className={`flex h-11 w-full min-h-[44px] min-w-[44px] items-center justify-center rounded-[8px] border transition-colors sm:h-9 sm:min-h-[36px] sm:min-w-[36px] ${
+                    isSelected
+                      ? selectedClasses
+                      : 'border-main bg-input text-sub hover:border-strong hover:text-main'
+                  }`}
+                >
+                  <IconComp className="h-4 w-4" aria-hidden="true" />
+                </button>
+              );
+            })}
+          </div>
+        </fieldset>
 
         {/* Tracking type */}
         <div className="space-y-3 border-t border-subtle pt-4">

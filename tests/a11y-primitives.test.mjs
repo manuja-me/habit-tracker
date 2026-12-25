@@ -272,11 +272,11 @@ test('viewTabs helpers produce deterministic IDs and wrap keyboard navigation on
 
 test('component sources preserve required ARIA, portal, and semantic list contracts', () => {
   const root = process.cwd();
-  const layoutSrc = readFileSync(resolve(root, 'src/app/layout.tsx'), 'utf8');
+  const layoutSrc = readFileSync(resolve(root, 'src/app/(app)/layout.tsx'), 'utf8');
   const modalSrc = readFileSync(resolve(root, 'src/components/ui/ModalShell.tsx'), 'utf8');
   const selectSrc = readFileSync(resolve(root, 'src/components/ui/Select.tsx'), 'utf8');
   const viewTabsSrc = readFileSync(resolve(root, 'src/components/ViewTabs.tsx'), 'utf8');
-  const pageSrc = readFileSync(resolve(root, 'src/app/page.tsx'), 'utf8');
+  const pageSrc = readFileSync(resolve(root, 'src/components/HabitTrackerClient.tsx'), 'utf8');
 
   // Root layout exposes #app-shell and #modal-root
   assert.match(layoutSrc, /id="app-shell"/);

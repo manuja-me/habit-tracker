@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import {
   Plus,
   Settings,
@@ -62,10 +62,55 @@ export function Header({
   progressPercent,
   user,
 }: HeaderProps) {
-  const { isSyncing, syncError } = useHabitStore();
+  const { isSyncing, syncError, syncWithCloud } = useHabitStore();
   const { theme, toggleTheme } = useTheme();
   const isHydrated = useIsHydrated();
   const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
+  const [isSyncPopoverOpen, setIsSyncPopoverOpen] = useState(false);
+  const [hadSyncError, setHadSyncError] = useState(Boolean(syncError));
+  const syncContainerRef = useRef<HTMLDivElement>(null);
+  const syncTriggerRef = useRef<HTMLButtonElement>(null);
+  const syncPopoverId = useId();
+  const syncHeadingId = `${syncPopoverId}-title`;
+
+  if (Boolean(syncError) !== hadSyncError) {
+    setHadSyncError(Boolean(syncError));
+    if (!syncError) {
+      setIsSyncPopoverOpen(false);
+    }
+  }
+
+  const showSyncPopover = Boolean(syncError) && isSyncPopoverOpen;
+
+  useEffect(() => {
+    if (!showSyncPopover) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setIsSyncPopoverOpen(false);
+        syncTriggerRef.current?.focus();
+      }
+    };
+
+    const handlePointerDown = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!target || syncContainerRef.current?.contains(target)) return;
+      setIsSyncPopoverOpen(false);
+      if (!target.closest('button, a, input, select, textarea, [tabindex]')) {
+        requestAnimationFrame(() => {
+          syncTriggerRef.current?.focus();
+        });
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('mousedown', handlePointerDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('mousedown', handlePointerDown);
+    };
+  }, [showSyncPopover]);
 
   const safeAvatar =
     user?.avatarUrl && user.avatarUrl.startsWith('https://') && failedAvatarUrl !== user.avatarUrl
@@ -74,7 +119,7 @@ export function Header({
   const userInitial =
     (user?.displayName || user?.email || 'U').trim().charAt(0).toUpperCase() || 'U';
 
-  const todayStr = getTodayDateString();
+  const todayStr = isHydrated ? getTodayDateString() : selectedDate;
   const isToday = selectedDate === todayStr;
 
   const handlePrevDay = () => {
@@ -216,30 +261,93 @@ export function Header({
                 ? 'No habits scheduled'
                 : `${completedCount} of ${totalCount} completed`}
             </span>
-            <span
-              role="status"
-              aria-live="polite"
-              className={`inline-flex items-center gap-1 flex-shrink-0 ${
-                syncError ? 'text-destructive' : 'text-muted'
-              }`}
-            >
-              {isSyncing ? (
-                <>
-                  <RefreshCw className="w-3 h-3 animate-spin" aria-hidden="true" />
-                  <span>Syncing</span>
-                </>
-              ) : syncError ? (
-                <>
-                  <AlertCircle className="w-3 h-3" aria-hidden="true" />
-                  <span>Sync issue</span>
-                </>
-              ) : (
-                <>
-                  <Check className="w-3 h-3 text-positive" aria-hidden="true" />
-                  <span>Synced</span>
-                </>
+            <div ref={syncContainerRef} className="relative flex-shrink-0">
+              <span
+                role="status"
+                aria-live="polite"
+                className={`inline-flex items-center gap-1 flex-shrink-0 ${
+                  syncError && !isSyncing ? 'text-destructive' : 'text-muted'
+                }`}
+              >
+                {isSyncing ? (
+                  <>
+                    <RefreshCw className="w-3 h-3 animate-spin" aria-hidden="true" />
+                    <span>Syncing</span>
+                  </>
+                ) : syncError ? (
+                  <button
+                    ref={syncTriggerRef}
+                    type="button"
+                    aria-expanded={showSyncPopover}
+                    aria-controls={syncPopoverId}
+                    aria-haspopup="dialog"
+                    onClick={() => setIsSyncPopoverOpen((prev) => !prev)}
+                    className="inline-flex items-center gap-1 min-h-[36px] -my-2.5 px-1.5 -mr-1.5 rounded-[6px] text-destructive hover:bg-destructive-soft transition-colors touch-manipulation whitespace-nowrap"
+                  >
+                    <AlertCircle className="w-3 h-3 flex-shrink-0" aria-hidden="true" />
+                    <span>Sync issue</span>
+                  </button>
+                ) : (
+                  <>
+                    <Check className="w-3 h-3 text-positive" aria-hidden="true" />
+                    <span>Synced</span>
+                  </>
+                )}
+              </span>
+
+              {showSyncPopover && syncError && (
+                <div
+                  id={syncPopoverId}
+                  role="dialog"
+                  aria-labelledby={syncHeadingId}
+                  className="absolute right-0 top-full mt-2 z-40 w-[min(20rem,calc(100vw-2rem))] rounded-[12px] border border-main bg-card p-3.5 text-left text-main shadow-dialog dialog-panel-in"
+                >
+                  <div className="flex items-center gap-1.5 text-xs font-medium text-main">
+                    <AlertCircle
+                      className="w-3.5 h-3.5 flex-shrink-0 text-destructive"
+                      aria-hidden="true"
+                    />
+                    <span id={syncHeadingId}>Sync issue</span>
+                  </div>
+
+                  <p
+                    role="alert"
+                    className="mt-2 rounded-[8px] border border-destructive/30 bg-destructive-soft px-3 py-2 text-xs leading-relaxed text-destructive break-words"
+                  >
+                    {syncError}
+                  </p>
+
+                  <div className="mt-3 flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void syncWithCloud();
+                      }}
+                      disabled={isSyncing}
+                      className="btn-primary min-h-[40px] flex-1 px-3 py-2 text-xs whitespace-nowrap touch-manipulation"
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 flex-shrink-0 ${isSyncing ? 'animate-spin' : ''}`}
+                        aria-hidden="true"
+                      />
+                      <span>Retry sync</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsSyncPopoverOpen(false);
+                        onOpenSettingsModal();
+                      }}
+                      className="btn-secondary min-h-[40px] px-3 py-2 text-xs whitespace-nowrap touch-manipulation"
+                    >
+                      <Settings className="w-3.5 h-3.5 flex-shrink-0" aria-hidden="true" />
+                      <span>Open settings</span>
+                    </button>
+                  </div>
+                </div>
               )}
-            </span>
+            </div>
           </div>
 
           <Progress

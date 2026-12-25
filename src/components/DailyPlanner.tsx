@@ -1,9 +1,9 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useSyncExternalStore } from 'react';
 import { format, parseISO, addDays, subDays } from 'date-fns';
 import { ChevronLeft, ChevronRight, Pencil, RefreshCw } from 'lucide-react';
-import { useHabitStore } from '../lib/store';
+import { useHabitStore, type HabitStoreState } from '../lib/store';
 import { getTodayDateString, isPlannerNoteExpired } from '../lib/utils/date';
 import { hasLinks, parseTextWithLinks } from '../lib/utils/linkify';
 
@@ -246,29 +246,47 @@ function DayNoteRow({
   );
 }
 
+const emptySubscribe = () => () => {};
+
+function useIsHydrated() {
+  return useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  );
+}
+
 interface DailyPlannerProps {
   selectedDate?: string;
   onSelectDate?: (dateStr: string) => void;
   className?: string;
+  initialSnapshot?: HabitStoreState;
 }
 
-export function DailyPlanner({ selectedDate, onSelectDate, className = '' }: DailyPlannerProps) {
+export function DailyPlanner({
+  selectedDate,
+  onSelectDate,
+  className = '',
+  initialSnapshot,
+}: DailyPlannerProps) {
   const { dayNotes, currentUser, saveDayNote, syncWithCloud, isSyncing, syncError, isCloudReady } =
-    useHabitStore();
-  const todayStr = getTodayDateString();
+    useHabitStore(initialSnapshot);
+  const isHydrated = useIsHydrated();
+  const todayStr = isHydrated ? getTodayDateString() : selectedDate || getTodayDateString();
   const [prevSelectedDate, setPrevSelectedDate] = useState(selectedDate);
   const [anchorDate, setAnchorDate] = useState<string>(selectedDate || todayStr);
   const [pendingDates, setPendingDates] = useState<Record<string, boolean>>({});
-  const [isOnline, setIsOnline] = useState<boolean>(() =>
-    typeof navigator === 'undefined' ? true : navigator.onLine
-  );
+  const [isOnline, setIsOnline] = useState<boolean>(true);
 
   useEffect(() => {
+    const syncOnlineStatus = () => setIsOnline(navigator.onLine);
+    const timer = window.setTimeout(syncOnlineStatus, 0);
     const handleOnline = () => setIsOnline(true);
     const handleOffline = () => setIsOnline(false);
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
     return () => {
+      window.clearTimeout(timer);
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
