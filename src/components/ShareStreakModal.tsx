@@ -104,6 +104,7 @@ function ShareStreakModalDialog({
       const textMuted = '#5A534A';
       const accent = '#A83B24';
       const positive = '#2A5C43';
+      const destructive = '#9E2A2B';
 
       ctx.fillStyle = bgMain;
       ctx.fillRect(0, 0, 1200, 680);
@@ -202,7 +203,7 @@ function ShareStreakModalDialog({
           ctx.lineTo(1128, y + 42);
           ctx.stroke();
 
-          ctx.fillStyle = h.color || accent;
+          ctx.fillStyle = h.nature === 'dont' ? destructive : accent;
           ctx.fillRect(72, y + 14, 10, 10);
 
           ctx.fillStyle = textMain;
@@ -337,8 +338,9 @@ function ShareStreakModalDialog({
                   <li key={h.id} className="flex items-center justify-between gap-3 py-2 text-sm">
                     <span className="flex min-w-0 items-center gap-2 text-main">
                       <span
-                        className="h-2.5 w-2.5 shrink-0 rounded-[2px]"
-                        style={{ backgroundColor: h.color }}
+                        className={`h-2.5 w-2.5 shrink-0 rounded-[2px] ${
+                          h.nature === 'dont' ? 'bg-destructive' : 'bg-accent'
+                        }`}
                         aria-hidden="true"
                       />
                       <span className="truncate">{h.title}</span>
