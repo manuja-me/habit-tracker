@@ -20,6 +20,10 @@ import { calculateGamificationProfile } from '../lib/utils/gamification';
 import { signOutAction, type AppUser } from '../lib/server/auth';
 import { createBrowserSupabaseClient } from '../lib/supabase/client';
 import { useAppShortcuts } from '../lib/hooks/useAppShortcuts';
+import {
+  readSingleKeyShortcutsEnabled,
+  writeSingleKeyShortcutsEnabled,
+} from '../lib/utils/shortcuts';
 import { useGamificationFeedback } from '../lib/hooks/useGamificationFeedback';
 
 import { Header } from './Header';
@@ -183,6 +187,10 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
   const [dismissedToastLevel, setDismissedToastLevel] = useState<number | null>(null);
 
   const [focusedIndex, setFocusedIndex] = useState<number>(0);
+  const [focusRequestId, setFocusRequestId] = useState<number>(0);
+  const [enableSingleKeyShortcuts, setEnableSingleKeyShortcuts] = useState<boolean>(() =>
+    readSingleKeyShortcutsEnabled()
+  );
   const [modalInitialNature, setModalInitialNature] = useState<'do' | 'dont'>('do');
   const isDesktopViewport = useSyncExternalStore(
     subscribeDesktopSidebar,
@@ -290,7 +298,6 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     batch: Array<{ habitId: string; dateStr: string; completed: boolean; value: number }>
   ) => {
     void saveHabitLogsBatch(batch);
-    recordCurrentVisit(currentUser?.id, true);
   };
 
   // Schedule idle historical log hydration after boot when any active habit is older than 60 days
@@ -473,6 +480,16 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     }
   };
 
+  const handleToggleSingleKeyShortcuts = useCallback((enabled: boolean) => {
+    setEnableSingleKeyShortcuts(enabled);
+    writeSingleKeyShortcutsEnabled(enabled);
+  }, []);
+
+  const handleNavigateHabit = useCallback((nextIndex: number) => {
+    setFocusedIndex(nextIndex);
+    setFocusRequestId((prev) => prev + 1);
+  }, []);
+
   const hasOpenModal =
     isSettingsModalOpen ||
     isHabitModalOpen ||
@@ -486,9 +503,10 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     activeTab,
     isUnlocked: isUnlocked && isVaultReady,
     hasOpenModal,
+    enableSingleKeyShortcuts,
     displayedDailyHabits,
     safeFocusedIndex,
-    setFocusedIndex,
+    onNavigateHabit: handleNavigateHabit,
     logs,
     selectedDate,
     setSelectedDate,
@@ -556,6 +574,8 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
                   statsMap={statsMap}
                   selectedDate={selectedDate}
                   safeFocusedIndex={safeFocusedIndex}
+                  focusRequestId={focusRequestId}
+                  onFocusIndex={setFocusedIndex}
                   onToggleHabit={toggleHabit}
                   onEditHabit={handleEditHabit}
                   onArchiveHabit={archiveHabit}
@@ -637,6 +657,8 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
           isOpen={isSettingsModalOpen}
           onClose={() => setIsSettingsModalOpen(false)}
           onOpenShortcutsModal={() => setIsShortcutsModalOpen(true)}
+          enableSingleKeyShortcuts={enableSingleKeyShortcuts}
+          onToggleSingleKeyShortcuts={handleToggleSingleKeyShortcuts}
           onOpenShareModal={() => setIsShareModalOpen(true)}
           onOpenNotificationModal={() => setIsNotificationModalOpen(true)}
           onTriggerAbsenceCheck={handleTriggerAudit}
@@ -663,6 +685,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
         <ShortcutsModal
           isOpen={isShortcutsModalOpen}
           onClose={() => setIsShortcutsModalOpen(false)}
+          enableSingleKeyShortcuts={enableSingleKeyShortcuts}
         />
       )}
 
@@ -686,9 +709,10 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
       )}
 
       {/* 24-Hour Absence Audit Modal */}
-      {isAbsenceModalOpen && absenceInfo && (
+      {isAbsenceModalOpen && absenceInfo && currentUser?.id && (
         <AbsenceCatchUpModal
           isOpen={isAbsenceModalOpen}
+          userId={currentUser.id}
           absence={absenceInfo}
           habits={habits}
           logs={logs}

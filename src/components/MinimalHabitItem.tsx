@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import dynamic from 'next/dynamic';
 import {
   Archive,
@@ -53,6 +53,8 @@ export interface MinimalHabitItemProps {
   dateStr: string;
   isFocused?: boolean;
   isDraggable?: boolean;
+  onRegisterToggleButton?: (habitId: string, el: HTMLButtonElement | null) => void;
+  onFocusRow?: (habitId: string) => void;
   canMoveUp?: boolean;
   canMoveDown?: boolean;
   onMoveUp?: (habit: Habit) => void;
@@ -79,6 +81,8 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
   dateStr,
   isFocused,
   isDraggable = true,
+  onRegisterToggleButton,
+  onFocusRow,
   canMoveUp = false,
   canMoveDown = false,
   onMoveUp,
@@ -95,6 +99,17 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
   const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
   const [isUrgeSurferOpen, setIsUrgeSurferOpen] = useState(false);
   const [numericDraft, setNumericDraft] = useState<string | null>(null);
+
+  const setToggleButtonRef = useCallback(
+    (el: HTMLButtonElement | null) => {
+      onRegisterToggleButton?.(habit.id, el);
+    },
+    [habit.id, onRegisterToggleButton]
+  );
+
+  const handleFocusCapture = useCallback(() => {
+    onFocusRow?.(habit.id);
+  }, [habit.id, onFocusRow]);
 
   const isDont = habit.nature === 'dont';
   const isCompleted = isHabitChecked(habit, log);
@@ -182,6 +197,7 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
     <div
       role="listitem"
       draggable={isDraggable}
+      onFocusCapture={onFocusRow ? handleFocusCapture : undefined}
       onDragStart={onDragStart ? (e) => onDragStart(habit.id, e) : undefined}
       onDragOver={onDragOver}
       onDrop={onDrop ? (e) => onDrop(habit.id, e) : undefined}
@@ -210,6 +226,7 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
 
           {/* 44x44px Completion / Status Control */}
           <button
+            ref={setToggleButtonRef}
             type="button"
             onClick={handleToggleClick}
             aria-pressed={isCompleted}
