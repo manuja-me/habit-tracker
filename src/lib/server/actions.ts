@@ -1,63 +1,30 @@
 'use server';
 
-import type { SupabaseClient } from '@supabase/supabase-js';
 import { requireAuth } from './auth';
 import { isValidUuid } from '../auth/validation';
 import { getPublicSupabaseConfig } from '../supabase/config';
+import {
+  buildHabitDashboardPayload,
+  purgeExpiredDayNotes,
+  readLogs,
+  toActionUserSummary,
+  type ActionUserSummary,
+  type DbDayNoteRecord,
+  type DbHabitRecord,
+  type DbLogRecord,
+} from './habit-data';
 import type {
   Habit,
   HabitCategory,
   HabitFrequency,
   HabitLog,
-  HabitType,
   Project,
   ProjectGroup,
   ProjectStatus,
   ProjectTask,
 } from '../types';
-import {
-  getPlannerCutoffDate,
-  getPlannerCutoffDateString,
-  isPlannerNoteExpired,
-} from '../utils/date';
-import { parseHabitDescription, serializeHabitDescription } from '../utils/habit-serialization';
-
-interface DbHabitRecord {
-  id: string;
-  user_id: string;
-  title: string;
-  description?: string | null;
-  category: HabitCategory;
-  color: string;
-  icon: string;
-  type: HabitType;
-  target_value: number;
-  target_unit?: string | null;
-  frequency: HabitFrequency;
-  custom_days?: number[] | null;
-  replacement_habit_id?: string | null;
-  archived?: boolean | null;
-  sort_order?: number | null;
-  created_at: string;
-  updated_at?: string | null;
-}
-
-interface DbLogRecord {
-  id: string;
-  habit_id: string;
-  date: string;
-  completed: boolean;
-  value: number;
-  created_at: string;
-  updated_at: string;
-}
-
-interface DbDayNoteRecord {
-  date: string;
-  content: string;
-  created_at?: string | null;
-  updated_at?: string | null;
-}
+import { getPlannerCutoffDateString, isPlannerNoteExpired } from '../utils/date';
+import { serializeHabitDescription } from '../utils/habit-serialization';
 
 interface DbProjectRecord {
   id: string;
@@ -68,42 +35,6 @@ interface DbProjectRecord {
   tasks: ProjectTask[];
   sort_order: number;
   created_at: string;
-}
-
-type LogPage = {
-  data: DbLogRecord[] | null;
-  count: number | null;
-  error: { code: string; message: string } | null;
-};
-
-async function readLogs(readPage: (start: number, end: number) => PromiseLike<LogPage>) {
-  const rows: DbLogRecord[] = [];
-  const pageSize = 500;
-  for (;;) {
-    const page = await readPage(rows.length, rows.length + pageSize - 1);
-    if (page.error) return { data: null, error: page.error };
-    if (!page.data?.length) return { data: rows, error: null };
-    rows.push(...page.data);
-    if (page.count !== null && rows.length >= page.count) return { data: rows, error: null };
-  }
-}
-
-async function purgeExpiredDayNotes(
-  supabase: SupabaseClient,
-  userId: string,
-  now: Date = new Date()
-): Promise<void> {
-  const cutoffIso = getPlannerCutoffDate(now).toISOString();
-  const cutoffDateStr = getPlannerCutoffDateString(now);
-
-  try {
-    await Promise.allSettled([
-      supabase.from('day_notes').delete().eq('user_id', userId).lte('created_at', cutoffIso),
-      supabase.from('day_notes').delete().eq('user_id', userId).lte('date', cutoffDateStr),
-    ]);
-  } catch {
-    // Ignore background cleanup errors
-  }
 }
 
 const SAFE_CLIENT_ERRORS = new Set([
@@ -150,13 +81,7 @@ async function requireExpectedAccount(expectedUserId?: string) {
   return auth;
 }
 
-export interface ActionUserSummary {
-  id: string;
-  username: string;
-  email: string;
-  avatarUrl: string | null;
-  provider: string;
-}
+export type { ActionUserSummary };
 
 export async function getHabitsAndLogsAction(expectedUserId?: string): Promise<{
   success: boolean;
@@ -169,14 +94,8 @@ export async function getHabitsAndLogsAction(expectedUserId?: string): Promise<{
   user?: ActionUserSummary;
 }> {
   try {
-    const { supabase, user } = await requireExpectedAccount(expectedUserId);
-    const userSummary: ActionUserSummary = {
-      id: user.id,
-      username: user.displayName,
-      email: user.email,
-      avatarUrl: user.avatarUrl,
-      provider: user.provider,
-    };
+    const { supabase, user, profile } = await requireExpectedAccount(expectedUserId);
+    const userSummary = toActionUserSummary(user);
 
     const now = new Date();
     const cutoffDate = new Date(now);
@@ -186,7 +105,7 @@ export async function getHabitsAndLogsAction(expectedUserId?: string): Promise<{
 
     void purgeExpiredDayNotes(supabase, user.id, now).catch(() => {});
 
-    const [habitsRes, logsRes, notesRes, profileRes] = await Promise.all([
+    const [habitsRes, logsRes, notesRes] = await Promise.all([
       supabase
         .from('habits')
         .select('*')
@@ -210,100 +129,24 @@ export async function getHabitsAndLogsAction(expectedUserId?: string): Promise<{
         .select('date, content, created_at, updated_at')
         .eq('user_id', user.id)
         .gt('date', plannerCutoffDateStr),
-      supabase.from('profiles').select('last_seen_at, updated_at').eq('id', user.id).maybeSingle(),
     ]);
 
     if (habitsRes.error) throw habitsRes.error;
     if (logsRes.error) throw logsRes.error;
     if (notesRes.error) throw notesRes.error;
 
-    const habitsData = (habitsRes.data as DbHabitRecord[]) || [];
-    const validHabitIdSet = new Set(habitsData.map((h) => h.id));
-    const logsData = ((logsRes.data as DbLogRecord[]) || []).filter((l) =>
-      validHabitIdSet.has(l.habit_id)
-    );
-
-    let latestMs = 0;
-    const trackTime = (iso?: string | null) => {
-      if (!iso) return;
-      const t = Date.parse(iso);
-      if (Number.isFinite(t) && t > latestMs) latestMs = t;
-    };
-
-    const profileRow = profileRes.data as {
-      last_seen_at?: string | null;
-      updated_at?: string | null;
-    } | null;
-    trackTime(profileRow?.last_seen_at);
-    trackTime(profileRow?.updated_at);
-    habitsData.forEach((h) => {
-      trackTime(h.updated_at);
-      trackTime(h.created_at);
-    });
-    logsData.forEach((l) => {
-      trackTime(l.updated_at);
-      trackTime(l.created_at);
-    });
-
-    const dayNotesMap: Record<string, string> = {};
-    ((notesRes.data as DbDayNoteRecord[]) || []).forEach((dn) => {
-      trackTime(dn.updated_at);
-      if (
-        dn.date &&
-        typeof dn.content === 'string' &&
-        dn.content.trim() !== '' &&
-        !isPlannerNoteExpired(dn.date, dn.created_at, now)
-      ) {
-        dayNotesMap[dn.date] = dn.content;
-      }
-    });
-
-    const formattedHabits: Habit[] = habitsData.map((h) => {
-      const { cleanDescription, isDont, weaningConfig, replacement_habit_id } =
-        parseHabitDescription(h.description);
-
-      return {
-        id: h.id,
-        title: h.title,
-        description: cleanDescription,
-        category: h.category,
-        color: h.color,
-        icon: h.icon,
-        type: h.type,
-        nature: (isDont ? 'dont' : 'do') as Habit['nature'],
-        weaning: weaningConfig || (isDont ? { enabled: true, protocol: 'exponential' } : undefined),
-        replacement_habit_id: h.replacement_habit_id || replacement_habit_id || undefined,
-        target_value: Number(h.target_value) || 1,
-        target_unit: h.target_unit || '',
-        frequency: h.frequency,
-        custom_days: h.custom_days || [],
-        archived: Boolean(h.archived),
-        order: h.sort_order || 0,
-        created_at: h.created_at,
-        updated_at: h.updated_at || undefined,
-      };
-    });
-
-    const mappedLogs: Record<string, HabitLog> = {};
-    logsData.forEach((l) => {
-      mappedLogs[`${l.habit_id}_${l.date}`] = {
-        id: l.id,
-        habit_id: l.habit_id,
-        date: l.date,
-        completed: Boolean(l.completed),
-        value: Number(l.value) || 0,
-        created_at: l.created_at,
-        updated_at: l.updated_at,
-      };
+    const payload = buildHabitDashboardPayload({
+      habitsRows: habitsRes.data as DbHabitRecord[] | null,
+      logsRows: logsRes.data as DbLogRecord[] | null,
+      notesRows: notesRes.data as DbDayNoteRecord[] | null,
+      profileRow: profile,
+      now,
     });
 
     return {
       success: true,
       isConfigured: true,
-      habits: formattedHabits,
-      logs: mappedLogs,
-      dayNotes: dayNotesMap,
-      lastActiveAt: latestMs > 0 ? new Date(latestMs).toISOString() : null,
+      ...payload,
       user: userSummary,
     };
   } catch (err: unknown) {

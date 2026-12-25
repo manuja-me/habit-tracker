@@ -1,0 +1,382 @@
+import type { SupabaseClient, User } from '@supabase/supabase-js';
+import { createServerSupabaseClient } from '../supabase/server';
+import { isValidUuid, safeAvatarUrl } from '../auth/validation';
+import type { Habit, HabitCategory, HabitFrequency, HabitLog, HabitType } from '../types';
+import {
+  getPlannerCutoffDate,
+  getPlannerCutoffDateString,
+  getTodayDateString,
+  isPlannerNoteExpired,
+} from '../utils/date';
+import { parseHabitDescription } from '../utils/habit-serialization';
+
+export interface AppUser {
+  id: string;
+  email: string;
+  displayName: string;
+  avatarUrl: string | null;
+  provider: string;
+}
+
+export interface ActionUserSummary {
+  id: string;
+  username: string;
+  email: string;
+  avatarUrl: string | null;
+  provider: string;
+}
+
+export interface ProfileRow {
+  display_name?: string | null;
+  avatar_url?: string | null;
+  last_seen_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface DbHabitRecord {
+  id: string;
+  user_id: string;
+  title: string;
+  description?: string | null;
+  category: HabitCategory;
+  color: string;
+  icon: string;
+  type: HabitType;
+  target_value: number;
+  target_unit?: string | null;
+  frequency: HabitFrequency;
+  custom_days?: number[] | null;
+  replacement_habit_id?: string | null;
+  archived?: boolean | null;
+  sort_order?: number | null;
+  created_at: string;
+  updated_at?: string | null;
+}
+
+export interface DbLogRecord {
+  id: string;
+  habit_id: string;
+  date: string;
+  completed: boolean;
+  value: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DbDayNoteRecord {
+  date: string;
+  content: string;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export type LogPage = {
+  data: DbLogRecord[] | null;
+  count: number | null;
+  error: { code: string; message: string } | null;
+};
+
+export interface InitialHabitDataResult {
+  isConfigured: boolean;
+  user: ActionUserSummary | null;
+  habits: Habit[];
+  logs: Record<string, HabitLog>;
+  dayNotes: Record<string, string>;
+  lastActiveAt: string | null;
+  initialDate: string;
+}
+
+export function mapAuthUser(authUser: User, profile?: ProfileRow | null): AppUser {
+  const meta = (authUser.user_metadata ?? {}) as Record<string, unknown>;
+  const metaDisplayName =
+    typeof meta.display_name === 'string' && meta.display_name.trim()
+      ? meta.display_name.trim()
+      : typeof meta.full_name === 'string' && meta.full_name.trim()
+        ? meta.full_name.trim()
+        : typeof meta.name === 'string' && meta.name.trim()
+          ? meta.name.trim()
+          : '';
+  const email = authUser.email ?? '';
+  const emailPrefix = email.includes('@') ? email.split('@', 1)[0] : '';
+  const profileName = profile?.display_name?.trim() || '';
+  const displayName = profileName || metaDisplayName || emailPrefix || 'User';
+
+  const metaAvatar =
+    typeof meta.avatar_url === 'string'
+      ? meta.avatar_url
+      : typeof meta.picture === 'string'
+        ? meta.picture
+        : null;
+  const avatarUrl = safeAvatarUrl(profile?.avatar_url ?? metaAvatar);
+
+  const appMeta = (authUser.app_metadata ?? {}) as Record<string, unknown>;
+  const provider =
+    typeof appMeta.provider === 'string' && appMeta.provider.trim() ? appMeta.provider : 'email';
+
+  return {
+    id: authUser.id,
+    email,
+    displayName,
+    avatarUrl,
+    provider,
+  };
+}
+
+export function toActionUserSummary(user: AppUser): ActionUserSummary {
+  return {
+    id: user.id,
+    username: user.displayName,
+    email: user.email,
+    avatarUrl: user.avatarUrl,
+    provider: user.provider,
+  };
+}
+
+export async function readLogs(readPage: (start: number, end: number) => PromiseLike<LogPage>) {
+  const rows: DbLogRecord[] = [];
+  const pageSize = 500;
+  for (;;) {
+    const page = await readPage(rows.length, rows.length + pageSize - 1);
+    if (page.error) return { data: null, error: page.error };
+    if (!page.data?.length) return { data: rows, error: null };
+    rows.push(...page.data);
+    if (page.count !== null && rows.length >= page.count) return { data: rows, error: null };
+  }
+}
+
+export async function purgeExpiredDayNotes(
+  supabase: SupabaseClient,
+  userId: string,
+  now: Date = new Date()
+): Promise<void> {
+  const cutoffIso = getPlannerCutoffDate(now).toISOString();
+  const cutoffDateStr = getPlannerCutoffDateString(now);
+
+  try {
+    await Promise.allSettled([
+      supabase.from('day_notes').delete().eq('user_id', userId).lte('created_at', cutoffIso),
+      supabase.from('day_notes').delete().eq('user_id', userId).lte('date', cutoffDateStr),
+    ]);
+  } catch {
+    // Ignore background cleanup errors
+  }
+}
+
+export function buildHabitDashboardPayload({
+  habitsRows,
+  logsRows,
+  notesRows,
+  profileRow,
+  now,
+}: {
+  habitsRows: DbHabitRecord[] | null;
+  logsRows: DbLogRecord[] | null;
+  notesRows: DbDayNoteRecord[] | null;
+  profileRow: ProfileRow | null;
+  now: Date;
+}): {
+  habits: Habit[];
+  logs: Record<string, HabitLog>;
+  dayNotes: Record<string, string>;
+  lastActiveAt: string | null;
+} {
+  const habitsData = habitsRows || [];
+  const validHabitIdSet = new Set(habitsData.map((h) => h.id));
+  const logsData = (logsRows || []).filter((l) => validHabitIdSet.has(l.habit_id));
+
+  let latestMs = 0;
+  const trackTime = (iso?: string | null) => {
+    if (!iso) return;
+    const t = Date.parse(iso);
+    if (Number.isFinite(t) && t > latestMs) latestMs = t;
+  };
+
+  trackTime(profileRow?.last_seen_at);
+  trackTime(profileRow?.updated_at);
+  habitsData.forEach((h) => {
+    trackTime(h.updated_at);
+    trackTime(h.created_at);
+  });
+  logsData.forEach((l) => {
+    trackTime(l.updated_at);
+    trackTime(l.created_at);
+  });
+
+  const dayNotesMap: Record<string, string> = {};
+  (notesRows || []).forEach((dn) => {
+    trackTime(dn.updated_at);
+    if (
+      dn.date &&
+      typeof dn.content === 'string' &&
+      dn.content.trim() !== '' &&
+      !isPlannerNoteExpired(dn.date, dn.created_at, now)
+    ) {
+      dayNotesMap[dn.date] = dn.content;
+    }
+  });
+
+  const formattedHabits: Habit[] = habitsData.map((h) => {
+    const { cleanDescription, isDont, weaningConfig, replacement_habit_id } = parseHabitDescription(
+      h.description
+    );
+
+    return {
+      id: h.id,
+      title: h.title,
+      description: cleanDescription,
+      category: h.category,
+      color: h.color,
+      icon: h.icon,
+      type: h.type,
+      nature: (isDont ? 'dont' : 'do') as Habit['nature'],
+      weaning: weaningConfig || (isDont ? { enabled: true, protocol: 'exponential' } : undefined),
+      replacement_habit_id: h.replacement_habit_id || replacement_habit_id || undefined,
+      target_value: Number(h.target_value) || 1,
+      target_unit: h.target_unit || '',
+      frequency: h.frequency,
+      custom_days: h.custom_days || [],
+      archived: Boolean(h.archived),
+      order: h.sort_order || 0,
+      created_at: h.created_at,
+      updated_at: h.updated_at || undefined,
+    };
+  });
+
+  const mappedLogs: Record<string, HabitLog> = {};
+  logsData.forEach((l) => {
+    mappedLogs[`${l.habit_id}_${l.date}`] = {
+      id: l.id,
+      habit_id: l.habit_id,
+      date: l.date,
+      completed: Boolean(l.completed),
+      value: Number(l.value) || 0,
+      created_at: l.created_at,
+      updated_at: l.updated_at,
+    };
+  });
+
+  return {
+    habits: formattedHabits,
+    logs: mappedLogs,
+    dayNotes: dayNotesMap,
+    lastActiveAt: latestMs > 0 ? new Date(latestMs).toISOString() : null,
+  };
+}
+
+export async function loadInitialHabitData(): Promise<InitialHabitDataResult> {
+  const initialDate = getTodayDateString();
+  const supabase = await createServerSupabaseClient();
+  if (!supabase) {
+    return {
+      isConfigured: false,
+      user: null,
+      habits: [],
+      logs: {},
+      dayNotes: {},
+      lastActiveAt: null,
+      initialDate,
+    };
+  }
+
+  const {
+    data: { user: authUser },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  if (authError || !authUser || !isValidUuid(authUser.id)) {
+    return {
+      isConfigured: true,
+      user: null,
+      habits: [],
+      logs: {},
+      dayNotes: {},
+      lastActiveAt: null,
+      initialDate,
+    };
+  }
+
+  const now = new Date();
+  const cutoffDate = new Date(now);
+  cutoffDate.setDate(cutoffDate.getDate() - 370);
+  const cutoffDateStr = cutoffDate.toISOString().split('T')[0];
+  const plannerCutoffDateStr = getPlannerCutoffDateString(now);
+
+  void purgeExpiredDayNotes(supabase, authUser.id, now).catch(() => {});
+
+  const [habitsRes, logsRes, notesRes, profileRes] = await Promise.all([
+    supabase
+      .from('habits')
+      .select('*')
+      .eq('user_id', authUser.id)
+      .eq('archived', false)
+      .order('sort_order', { ascending: true }),
+    readLogs((start, end) =>
+      supabase
+        .from('habit_logs')
+        .select('id, habit_id, date, completed, value, created_at, updated_at', {
+          count: 'exact',
+        })
+        .eq('user_id', authUser.id)
+        .gte('date', cutoffDateStr)
+        .order('date', { ascending: false })
+        .order('id')
+        .range(start, end)
+    ),
+    supabase
+      .from('day_notes')
+      .select('date, content, created_at, updated_at')
+      .eq('user_id', authUser.id)
+      .gt('date', plannerCutoffDateStr),
+    supabase
+      .from('profiles')
+      .select('display_name, avatar_url, last_seen_at, updated_at')
+      .eq('id', authUser.id)
+      .maybeSingle(),
+  ]);
+
+  const profileRow = (!profileRes.error ? (profileRes.data as ProfileRow | null) : null) ?? null;
+  const mappedUser = mapAuthUser(authUser, profileRow);
+  const userSummary = toActionUserSummary(mappedUser);
+
+  if (habitsRes.error || logsRes.error || notesRes.error) {
+    console.error(
+      'loadInitialHabitData query error:',
+      habitsRes.error || logsRes.error || notesRes.error
+    );
+    return {
+      isConfigured: true,
+      user: userSummary,
+      habits: [],
+      logs: {},
+      dayNotes: {},
+      lastActiveAt: null,
+      initialDate,
+    };
+  }
+
+  const payload = buildHabitDashboardPayload({
+    habitsRows: habitsRes.data as DbHabitRecord[] | null,
+    logsRows: logsRes.data as DbLogRecord[] | null,
+    notesRows: notesRes.data as DbDayNoteRecord[] | null,
+    profileRow,
+    now,
+  });
+
+  // Update last_seen_at in the background on the server when the user is not in a 24h+ absence,
+  // avoiding an extra post-hydration recordAccountVisitAction Server Action POST on cold load.
+  const lastActiveMs = payload.lastActiveAt ? Date.parse(payload.lastActiveAt) : NaN;
+  const isWithinAbsenceThreshold =
+    !Number.isFinite(lastActiveMs) || now.getTime() - lastActiveMs < 24 * 60 * 60 * 1000;
+  if (isWithinAbsenceThreshold) {
+    void Promise.resolve(
+      supabase.from('profiles').update({ last_seen_at: now.toISOString() }).eq('id', authUser.id)
+    ).catch(() => {});
+  }
+
+  return {
+    isConfigured: true,
+    user: userSummary,
+    ...payload,
+    initialDate,
+  };
+}

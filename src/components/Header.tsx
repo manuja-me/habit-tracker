@@ -74,7 +74,7 @@ export function Header({
   const userInitial =
     (user?.displayName || user?.email || 'U').trim().charAt(0).toUpperCase() || 'U';
 
-  const todayStr = getTodayDateString();
+  const todayStr = isHydrated ? getTodayDateString() : selectedDate;
   const isToday = selectedDate === todayStr;
 
   const handlePrevDay = () => {
