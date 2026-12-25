@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Flame } from 'lucide-react';
+import { useHabitStore } from '../lib/store';
 import { Habit, HabitLog, HabitStats } from '../lib/types';
 import { formatDisplayDate } from '../lib/utils/date';
 import { getHabitIcon } from '../lib/utils/icons';
@@ -35,6 +36,12 @@ function getCellBackground(level: number): string {
 }
 
 export function MinimalHeatmap({ habits, logs, statsMap }: MinimalHeatmapProps) {
+  const { loadHistoricalLogs } = useHabitStore();
+
+  useEffect(() => {
+    void loadHistoricalLogs();
+  }, [loadHistoricalLogs]);
+
   const activeHabits = useMemo(() => habits.filter((h) => !h.archived), [habits]);
 
   const overallHeatmapData = useMemo(() => generateHeatmapData(habits, logs, 364), [habits, logs]);

@@ -23,6 +23,11 @@ globalThis.__testActions = {
     new Promise((resolve) => {
       resolveCloudSync = resolve;
     }),
+  getHistoricalHabitLogsAction: async () => ({
+    success: true,
+    isConfigured: true,
+    logs: {},
+  }),
   saveHabitAction: async () => ({ success: true }),
   deleteHabitAction: async () => ({ success: true }),
   saveHabitLogAction: async () => ({ success: true }),
@@ -53,7 +58,7 @@ registerHooks({
     }
     if (specifier === './server/actions') {
       return {
-        url: 'data:text/javascript,export const getHabitsAndLogsAction = (...a) => globalThis.__testActions.getHabitsAndLogsAction(...a); export const saveHabitAction = (...a) => globalThis.__testActions.saveHabitAction(...a); export const deleteHabitAction = (...a) => globalThis.__testActions.deleteHabitAction(...a); export const saveHabitLogAction = (...a) => globalThis.__testActions.saveHabitLogAction(...a); export const reorderHabitsAction = (...a) => globalThis.__testActions.reorderHabitsAction(...a); export const saveDayNoteAction = (...a) => globalThis.__testActions.saveDayNoteAction(...a);',
+        url: 'data:text/javascript,export const getHabitsAndLogsAction = (...a) => globalThis.__testActions.getHabitsAndLogsAction(...a); export const getHistoricalHabitLogsAction = (...a) => globalThis.__testActions.getHistoricalHabitLogsAction(...a); export const saveHabitAction = (...a) => globalThis.__testActions.saveHabitAction(...a); export const deleteHabitAction = (...a) => globalThis.__testActions.deleteHabitAction(...a); export const saveHabitLogAction = (...a) => globalThis.__testActions.saveHabitLogAction(...a); export const reorderHabitsAction = (...a) => globalThis.__testActions.reorderHabitsAction(...a); export const saveDayNoteAction = (...a) => globalThis.__testActions.saveDayNoteAction(...a);',
         shortCircuit: true,
       };
     }

@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { format, getDay, subDays } from 'date-fns';
 import { Award, Check, Flame, Lock } from 'lucide-react';
+import { useHabitStore } from '../lib/store';
 import { Habit, HabitLog, HabitStats } from '../lib/types';
 import { getTodayDateString, isHabitDueOnDate } from '../lib/utils/date';
 import {
@@ -58,7 +59,12 @@ export function AnalyticsView({
   profile: propProfile,
   statsMap,
 }: AnalyticsViewProps) {
+  const { loadHistoricalLogs } = useHabitStore();
   const [milestoneFilter, setMilestoneFilter] = useState<'all' | AchievementCategory>('all');
+
+  useEffect(() => {
+    void loadHistoricalLogs();
+  }, [loadHistoricalLogs]);
 
   const todayStr = getTodayDateString();
   const profile = useMemo(
