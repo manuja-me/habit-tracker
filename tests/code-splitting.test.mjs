@@ -3,6 +3,10 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 const pageSource = readFileSync(new URL('../src/app/(app)/page.tsx', import.meta.url), 'utf8');
+const clientShellSource = readFileSync(
+  new URL('../src/components/HabitTrackerClient.tsx', import.meta.url),
+  'utf8'
+);
 const habitItemSource = readFileSync(
   new URL('../src/components/MinimalHabitItem.tsx', import.meta.url),
   'utf8'
@@ -27,38 +31,52 @@ const DEFERRED_PAGE_COMPONENTS = [
   'AbsenceCatchUpModal',
 ];
 
-test('src/app/(app)/page.tsx dynamically loads deferred views and modals without static value imports', () => {
+test('src/components/HabitTrackerClient.tsx dynamically loads deferred views and modals without static value imports', () => {
   assert.match(
-    pageSource,
+    clientShellSource,
     /import\s+dynamic\s+from\s+['"]next\/dynamic['"]/,
-    'page.tsx must import dynamic from next/dynamic'
+    'HabitTrackerClient.tsx must import dynamic from next/dynamic'
   );
 
   assert.match(
-    pageSource,
-    /import\s+type\s+\{\s*HabitFormData\s*\}\s+from\s+['"]@\/components\/HabitModal['"]/,
-    'page.tsx must import HabitFormData as a type-only import'
+    clientShellSource,
+    /import\s+type\s+\{\s*HabitFormData\s*\}\s+from\s+['"]\.\/HabitModal['"]/,
+    'HabitTrackerClient.tsx must import HabitFormData as a type-only import'
   );
 
   for (const name of DEFERRED_PAGE_COMPONENTS) {
-    const staticValueImport = new RegExp(
+    const pageStaticImport = new RegExp(
       `^import\\s+(?!type\\b)[^;\\n]*from\\s+['"](?:@|\\.\\.(?:\\/\\.\\.)?)\\/components\\/${name}['"]`,
       'm'
     );
     assert.equal(
-      staticValueImport.test(pageSource),
+      pageStaticImport.test(pageSource),
       false,
       `page.tsx must not statically import ${name}`
     );
 
-    const dynamicLoader = new RegExp(
-      `const\\s+${name}\\s*=\\s*dynamic\\([\\s\\S]*?import\\(['"]@\\/components\\/${name}['"]\\)`
+    const staticValueImport = new RegExp(
+      `^import\\s+(?!type\\b)[^;\\n]*from\\s+['"]\\.\\/${name}['"]`,
+      'm'
     );
-    assert.match(pageSource, dynamicLoader, `page.tsx must load ${name} via next/dynamic`);
+    assert.equal(
+      staticValueImport.test(clientShellSource),
+      false,
+      `HabitTrackerClient.tsx must not statically import ${name}`
+    );
+
+    const dynamicLoader = new RegExp(
+      `const\\s+${name}\\s*=\\s*dynamic\\([\\s\\S]*?import\\(['"]\\.\\/${name}['"]\\)`
+    );
+    assert.match(
+      clientShellSource,
+      dynamicLoader,
+      `HabitTrackerClient.tsx must load ${name} via next/dynamic`
+    );
   }
 });
 
-test('src/app/(app)/page.tsx conditionally mounts modals and gates desktop DailyPlanner at 1280px', () => {
+test('src/components/HabitTrackerClient.tsx conditionally mounts modals and gates desktop DailyPlanner at 1280px', () => {
   const modalGuards = [
     ['SettingsModal', /\{isSettingsModalOpen\s*&&\s*\(\s*<SettingsModal/],
     ['HabitModal', /\{isHabitModalOpen\s*&&\s*\(\s*<HabitModal/],
@@ -73,20 +91,20 @@ test('src/app/(app)/page.tsx conditionally mounts modals and gates desktop Daily
 
   for (const [name, pattern] of modalGuards) {
     assert.match(
-      pageSource,
+      clientShellSource,
       pattern,
-      `page.tsx must conditionally mount ${name} only when its open flag is true`
+      `HabitTrackerClient.tsx must conditionally mount ${name} only when its open flag is true`
     );
   }
 
   assert.ok(
-    pageSource.includes('(min-width: 1280px)'),
-    'page.tsx must gate the desktop DailyPlanner sidebar behind a 1280px media query'
+    clientShellSource.includes('(min-width: 1280px)'),
+    'HabitTrackerClient.tsx must gate the desktop DailyPlanner sidebar behind a 1280px media query'
   );
   assert.match(
-    pageSource,
+    clientShellSource,
     /\{isDesktopViewport\s*&&\s*\(\s*<DailyPlanner/,
-    'page.tsx must only mount the sidebar DailyPlanner on desktop viewports'
+    'HabitTrackerClient.tsx must only mount the sidebar DailyPlanner on desktop viewports'
   );
 });
 

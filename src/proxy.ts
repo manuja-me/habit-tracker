@@ -195,6 +195,10 @@ export async function proxy(request: NextRequest) {
     return applySecurityHeaders(response, csp);
   }
 
+  if (isServerAction) {
+    return applySecurityHeaders(response, csp);
+  }
+
   let hasUser = false;
   try {
     const supabase = createServerClient(supabaseConfig.url, supabaseConfig.anonKey, {
