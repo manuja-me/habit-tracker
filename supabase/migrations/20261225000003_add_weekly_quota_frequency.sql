@@ -1,5 +1,5 @@
 -- ============================================================================
--- Migration: 20261225000000_add_weekly_quota_frequency.sql
+-- Migration: 20261225000003_add_weekly_quota_frequency.sql
 -- Adds flexible 'weekly' frequency mode and validated weekly_target (1..7)
 -- to public.habits while preserving all existing frequency modes.
 -- ============================================================================
