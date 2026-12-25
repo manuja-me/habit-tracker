@@ -198,7 +198,6 @@ export async function getHabitsAndLogsAction(
         .from('habits')
         .select('*')
         .eq('user_id', user.id)
-        .eq('archived', false)
         .order('sort_order', { ascending: true }),
       fetchActiveHabitLogs({
         supabase,

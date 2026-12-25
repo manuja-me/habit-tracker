@@ -24,6 +24,7 @@ interface DailyHabitsListProps {
   onFocusIndex?: (index: number) => void;
   onToggleHabit: (habitId: string, date: string, completed?: boolean, value?: number) => void;
   onEditHabit: (habit: Habit) => void;
+  onArchiveHabit: (habitId: string) => void;
   onDeleteHabit: (habitId: string) => void;
   onReorderHabits: (habits: Habit[]) => void;
   onOpenAddModal: (nature?: 'do' | 'dont') => void;
@@ -59,6 +60,7 @@ export function DailyHabitsList({
   onFocusIndex,
   onToggleHabit,
   onEditHabit,
+  onArchiveHabit,
   onDeleteHabit,
   onReorderHabits,
   onOpenAddModal,
@@ -308,6 +310,7 @@ export function DailyHabitsList({
               onMoveDown={handleMoveDown}
               onToggle={onToggleHabit}
               onEdit={onEditHabit}
+              onArchive={onArchiveHabit}
               onDelete={onDeleteHabit}
               onDragStart={handleDragStart}
               onDragOver={handleDragOver}

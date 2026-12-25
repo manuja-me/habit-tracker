@@ -167,6 +167,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     saveHabitLogsBatch,
     addHabit,
     updateHabit,
+    archiveHabit,
     deleteHabit,
     reorderHabits,
     loadHistoricalLogs,
@@ -577,6 +578,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
                   onFocusIndex={setFocusedIndex}
                   onToggleHabit={toggleHabit}
                   onEditHabit={handleEditHabit}
+                  onArchiveHabit={archiveHabit}
                   onDeleteHabit={deleteHabit}
                   onReorderHabits={reorderHabits}
                   onOpenAddModal={handleOpenAddModal}
@@ -671,6 +673,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
           isOpen={isHabitModalOpen}
           onClose={() => setIsHabitModalOpen(false)}
           onSave={handleSaveHabit}
+          onArchive={archiveHabit}
           editingHabit={editingHabit}
           initialNature={modalInitialNature}
           availableHabits={habits}
