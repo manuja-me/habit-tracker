@@ -3,8 +3,27 @@ import type { Habit, HabitLog, HabitStats, HeatmapDay } from '../types';
 import { getTodayDateString, getHabitCreatedDateString, isHabitDueOnDate } from './date';
 
 /**
+ * Checks if a habit was explicitly marked as skipped on a specific date.
+ * Future dates and dates before habit creation can never be skipped.
+ */
+export function isDaySkipped(
+  habit: Habit,
+  dateStr: string,
+  logs: Record<string, HabitLog>,
+  todayStr: string = getTodayDateString(),
+  createdDateStr?: string
+): boolean {
+  const createdStr = createdDateStr || getHabitCreatedDateString(habit, todayStr);
+  if (dateStr < createdStr || dateStr > todayStr) {
+    return false;
+  }
+  return logs[`${habit.id}_${dateStr}`]?.status === 'skipped';
+}
+
+/**
  * Checks if a habit was successful (clean/completed) on a specific date.
  * A habit can only be successful on or after its creation date and not in the future.
+ * Skipped days are neutral and never count as successful completions.
  * For 'do' habits: requires log?.completed === true.
  * For 'dont' (addiction/quit) habits: clean by default on/after creation date unless explicitly logged as a slip-up.
  */
@@ -28,6 +47,10 @@ export function isDaySuccessful(
   }
 
   const log = logs[`${habit.id}_${dateStr}`];
+  if (log?.status === 'skipped') {
+    return false;
+  }
+
   if (habit.nature === 'dont') {
     if (habit.type === 'number') {
       const val = log?.value ?? 0;
@@ -75,6 +98,10 @@ export function calculateHabitStats(habit: Habit, logs: Record<string, HabitLog>
     if (dStr < createdDateStr) break;
 
     if (!isHabitDueOnDate(habit, dStr, createdDateStr, date.getDay())) {
+      continue;
+    }
+
+    if (isDaySkipped(habit, dStr, logs, todayStr, createdDateStr)) {
       continue;
     }
 
@@ -148,8 +175,10 @@ export function generateHeatmapData(
     const dateStr = format(date, 'yyyy-MM-dd');
     const dayOfWeek = date.getDay();
 
-    const dueHabits = activeHabits.filter((h) =>
-      isHabitDueOnDate(h, dateStr, createdMap.get(h.id), dayOfWeek)
+    const dueHabits = activeHabits.filter(
+      (h) =>
+        isHabitDueOnDate(h, dateStr, createdMap.get(h.id), dayOfWeek) &&
+        !isDaySkipped(h, dateStr, logs, todayStr, createdMap.get(h.id))
     );
     const totalDue = dueHabits.length;
 

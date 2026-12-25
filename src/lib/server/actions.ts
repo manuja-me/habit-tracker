@@ -9,6 +9,7 @@ import type {
   HabitCategory,
   HabitFrequency,
   HabitLog,
+  HabitLogStatus,
   HabitType,
   Project,
   ProjectGroup,
@@ -48,6 +49,7 @@ interface DbLogRecord {
   date: string;
   completed: boolean;
   value: number;
+  status?: HabitLogStatus | null;
   created_at: string;
   updated_at: string;
 }
@@ -127,6 +129,7 @@ const VALID_HABIT_FREQUENCIES = new Set<HabitFrequency>([
   'weekends',
   'custom',
 ]);
+const VALID_LOG_STATUSES = new Set<HabitLogStatus>(['completed', 'incomplete', 'skipped']);
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
 const ICON_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -196,7 +199,7 @@ export async function getHabitsAndLogsAction(expectedUserId?: string): Promise<{
       readLogs((start, end) =>
         supabase
           .from('habit_logs')
-          .select('id, habit_id, date, completed, value, created_at, updated_at', {
+          .select('id, habit_id, date, completed, value, status, created_at, updated_at', {
             count: 'exact',
           })
           .eq('user_id', user.id)
@@ -286,12 +289,15 @@ export async function getHabitsAndLogsAction(expectedUserId?: string): Promise<{
 
     const mappedLogs: Record<string, HabitLog> = {};
     logsData.forEach((l) => {
+      const status: HabitLogStatus =
+        l.status === 'skipped' ? 'skipped' : l.completed ? 'completed' : 'incomplete';
       mappedLogs[`${l.habit_id}_${l.date}`] = {
         id: l.id,
         habit_id: l.habit_id,
         date: l.date,
-        completed: Boolean(l.completed),
-        value: Number(l.value) || 0,
+        completed: status === 'skipped' ? false : Boolean(l.completed),
+        value: status === 'skipped' ? 0 : Number(l.value) || 0,
+        status,
         created_at: l.created_at,
         updated_at: l.updated_at,
       };
@@ -501,6 +507,9 @@ export async function saveHabitLogAction(
     if (!Number.isFinite(log.value) || log.value < 0 || log.value > 1_000_000) {
       return { success: false, error: 'Invalid log value.' };
     }
+    if (log.status !== undefined && !VALID_LOG_STATUSES.has(log.status)) {
+      return { success: false, error: 'Invalid log status.' };
+    }
 
     const { data: parentHabit, error: parentError } = await supabase
       .from('habits')
@@ -513,13 +522,19 @@ export async function saveHabitLogAction(
       return { success: false, error: 'Habit not found.' };
     }
 
+    const resolvedStatus: HabitLogStatus =
+      log.status === 'skipped' ? 'skipped' : log.completed ? 'completed' : 'incomplete';
+    const resolvedCompleted = resolvedStatus === 'skipped' ? false : Boolean(log.completed);
+    const resolvedValue = resolvedStatus === 'skipped' ? 0 : log.value;
+
     const { error } = await supabase.from('habit_logs').upsert(
       {
         habit_id: log.habit_id,
         user_id: user.id,
         date: log.date,
-        completed: Boolean(log.completed),
-        value: log.value,
+        completed: resolvedCompleted,
+        value: resolvedValue,
+        status: resolvedStatus,
         updated_at: new Date().toISOString(),
       },
       { onConflict: 'habit_id,date' }

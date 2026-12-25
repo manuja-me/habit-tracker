@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import { Plus } from 'lucide-react';
-import { Habit, HabitLog } from '../lib/types';
+import { Habit, HabitLog, HabitLogStatus } from '../lib/types';
 import { calculateHabitStats } from '../lib/utils/streaks';
 import { MinimalHabitItem } from './MinimalHabitItem';
 
@@ -17,7 +17,13 @@ interface DailyHabitsListProps {
   statsMap: Record<string, ReturnType<typeof calculateHabitStats>>;
   selectedDate: string;
   safeFocusedIndex: number;
-  onToggleHabit: (habitId: string, date: string, completed?: boolean, value?: number) => void;
+  onToggleHabit: (
+    habitId: string,
+    date: string,
+    completed?: boolean,
+    value?: number,
+    status?: HabitLogStatus
+  ) => void;
   onEditHabit: (habit: Habit) => void;
   onDeleteHabit: (habitId: string) => void;
   onReorderHabits: (habits: Habit[]) => void;

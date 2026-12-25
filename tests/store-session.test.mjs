@@ -9,6 +9,9 @@ let writes = 0;
 let activeUserId = '11111111-1111-4111-8111-111111111111';
 let note = '';
 let rejectNote = true;
+let savedLog = null;
+let logWrites = 0;
+let rejectLog = false;
 const storage = new Map();
 
 globalThis.window = globalThis;
@@ -38,6 +41,13 @@ globalThis.writeTestNote = async (date, value, expectedUser) => {
   note = value;
   return { success: true };
 };
+globalThis.writeTestLog = async (log, expectedUser) => {
+  logWrites++;
+  assert.equal(expectedUser, activeUserId);
+  if (rejectLog) return { success: false, error: 'Log sync failed' };
+  savedLog = log;
+  return { success: true };
+};
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -49,7 +59,7 @@ registerHooks({
     }
     if (specifier === './server/actions') {
       return {
-        url: 'data:text/javascript,export const getHabitsAndLogsAction = globalThis.getTestHabits; export const saveHabitAction = () => {}, deleteHabitAction = () => {}, saveHabitLogAction = () => {}, reorderHabitsAction = () => {}, saveDayNoteAction = globalThis.writeTestNote;',
+        url: 'data:text/javascript,export const getHabitsAndLogsAction = globalThis.getTestHabits; export const saveHabitAction = () => {}, deleteHabitAction = () => {}, saveHabitLogAction = globalThis.writeTestLog, reorderHabitsAction = () => {}, saveDayNoteAction = globalThis.writeTestNote;',
         shortCircuit: true,
       };
     }
@@ -209,4 +219,83 @@ test('clearLocalUserData purges user-scoped vault keys when synced and preserves
   for (const key of vaultKeys) {
     assert.equal(storage.has(key), true, `expected ${key} to be preserved in local-only mode`);
   }
+});
+
+test('toggleHabit persists skipped logs optimistically, enforces date bounds, and retries failed cloud writes', async () => {
+  clearLocalUserData();
+  storage.clear();
+  reads = 0;
+  logWrites = 0;
+  savedLog = null;
+  rejectLog = true;
+
+  activeUserId = '44444444-4444-4444-8444-444444444444';
+  const user = {
+    id: activeUserId,
+    username: 'SkipTester',
+    email: 'skip@example.com',
+    avatarUrl: null,
+    provider: 'email',
+  };
+  const today = getTodayDateString();
+  const [y, m, d] = today.split('-').map(Number);
+  const tomorrowDate = new Date(y, m - 1, d + 1);
+  const tomorrow = `${tomorrowDate.getFullYear()}-${String(tomorrowDate.getMonth() + 1).padStart(2, '0')}-${String(tomorrowDate.getDate()).padStart(2, '0')}`;
+  const yesterdayDate = new Date(y, m - 1, d - 1);
+  const yesterday = `${yesterdayDate.getFullYear()}-${String(yesterdayDate.getMonth() + 1).padStart(2, '0')}-${String(yesterdayDate.getDate()).padStart(2, '0')}`;
+
+  const habit = {
+    id: '55555555-5555-4555-8555-555555555555',
+    title: 'Daily Walk',
+    category: 'fitness',
+    color: '#A83B24',
+    icon: 'Flame',
+    type: 'boolean',
+    nature: 'do',
+    target_value: 1,
+    frequency: 'daily',
+    archived: false,
+    order: 0,
+    created_at: today,
+  };
+
+  setCurrentUser(user);
+  receive({ data: { type: 'SYNC_STATE', userId: user.id, habits: [habit], logs: {} } });
+
+  // Future date and date before creation must be ignored when marking skipped
+  await useHabitStore().toggleHabit(habit.id, tomorrow, false, 0, 'skipped');
+  await useHabitStore().toggleHabit(habit.id, yesterday, false, 0, 'skipped');
+  assert.equal(useHabitStore().logs[`${habit.id}_${tomorrow}`], undefined);
+  assert.equal(useHabitStore().logs[`${habit.id}_${yesterday}`], undefined);
+
+  // Eligible date (today) saves optimistically to memory + localStorage and queues cloud write
+  await useHabitStore().toggleHabit(habit.id, today, false, 0, 'skipped');
+  const key = `${habit.id}_${today}`;
+  assert.equal(useHabitStore().logs[key]?.status, 'skipped');
+  assert.equal(useHabitStore().logs[key]?.completed, false);
+  assert.equal(useHabitStore().logs[key]?.value, 0);
+  const persisted = JSON.parse(storage.get(`zenith_logs_${user.id}`));
+  assert.equal(persisted[key]?.status, 'skipped');
+
+  // First sync attempt fails and keeps pending write queued
+  await useHabitStore().syncWithCloud();
+  assert.equal(useHabitStore().syncError, 'Log sync failed');
+  assert.equal(logWrites >= 1, true);
+
+  // Retry succeeds when cloud recovers
+  rejectLog = false;
+  const retrySync = useHabitStore().syncWithCloud();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(savedLog?.status, 'skipped');
+  assert.equal(savedLog?.completed, false);
+  finishSync({
+    success: true,
+    isConfigured: true,
+    user,
+    habits: [habit],
+    logs: { [key]: savedLog },
+  });
+  await retrySync;
+  assert.equal(useHabitStore().syncError, null);
+  assert.equal(useHabitStore().logs[key]?.status, 'skipped');
 });

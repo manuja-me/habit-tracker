@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useCallback, useSyncExternalStore } from 'react';
-import type { Habit, HabitLog } from './types';
+import type { Habit, HabitLog, HabitLogStatus } from './types';
 import {
   getHabitsAndLogsAction,
   saveHabitAction,
@@ -23,7 +23,7 @@ import {
   pruneExpiredDayNotes,
   loadLocalData,
 } from './utils/storage';
-import { isPlannerNoteExpired } from './utils/date';
+import { getHabitCreatedDateString, getTodayDateString, isPlannerNoteExpired } from './utils/date';
 
 export { generateId };
 
@@ -492,20 +492,33 @@ export function useHabitStore() {
     habitId: string,
     dateStr: string,
     completed?: boolean,
-    value?: number
+    value?: number,
+    status?: HabitLogStatus
   ) => {
     const habit = globalHabits.find((h) => h.id === habitId);
     if (!hasSession() || !habit) return;
+    const todayStr = getTodayDateString();
+    const createdDateStr = getHabitCreatedDateString(habit, todayStr);
+    if (status === 'skipped' && (dateStr > todayStr || dateStr < createdDateStr)) {
+      return;
+    }
+
     const key = `${habitId}_${dateStr}`;
     const currentLog = globalLogs[key];
-    const newCompleted = completed ?? !currentLog?.completed;
+    const isSkipped = status === 'skipped';
+    const newCompleted = isSkipped ? false : (completed ?? !currentLog?.completed);
+    const newStatus: HabitLogStatus = isSkipped
+      ? 'skipped'
+      : (status ?? (newCompleted ? 'completed' : 'incomplete'));
+    const newValue = isSkipped ? 0 : (value ?? (newCompleted ? habit.target_value || 1 : 0));
     const now = new Date().toISOString();
     const updatedLog: HabitLog = {
       id: currentLog?.id || generateId(),
       habit_id: habitId,
       date: dateStr,
       completed: newCompleted,
-      value: value ?? (newCompleted ? habit.target_value || 1 : 0),
+      value: newValue,
+      status: newStatus,
       created_at: currentLog?.created_at || now,
       updated_at: now,
     };

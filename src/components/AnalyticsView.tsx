@@ -11,7 +11,7 @@ import {
   GamificationProfile,
 } from '../lib/utils/gamification';
 import { getHabitIcon } from '../lib/utils/icons';
-import { calculateHabitStats, isDaySuccessful } from '../lib/utils/streaks';
+import { calculateHabitStats, isDaySkipped, isDaySuccessful } from '../lib/utils/streaks';
 import { Progress } from './ui/progress';
 
 interface AnalyticsViewProps {
@@ -116,9 +116,9 @@ export function AnalyticsView({ habits, logs, profile: propProfile }: AnalyticsV
       const dayIdx = getDay(d);
 
       activeHabits.forEach((h) => {
-        if (isHabitDueOnDate(h, dStr)) {
+        if (isHabitDueOnDate(h, dStr) && !isDaySkipped(h, dStr, logs, todayStr)) {
           dayTotals[dayIdx]++;
-          if (isDaySuccessful(h, dStr, logs)) {
+          if (isDaySuccessful(h, dStr, logs, todayStr)) {
             dayCounts[dayIdx]++;
           }
         }
@@ -133,7 +133,7 @@ export function AnalyticsView({ habits, logs, profile: propProfile }: AnalyticsV
       doneCount: dayCounts[idx],
       isToday: idx === todayIdx,
     }));
-  }, [activeHabits, logs]);
+  }, [activeHabits, logs, todayStr]);
 
   const categoryCounts = useMemo(() => {
     const counts: Record<string, number> = { all: profile.achievements.length };

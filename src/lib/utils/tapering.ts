@@ -61,10 +61,11 @@ export function calculateWeaningStatus(
     };
   }
 
-  // Find the date of the most recent slip-up
+  // Find the date of the most recent slip-up (skipped days never count as slips)
   const slipUpDates = Object.values(logs)
     .filter((l) => {
       if (l.habit_id !== habit.id) return false;
+      if (l.status === 'skipped') return false;
       if (l.completed === false) return true;
       if (habit.type === 'number' && (habit.target_value ?? 0) > 0) {
         return (l.value ?? 0) > (habit.target_value ?? 0);
@@ -78,11 +79,27 @@ export function calculateWeaningStatus(
   const lastSlipUpDateStr = slipUpDates.length > 0 ? slipUpDates[slipUpDates.length - 1] : null;
 
   const createdStr = getHabitCreatedDateString(habit, todayStr);
+  const baseDateStr = lastSlipUpDateStr || createdStr;
+  const skippedDaysCount = new Set(
+    Object.values(logs)
+      .filter(
+        (l) =>
+          l.habit_id === habit.id &&
+          l.status === 'skipped' &&
+          l.date > baseDateStr &&
+          l.date <= todayStr
+      )
+      .map((l) => l.date)
+  ).size;
+
   let daysClean = 0;
   if (!lastSlipUpDateStr) {
-    // No slip-ups logged yet: count days since habit creation
+    // No slip-ups logged yet: count non-skipped days since habit creation
     try {
-      daysClean = Math.max(0, differenceInCalendarDays(parseISO(todayStr), parseISO(createdStr)));
+      daysClean = Math.max(
+        0,
+        differenceInCalendarDays(parseISO(todayStr), parseISO(createdStr)) - skippedDaysCount
+      );
     } catch {
       daysClean = 1;
     }
@@ -90,7 +107,7 @@ export function calculateWeaningStatus(
     try {
       daysClean = Math.max(
         0,
-        differenceInCalendarDays(parseISO(todayStr), parseISO(lastSlipUpDateStr))
+        differenceInCalendarDays(parseISO(todayStr), parseISO(lastSlipUpDateStr)) - skippedDaysCount
       );
     } catch {
       daysClean = 0;
@@ -128,7 +145,7 @@ export function calculateWeaningStatus(
     : createdStr
       ? parseISO(createdStr)
       : parseISO(todayStr);
-  const targetDate = format(addDays(baseDate, targetDaysClean), 'yyyy-MM-dd');
+  const targetDate = format(addDays(baseDate, targetDaysClean + skippedDaysCount), 'yyyy-MM-dd');
 
   let statusMessage = '';
   if (isGoalReached) {

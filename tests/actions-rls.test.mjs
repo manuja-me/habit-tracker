@@ -98,10 +98,20 @@ test('actions.ts validates UUIDs, numeric bounds, cross-row ownership, and suppr
   const saveLog = extractExportedFunction(actionsSource, 'saveHabitLogAction');
   assert.ok(saveLog.includes('isValidUuid(log.habit_id)'));
   assert.match(saveLog, /log\.value\s*<\s*0\s*\|\|\s*log\.value\s*>\s*1_000_000/);
+  assert.ok(saveLog.includes('VALID_LOG_STATUSES.has(log.status)'));
+  assert.ok(saveLog.includes('status: resolvedStatus'));
   assert.match(
     saveLog,
     /\.from\('habits'\)[\s\S]*?\.eq\('id',\s*log\.habit_id\)[\s\S]*?\.eq\('user_id',\s*user\.id\)/,
     'saveHabitLogAction must verify parent habit belongs to user.id'
+  );
+
+  const getHabitsAndLogs = extractExportedFunction(actionsSource, 'getHabitsAndLogsAction');
+  assert.ok(
+    getHabitsAndLogs.includes(
+      "select('id, habit_id, date, completed, value, status, created_at, updated_at'"
+    ),
+    'getHabitsAndLogsAction must select status column from habit_logs'
   );
 
   const reorder = extractExportedFunction(actionsSource, 'reorderHabitsAction');

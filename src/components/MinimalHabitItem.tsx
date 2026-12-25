@@ -11,15 +11,19 @@ import {
   GripVertical,
   ShieldCheck,
   ShieldAlert,
+  SkipForward,
   Wind,
 } from 'lucide-react';
-import { Habit, HabitLog, HabitStats } from '../lib/types';
+import { Habit, HabitLog, HabitLogStatus, HabitStats } from '../lib/types';
+import { getHabitCreatedDateString, getTodayDateString } from '../lib/utils/date';
 import { AVAILABLE_ICONS } from '../lib/utils/icons';
 import {
   getHabitStep,
   getSteppedLog,
   getToggledLog,
   isHabitChecked,
+  isHabitSkipped,
+  isHabitSlipped,
 } from '../lib/utils/habit-input';
 import { calculateWeaningStatus } from '../lib/utils/tapering';
 import { Progress } from './ui/progress';
@@ -39,7 +43,13 @@ interface MinimalHabitItemProps {
   dateStr: string;
   isFocused?: boolean;
   isDraggable?: boolean;
-  onToggle: (habitId: string, dateStr: string, completed?: boolean, value?: number) => void;
+  onToggle: (
+    habitId: string,
+    dateStr: string,
+    completed?: boolean,
+    value?: number,
+    status?: HabitLogStatus
+  ) => void;
   onEdit: (habit: Habit) => void;
   onDelete: (habitId: string) => void;
   onDragStart?: (e: React.DragEvent<HTMLDivElement>) => void;
@@ -70,8 +80,12 @@ export function MinimalHabitItem({
   const [numericDraft, setNumericDraft] = useState<string | null>(null);
 
   const isDont = habit.nature === 'dont';
+  const todayStr = getTodayDateString();
+  const createdDateStr = getHabitCreatedDateString(habit, todayStr);
+  const canSkipDate = dateStr >= createdDateStr && dateStr <= todayStr;
+  const isSkipped = isHabitSkipped(log);
   const isCompleted = isHabitChecked(habit, log);
-  const isSlippedUp = isDont && !isCompleted;
+  const isSlippedUp = isHabitSlipped(habit, log);
 
   const replacementHabit =
     isDont && habit.replacement_habit_id
@@ -89,7 +103,22 @@ export function MinimalHabitItem({
     e.stopPropagation();
     setNumericDraft(null);
     const { completed, value } = getToggledLog(habit, log);
-    onToggle(habit.id, dateStr, completed, value);
+    onToggle(habit.id, dateStr, completed, value, completed ? 'completed' : 'incomplete');
+  };
+
+  const handleSkipClick = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!canSkipDate) return;
+    setNumericDraft(null);
+    if (isSkipped) {
+      if (isDont) {
+        onToggle(habit.id, dateStr, true, 0, 'completed');
+      } else {
+        onToggle(habit.id, dateStr, false, 0, 'incomplete');
+      }
+      return;
+    }
+    onToggle(habit.id, dateStr, false, 0, 'skipped');
   };
 
   const handleIncrement = (e: React.MouseEvent, amount: number) => {
@@ -153,9 +182,11 @@ export function MinimalHabitItem({
       className={`group relative px-2.5 sm:px-3.5 py-2.5 sm:py-3 transition-colors ${
         isFocused
           ? 'bg-subtle/55 shadow-[inset_3px_0_0_var(--accent)]'
-          : isSlippedUp
-            ? 'bg-destructive-soft/55 hover:bg-destructive-soft/75'
-            : 'hover:bg-subtle/35'
+          : isSkipped
+            ? 'bg-subtle/35 hover:bg-subtle/50'
+            : isSlippedUp
+              ? 'bg-destructive-soft/55 hover:bg-destructive-soft/75'
+              : 'hover:bg-subtle/35'
       }`}
     >
       {/* Main Ledger Row */}
@@ -178,28 +209,36 @@ export function MinimalHabitItem({
             onClick={handleToggleClick}
             aria-pressed={isCompleted}
             aria-label={
-              isDont
-                ? isSlippedUp
-                  ? `${habit.title}: slipped today. Mark as clean`
-                  : `${habit.title}: clean today. Mark as slipped`
-                : isCompleted
-                  ? `Mark ${habit.title} incomplete`
-                  : `Mark ${habit.title} complete`
+              isSkipped
+                ? isDont
+                  ? `${habit.title}: skipped. Mark as clean`
+                  : `${habit.title}: skipped. Mark complete`
+                : isDont
+                  ? isSlippedUp
+                    ? `${habit.title}: slipped today. Mark as clean`
+                    : `${habit.title}: clean today. Mark as slipped`
+                  : isCompleted
+                    ? `Mark ${habit.title} incomplete`
+                    : `Mark ${habit.title} complete`
             }
             className="flex-shrink-0 w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-[8px] hover:bg-subtle/60 transition-colors touch-manipulation"
           >
             <span
               className={`w-6 h-6 rounded-[6px] flex items-center justify-center border transition-colors ${
-                isDont
-                  ? isSlippedUp
-                    ? 'bg-destructive border-[var(--destructive)] text-[var(--destructive-fg)]'
-                    : 'bg-positive border-[var(--positive)] text-[var(--positive-fg)]'
-                  : isCompleted
-                    ? 'bg-positive border-[var(--positive)] text-[var(--positive-fg)]'
-                    : 'bg-input border-strong hover:border-accent'
+                isSkipped
+                  ? 'bg-subtle border-dashed border-strong text-sub'
+                  : isDont
+                    ? isSlippedUp
+                      ? 'bg-destructive border-[var(--destructive)] text-[var(--destructive-fg)]'
+                      : 'bg-positive border-[var(--positive)] text-[var(--positive-fg)]'
+                    : isCompleted
+                      ? 'bg-positive border-[var(--positive)] text-[var(--positive-fg)]'
+                      : 'bg-input border-strong hover:border-accent'
               }`}
             >
-              {isDont ? (
+              {isSkipped ? (
+                <SkipForward className="w-3.5 h-3.5" aria-hidden="true" />
+              ) : isDont ? (
                 isSlippedUp ? (
                   <ShieldAlert className="w-3.5 h-3.5" aria-hidden="true" />
                 ) : (
@@ -226,19 +265,28 @@ export function MinimalHabitItem({
                 type="button"
                 onClick={handleToggleClick}
                 className={`text-left text-[15px] font-sans font-medium leading-snug break-words transition-colors ${
-                  isDont
-                    ? isSlippedUp
-                      ? 'text-destructive line-through decoration-[var(--destructive)]/60'
-                      : 'text-main'
-                    : isCompleted
-                      ? 'text-sub line-through decoration-[var(--border-strong)]'
-                      : 'text-main'
+                  isSkipped
+                    ? 'text-sub'
+                    : isDont
+                      ? isSlippedUp
+                        ? 'text-destructive line-through decoration-[var(--destructive)]/60'
+                        : 'text-main'
+                      : isCompleted
+                        ? 'text-sub line-through decoration-[var(--border-strong)]'
+                        : 'text-main'
                 }`}
               >
                 {habit.title}
               </button>
 
-              {isDont && (
+              {isSkipped && (
+                <span className="inline-flex items-center gap-1 rounded-[4px] border border-dashed border-strong bg-subtle px-1.5 py-0.5 text-xs font-medium text-sub">
+                  <SkipForward className="w-3 h-3" aria-hidden="true" />
+                  <span>Skipped</span>
+                </span>
+              )}
+
+              {isDont && !isSkipped && (
                 <span
                   className={`inline-flex items-center rounded-[4px] px-1.5 py-0.5 text-xs font-medium ${
                     isSlippedUp
@@ -297,6 +345,32 @@ export function MinimalHabitItem({
             </div>
           ) : (
             <>
+              <button
+                type="button"
+                disabled={!canSkipDate}
+                onClick={handleSkipClick}
+                aria-pressed={isSkipped}
+                aria-label={
+                  isSkipped
+                    ? `Clear skipped status for ${habit.title}`
+                    : `Skip ${habit.title} for ${dateStr}`
+                }
+                title={
+                  !canSkipDate
+                    ? 'Only due dates on or before today can be skipped'
+                    : isSkipped
+                      ? 'Clear skipped status'
+                      : 'Skip day (preserves streak)'
+                }
+                className={`h-10 min-w-[40px] min-h-[40px] px-2.5 flex items-center justify-center gap-1.5 rounded-[8px] border text-xs font-medium transition-colors touch-manipulation disabled:opacity-40 ${
+                  isSkipped
+                    ? 'bg-subtle border-dashed border-strong text-main hover:border-accent'
+                    : 'border-transparent text-muted hover:text-main hover:bg-subtle hover:border-main'
+                }`}
+              >
+                <SkipForward className="w-3.5 h-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">{isSkipped ? 'Skipped' : 'Skip'}</span>
+              </button>
               <button
                 type="button"
                 onClick={() => onEdit(habit)}
