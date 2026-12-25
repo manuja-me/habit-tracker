@@ -1,7 +1,7 @@
 'use server';
 
 import { headers } from 'next/headers';
-import type { SupabaseClient, User } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { createServerSupabaseClient } from '../supabase/server';
 import {
   isValidEmail,
@@ -10,55 +10,16 @@ import {
   validateDisplayName,
   validatePassword,
 } from '../auth/validation';
+import { mapAuthUser, type AppUser, type ProfileRow } from './habit-data';
 
-export interface AppUser {
-  id: string;
-  email: string;
-  displayName: string;
-  avatarUrl: string | null;
-  provider: string;
-}
+export type { AppUser };
 
 const HOST_HEADER_RE = /^[a-zA-Z0-9.-]+(:\d+)?$/;
 const LOOPBACK_HOST_RE = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
 
-function mapAuthUser(
-  authUser: User,
-  profile?: { display_name?: string | null; avatar_url?: string | null } | null
-): AppUser {
-  const meta = (authUser.user_metadata ?? {}) as Record<string, unknown>;
-  const metaDisplayName =
-    typeof meta.display_name === 'string' && meta.display_name.trim()
-      ? meta.display_name.trim()
-      : typeof meta.full_name === 'string' && meta.full_name.trim()
-        ? meta.full_name.trim()
-        : typeof meta.name === 'string' && meta.name.trim()
-          ? meta.name.trim()
-          : '';
-  const email = authUser.email ?? '';
-  const emailPrefix = email.includes('@') ? email.split('@', 1)[0] : '';
-  const profileName = profile?.display_name?.trim() || '';
-  const displayName = profileName || metaDisplayName || emailPrefix || 'User';
-
-  const metaAvatar =
-    typeof meta.avatar_url === 'string'
-      ? meta.avatar_url
-      : typeof meta.picture === 'string'
-        ? meta.picture
-        : null;
-  const avatarUrl = safeAvatarUrl(profile?.avatar_url ?? metaAvatar);
-
-  const appMeta = (authUser.app_metadata ?? {}) as Record<string, unknown>;
-  const provider =
-    typeof appMeta.provider === 'string' && appMeta.provider.trim() ? appMeta.provider : 'email';
-
-  return {
-    id: authUser.id,
-    email,
-    displayName,
-    avatarUrl,
-    provider,
-  };
+// Ensure avatar URLs are always validated via safeAvatarUrl
+function withSafeAvatar(user: AppUser): AppUser {
+  return { ...user, avatarUrl: safeAvatarUrl(user.avatarUrl) };
 }
 
 async function getAppOrigin(): Promise<string | null> {
@@ -118,13 +79,17 @@ export async function getCurrentUserAction(): Promise<AppUser | null> {
       profile = profileRow;
     }
 
-    return mapAuthUser(authUser, profile);
+    return withSafeAvatar(mapAuthUser(authUser, profile));
   } catch {
     return null;
   }
 }
 
-export async function requireAuth(): Promise<{ supabase: SupabaseClient; user: AppUser }> {
+export async function requireAuth(options?: { includeProfile?: boolean }): Promise<{
+  supabase: SupabaseClient;
+  user: AppUser;
+  profile: ProfileRow | null;
+}> {
   const supabase = await createServerSupabaseClient();
   if (!supabase) {
     throw new Error('Unauthorized: Valid session required.');
@@ -138,15 +103,22 @@ export async function requireAuth(): Promise<{ supabase: SupabaseClient; user: A
     throw new Error('Unauthorized: Valid session required.');
   }
 
-  const { data: profileRow } = await supabase
-    .from('profiles')
-    .select('display_name, avatar_url')
-    .eq('id', authUser.id)
-    .maybeSingle();
+  let profileRow: ProfileRow | null = null;
+  if (options?.includeProfile) {
+    const { data } = await supabase
+      .from('profiles')
+      .select('display_name, avatar_url, last_seen_at, updated_at')
+      .eq('id', authUser.id)
+      .maybeSingle();
+    profileRow = (data as ProfileRow | null) ?? null;
+  }
+
+  const profile = profileRow;
 
   return {
     supabase,
-    user: mapAuthUser(authUser, profileRow),
+    user: withSafeAvatar(mapAuthUser(authUser, profile)),
+    profile,
   };
 }
 
@@ -326,7 +298,7 @@ export async function updateProfileAction(
       return { success: false, error: nameCheck.error };
     }
 
-    const { supabase, user } = await requireAuth();
+    const { supabase, user } = await requireAuth({ includeProfile: true });
     const cleanName = displayName.trim();
 
     const { error: profileError } = await supabase
