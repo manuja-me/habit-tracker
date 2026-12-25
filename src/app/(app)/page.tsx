@@ -8,39 +8,39 @@ import {
   clearLocalUserData,
   loadLocalDataFromStorage,
   setCurrentUser,
-} from '../lib/store';
-import { Habit } from '../lib/types';
-import { calculateHabitStats, isDaySuccessful } from '../lib/utils/streaks';
-import { getTodayDateString, isHabitDueOnDate } from '../lib/utils/date';
-import { calculateGamificationProfile } from '../lib/utils/gamification';
-import { getCurrentUserAction, signOutAction, type AppUser } from '../lib/server/auth';
-import { createBrowserSupabaseClient } from '../lib/supabase/client';
-import { useAppShortcuts } from '../lib/hooks/useAppShortcuts';
-import { useGamificationFeedback } from '../lib/hooks/useGamificationFeedback';
+} from '@/lib/store';
+import { Habit } from '@/lib/types';
+import { calculateHabitStats, isDaySuccessful } from '@/lib/utils/streaks';
+import { getTodayDateString, isHabitDueOnDate } from '@/lib/utils/date';
+import { calculateGamificationProfile } from '@/lib/utils/gamification';
+import { getCurrentUserAction, signOutAction, type AppUser } from '@/lib/server/auth';
+import { createBrowserSupabaseClient } from '@/lib/supabase/client';
+import { useAppShortcuts } from '@/lib/hooks/useAppShortcuts';
+import { useGamificationFeedback } from '@/lib/hooks/useGamificationFeedback';
 
-import { Header } from '../components/Header';
-import { ViewTabs, ActiveTab } from '../components/ViewTabs';
-import { DailyHabitsList } from '../components/DailyHabitsList';
-import { WeeklyGrid } from '../components/WeeklyGrid';
-import { MinimalHeatmap } from '../components/MinimalHeatmap';
-import { AnalyticsView } from '../components/AnalyticsView';
-import { DailyPlanner } from '../components/DailyPlanner';
-import { ProjectsView } from '../components/ProjectsView';
-import { HabitModal, HabitFormData } from '../components/HabitModal';
-import { SettingsModal } from '../components/SettingsModal';
-import { ShortcutsModal } from '../components/ShortcutsModal';
-import { ShareStreakModal } from '../components/ShareStreakModal';
-import { NotificationModal } from '../components/NotificationModal';
-import { AbsenceCatchUpModal } from '../components/AbsenceCatchUpModal';
-import { LoadingScreen } from '../components/LoadingScreen';
-import { AppFooter } from '../components/AppFooter';
+import { Header } from '@/components/Header';
+import { ViewTabs, ActiveTab } from '@/components/ViewTabs';
+import { DailyHabitsList } from '@/components/DailyHabitsList';
+import { WeeklyGrid } from '@/components/WeeklyGrid';
+import { MinimalHeatmap } from '@/components/MinimalHeatmap';
+import { AnalyticsView } from '@/components/AnalyticsView';
+import { DailyPlanner } from '@/components/DailyPlanner';
+import { ProjectsView } from '@/components/ProjectsView';
+import { HabitModal, HabitFormData } from '@/components/HabitModal';
+import { SettingsModal } from '@/components/SettingsModal';
+import { ShortcutsModal } from '@/components/ShortcutsModal';
+import { ShareStreakModal } from '@/components/ShareStreakModal';
+import { NotificationModal } from '@/components/NotificationModal';
+import { AbsenceCatchUpModal } from '@/components/AbsenceCatchUpModal';
+import { LoadingScreen } from '@/components/LoadingScreen';
+import { AppFooter } from '@/components/AppFooter';
 import {
   checkInactivity,
   recordCurrentVisit,
   AbsenceDetectionResult,
   LAST_VISIT_STORAGE_KEY,
   LAST_ACKNOWLEDGED_ABSENCE_KEY,
-} from '../lib/utils/presence';
+} from '@/lib/utils/presence';
 
 const VALID_TABS: readonly ActiveTab[] = [
   'today',

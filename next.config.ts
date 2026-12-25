@@ -1,5 +1,14 @@
 import type { NextConfig } from 'next';
 
+const STATIC_ICON_PATHS = [
+  '/favicon.ico',
+  '/favicon.svg',
+  '/icon.png',
+  '/icon-192.png',
+  '/icon-512.png',
+  '/apple-icon.png',
+] as const;
+
 const nextConfig: NextConfig = {
   async headers() {
     return [
@@ -25,6 +34,24 @@ const nextConfig: NextConfig = {
           {
             key: 'Permissions-Policy',
             value: 'camera=(), microphone=(), geolocation=(), browsing-topics=()',
+          },
+        ],
+      },
+      ...STATIC_ICON_PATHS.map((source) => ({
+        source,
+        headers: [
+          {
+            key: 'Cache-Control',
+            value: 'public, max-age=31536000, immutable',
+          },
+        ],
+      })),
+      {
+        source: '/manifest.webmanifest',
+        headers: [
+          {
+            key: 'Cache-Control',
+            value: 'public, max-age=86400, stale-while-revalidate=604800',
           },
         ],
       },
