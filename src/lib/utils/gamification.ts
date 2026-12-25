@@ -1,7 +1,7 @@
 import { subDays, format, parseISO, differenceInCalendarDays } from 'date-fns';
 import type { Habit, HabitLog, HabitStats } from '../types';
 import { getTodayDateString, getHabitCreatedDateString, isHabitDueOnDate } from './date';
-import { isDaySuccessful, calculateHabitStats, isWeeklyHabitSatisfiedForWeek } from './streaks';
+import { isDaySuccessful, calculateHabitStats } from './streaks';
 
 /* ==========================================================================
    1. PRESTIGE TIERS & LEVEL FORMULA
@@ -140,189 +140,7 @@ export function calculateLevelFromXp(totalXp: number): {
 }
 
 /* ==========================================================================
-   2. DAILY QUESTS
-   ========================================================================== */
-
-export interface DailyQuest {
-  id: string;
-  title: string;
-  description: string;
-  xpReward: number;
-  completed: boolean;
-  currentProgress: number;
-  targetProgress: number;
-}
-
-function hashDateString(str: string): number {
-  let hash = 0;
-  for (let i = 0; i < str.length; i++) {
-    hash = (hash << 5) - hash + str.charCodeAt(i);
-    hash |= 0;
-  }
-  return Math.abs(hash);
-}
-
-export function generateDailyQuests(
-  habits: Habit[],
-  logs: Record<string, HabitLog>,
-  dateStr: string = getTodayDateString()
-): DailyQuest[] {
-  const todayStr = getTodayDateString();
-  const effectiveTodayStr = dateStr > todayStr ? dateStr : todayStr;
-  const dueHabits = habits.filter((h) => {
-    if (h.archived || !isHabitDueOnDate(h, dateStr)) return false;
-    if (
-      isWeeklyHabitSatisfiedForWeek(h, dateStr, logs, effectiveTodayStr) &&
-      !isDaySuccessful(h, dateStr, logs, effectiveTodayStr)
-    ) {
-      return false;
-    }
-    return true;
-  });
-  const completedDue = dueHabits.filter((h) =>
-    isDaySuccessful(h, dateStr, logs, effectiveTodayStr)
-  );
-  const dontHabits = dueHabits.filter((h) => h.nature === 'dont');
-  const cleanDontCount = dontHabits.filter((h) =>
-    isDaySuccessful(h, dateStr, logs, effectiveTodayStr)
-  ).length;
-  const numberHabits = dueHabits.filter((h) => h.type === 'number');
-
-  const totalDue = dueHabits.length;
-  const totalCompleted = completedDue.length;
-
-  if (totalDue === 0) {
-    return [
-      {
-        id: `quest-${dateStr}-1`,
-        title: 'Calm Sanctuary',
-        description: 'No habits scheduled for today. Rest and recharge.',
-        xpReward: 0,
-        completed: true,
-        currentProgress: 1,
-        targetProgress: 1,
-      },
-      {
-        id: `quest-${dateStr}-2`,
-        title: 'Plan Ahead',
-        description: 'Review your upcoming habits in the planner.',
-        xpReward: 0,
-        completed: true,
-        currentProgress: 1,
-        targetProgress: 1,
-      },
-      {
-        id: `quest-${dateStr}-3`,
-        title: 'Preserve Focus',
-        description: 'Zero pending tasks. Discipline intact.',
-        xpReward: 0,
-        completed: true,
-        currentProgress: 1,
-        targetProgress: 1,
-      },
-    ];
-  }
-
-  const quests: DailyQuest[] = [];
-
-  // Action habits are habits that require an active check-in ('do' habits or 'number' habits)
-  const actionHabits = dueHabits.filter((h) => h.nature !== 'dont');
-  const completedActionHabits = actionHabits.filter((h) => isDaySuccessful(h, dateStr, logs));
-  const hasFirstStep =
-    actionHabits.length > 0 ? completedActionHabits.length >= 1 : cleanDontCount >= 1;
-
-  // Quest 1: Early Vanguard (First check-in)
-  quests.push({
-    id: `quest-${dateStr}-vanguard`,
-    title: 'First Step',
-    description:
-      actionHabits.length > 0
-        ? 'Complete at least 1 habit scheduled for today'
-        : 'Maintain your clean streak today',
-    xpReward: 20,
-    completed: hasFirstStep,
-    currentProgress: hasFirstStep ? 1 : 0,
-    targetProgress: 1,
-  });
-
-  // Quest 2: Contextual middle quest
-  if (dontHabits.length > 0) {
-    quests.push({
-      id: `quest-${dateStr}-ironwill`,
-      title: 'Iron Will',
-      description: `Keep all ${dontHabits.length} clean/quit habit${dontHabits.length > 1 ? 's' : ''} unbroken today`,
-      xpReward: 35,
-      completed: cleanDontCount === dontHabits.length,
-      currentProgress: cleanDontCount,
-      targetProgress: dontHabits.length,
-    });
-  } else if (numberHabits.length > 0) {
-    const numCompleted = numberHabits.filter((h) => isDaySuccessful(h, dateStr, logs)).length;
-    quests.push({
-      id: `quest-${dateStr}-metric`,
-      title: 'Target Locked',
-      description: 'Hit the goal on at least 1 measurable number habit',
-      xpReward: 30,
-      completed: numCompleted >= 1,
-      currentProgress: Math.min(1, numCompleted),
-      targetProgress: 1,
-    });
-  } else if (totalDue >= 2) {
-    const useFocus = hashDateString(dateStr) % 2 === 1;
-    if (useFocus) {
-      const focusIndex = hashDateString(dateStr) % totalDue;
-      const targetHabit = dueHabits[focusIndex];
-      const isTargetDone = isDaySuccessful(targetHabit, dateStr, logs);
-      quests.push({
-        id: `quest-${dateStr}-focus`,
-        title: 'Priority Objective',
-        description: `Complete "${targetHabit.title}" today`,
-        xpReward: 35,
-        completed: isTargetDone,
-        currentProgress: isTargetDone ? 1 : 0,
-        targetProgress: 1,
-      });
-    } else {
-      const halfTarget = Math.ceil(totalDue / 2);
-      quests.push({
-        id: `quest-${dateStr}-halfway`,
-        title: 'Momentum Builder',
-        description: `Complete at least ${halfTarget} of ${totalDue} habits today`,
-        xpReward: 30,
-        completed: totalCompleted >= halfTarget,
-        currentProgress: Math.min(halfTarget, totalCompleted),
-        targetProgress: halfTarget,
-      });
-    }
-  } else {
-    // Single habit due: focus quest
-    quests.push({
-      id: `quest-${dateStr}-focus`,
-      title: 'Singular Focus',
-      description: `Complete "${dueHabits[0].title}"`,
-      xpReward: 25,
-      completed: totalCompleted === 1,
-      currentProgress: totalCompleted,
-      targetProgress: 1,
-    });
-  }
-
-  // Quest 3: Flawless Execution (100% daily completion)
-  quests.push({
-    id: `quest-${dateStr}-flawless`,
-    title: 'Flawless Execution',
-    description: `Achieve 100% completion across all ${totalDue} scheduled habit${totalDue > 1 ? 's' : ''}`,
-    xpReward: 50,
-    completed: totalCompleted === totalDue && totalDue > 0,
-    currentProgress: totalCompleted,
-    targetProgress: totalDue,
-  });
-
-  return quests;
-}
-
-/* ==========================================================================
-   3. 24-ACHIEVEMENT CODEX
+   2. 24-ACHIEVEMENT CODEX
    ========================================================================== */
 
 export type AchievementCategory = 'flame' | 'forge' | 'stoic' | 'alchemist' | 'phoenix';
@@ -661,7 +479,7 @@ export function calculateAchievements(context: AchievementContext): Achievement[
 }
 
 /* ==========================================================================
-   4. DISCIPLINE RATING (0 - 1000, Grades D to SSS)
+   3. DISCIPLINE RATING (0 - 1000, Grades D to SSS)
    ========================================================================== */
 
 export type DisciplineGrade = 'SSS' | 'SS' | 'S' | 'A' | 'B' | 'C' | 'D';
@@ -669,7 +487,6 @@ export type DisciplineGrade = 'SSS' | 'SS' | 'S' | 'A' | 'B' | 'C' | 'D';
 export interface DisciplineRating {
   totalScore: number;
   grade: DisciplineGrade;
-  gradeColor: string;
   consistency: number; // 0 - 400
   momentum: number; // 0 - 300
   resilience: number; // 0 - 150
@@ -695,7 +512,6 @@ export function calculateDisciplineRating({
     return {
       totalScore: 0,
       grade: 'D',
-      gradeColor: '#94A3B8',
       consistency: 0,
       momentum: 0,
       resilience: 0,
@@ -728,35 +544,26 @@ export function calculateDisciplineRating({
   const totalScore = Math.min(1000, Math.max(0, consistency + momentum + resilience + balance));
 
   let grade: DisciplineGrade = 'D';
-  let gradeColor = '#94A3B8';
 
   if (totalScore >= 950) {
     grade = 'SSS';
-    gradeColor = '#A855F7'; // Purple
   } else if (totalScore >= 900) {
     grade = 'SS';
-    gradeColor = '#FF3B30'; // Zenith Crimson
   } else if (totalScore >= 800) {
     grade = 'S';
-    gradeColor = '#F97316'; // Orange
   } else if (totalScore >= 700) {
     grade = 'A';
-    gradeColor = '#EAB308'; // Gold/Yellow
   } else if (totalScore >= 550) {
     grade = 'B';
-    gradeColor = '#22C55E'; // Emerald Green
   } else if (totalScore >= 400) {
     grade = 'C';
-    gradeColor = '#38BDF8'; // Sky Blue
   } else {
     grade = 'D';
-    gradeColor = '#94A3B8'; // Slate
   }
 
   return {
     totalScore,
     grade,
-    gradeColor,
     consistency,
     momentum,
     resilience,
@@ -765,7 +572,7 @@ export function calculateDisciplineRating({
 }
 
 /* ==========================================================================
-   5. COMPLETE GAMIFICATION PROFILE & CHRONOLOGICAL FORWARD SWEEP
+   4. COMPLETE GAMIFICATION PROFILE & CHRONOLOGICAL FORWARD SWEEP
    ========================================================================== */
 
 export interface GamificationProfile {
@@ -775,9 +582,7 @@ export interface GamificationProfile {
   nextLevelXp: number;
   progressPercent: number;
   tier: PrestigeTier;
-  comboMultiplier: number;
   discipline: DisciplineRating;
-  dailyQuests: DailyQuest[];
   achievements: Achievement[];
   stats: {
     totalCompletions: number;
@@ -918,19 +723,12 @@ export function calculateGamificationProfile(
     }
   }
 
-  // Active combo multiplier for today
   const effectiveActiveStreak = Math.max(activeStreak, runningDailyStreak);
-  const activeMultiplier = Number(
-    Math.min(2.0, 1.0 + Math.floor(effectiveActiveStreak / 7) * 0.1).toFixed(1)
-  );
 
-  // 3. Quests for reference date
-  const dailyQuests = generateDailyQuests(habits, logs, referenceDateStr);
-
-  // 4. Calculate Level & Prestige Tier
+  // 3. Calculate Level & Prestige Tier
   const levelInfo = calculateLevelFromXp(accumulatedXp);
 
-  // 5. Calculate Discipline Rating
+  // 4. Calculate Discipline Rating
   const discipline = calculateDisciplineRating({
     avg30DayRate,
     activeStreak: effectiveActiveStreak,
@@ -940,7 +738,7 @@ export function calculateGamificationProfile(
     totalHabits: activeHabits.length,
   });
 
-  // 6. Calculate 24-Achievement Codex
+  // 5. Calculate 24-Achievement Codex
   const achievements = calculateAchievements({
     bestStreak,
     totalCompletions,
@@ -956,9 +754,7 @@ export function calculateGamificationProfile(
     nextLevelXp: levelInfo.nextLevelXp,
     progressPercent: levelInfo.progressPercent,
     tier: levelInfo.tier,
-    comboMultiplier: activeMultiplier,
     discipline,
-    dailyQuests,
     achievements,
     stats: {
       totalCompletions,

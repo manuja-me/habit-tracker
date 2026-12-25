@@ -38,8 +38,7 @@ const {
   isWeeklyHabitSatisfiedForWeek,
 } = await import('../src/lib/utils/streaks.ts');
 const { calculateWeaningStatus } = await import('../src/lib/utils/tapering.ts');
-const { calculateGamificationProfile, generateDailyQuests } =
-  await import('../src/lib/utils/gamification.ts');
+const { calculateGamificationProfile } = await import('../src/lib/utils/gamification.ts');
 const { getHabitsStorageKey, getLogsStorageKey, getDayNotesStorageKey, pruneExpiredDayNotes } =
   await import('../src/lib/utils/storage.ts');
 
@@ -225,7 +224,25 @@ test('Gamification: calculateGamificationProfile produces identical results with
   const profileCached = calculateGamificationProfile([habit], logs, d0, statsMap);
 
   assert.deepEqual(profileCached, profileDirect);
-  assert.ok(profileCached.totalXp > 0);
+  assert.equal(profileCached.totalXp, 130);
+  assert.equal(profileCached.level, 1);
+  assert.equal(profileCached.currentLevelXp, 130);
+  assert.equal(profileCached.nextLevelXp, 150);
+  assert.equal(profileCached.progressPercent, 86);
+  assert.equal(profileCached.tier.id, 'novice');
+  assert.equal(profileCached.discipline.totalScore, 660);
+  assert.equal(profileCached.discipline.grade, 'B');
+  assert.equal(profileCached.achievements.length, 24);
+  assert.deepEqual(
+    profileCached.achievements.filter((a) => a.unlocked).map((a) => a.id),
+    []
+  );
+  const forge50 = profileCached.achievements.find((a) => a.id === 'forge-50');
+  assert.equal(forge50?.currentProgress, 2);
+  assert.equal(forge50?.unlocked, false);
+  assert.equal('dailyQuests' in profileCached, false);
+  assert.equal('comboMultiplier' in profileCached, false);
+  assert.equal('gradeColor' in profileCached.discipline, false);
   assert.equal(generateHeatmapData([habit], logs, 7).length, 7);
 });
 
@@ -467,13 +484,7 @@ test('Weekly quota: 30-day completion rate compares logged completions against e
   assert.equal(stats.longestStreak, 4);
 });
 
-test('Weekly quota: generateDailyQuests excludes satisfied weekly habits from blocking flawless execution', () => {
-  const dailyHabit = makeHabit({
-    id: 'h-daily',
-    title: 'Read',
-    frequency: 'daily',
-    created_at: '2026-12-21',
-  });
+test('Weekly quota: isWeeklyHabitSatisfiedForWeek reflects whether weekly target is met', () => {
   const weeklyHabit = makeHabit({
     id: 'h-weekly',
     title: 'Gym',
@@ -482,33 +493,22 @@ test('Weekly quota: generateDailyQuests excludes satisfied weekly habits from bl
     created_at: '2026-12-21',
   });
 
-  // Weekly habit already completed Mon, Tue, Wed (3/3). On Thu 2026-12-24, only daily habit is completed.
+  // Weekly habit completed Mon, Tue, Wed (3/3) -> satisfied on Thu 2026-12-24
   const logs = {
     'h-weekly_2026-12-21': makeCompletedLog('h-weekly', '2026-12-21'),
     'h-weekly_2026-12-22': makeCompletedLog('h-weekly', '2026-12-22'),
     'h-weekly_2026-12-23': makeCompletedLog('h-weekly', '2026-12-23'),
-    'h-daily_2026-12-24': makeCompletedLog('h-daily', '2026-12-24'),
   };
 
   assert.equal(isWeeklyHabitSatisfiedForWeek(weeklyHabit, '2026-12-24', logs, '2026-12-24'), true);
 
-  const quests = generateDailyQuests([dailyHabit, weeklyHabit], logs, '2026-12-24');
-  const flawless = quests.find((q) => q.id.endsWith('-flawless'));
-  assert.ok(flawless, 'expected Flawless Execution quest');
-  assert.equal(flawless.completed, true);
-  assert.equal(flawless.currentProgress, 1);
-  assert.equal(flawless.targetProgress, 1);
-
-  // If weekly habit has only 2/3 so far, it should still be included in Flawless Execution
+  // If weekly habit has only 2/3 so far, it is not yet satisfied
   const partialLogs = {
     'h-weekly_2026-12-21': makeCompletedLog('h-weekly', '2026-12-21'),
     'h-weekly_2026-12-22': makeCompletedLog('h-weekly', '2026-12-22'),
-    'h-daily_2026-12-24': makeCompletedLog('h-daily', '2026-12-24'),
   };
-  const partialQuests = generateDailyQuests([dailyHabit, weeklyHabit], partialLogs, '2026-12-24');
-  const partialFlawless = partialQuests.find((q) => q.id.endsWith('-flawless'));
-  assert.ok(partialFlawless);
-  assert.equal(partialFlawless.completed, false);
-  assert.equal(partialFlawless.currentProgress, 1);
-  assert.equal(partialFlawless.targetProgress, 2);
+  assert.equal(
+    isWeeklyHabitSatisfiedForWeek(weeklyHabit, '2026-12-24', partialLogs, '2026-12-24'),
+    false
+  );
 });
