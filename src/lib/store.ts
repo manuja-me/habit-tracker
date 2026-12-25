@@ -56,6 +56,7 @@ export interface InitialHabitStoreData {
 export interface HabitStoreState {
   habits: Habit[];
   activeHabits: Habit[];
+  archivedHabits: Habit[];
   logs: Record<string, HabitLog>;
   dayNotes: Record<string, string>;
   currentUser: StoreUser | null;
@@ -71,11 +72,13 @@ export interface HabitStoreState {
 
 const INITIAL_HABITS: Habit[] = [];
 const INITIAL_ACTIVE_HABITS: Habit[] = [];
+const INITIAL_ARCHIVED_HABITS: Habit[] = [];
 
 export function createHabitStoreSnapshot(data: InitialHabitStoreData): HabitStoreState {
   return {
     habits: data.habits,
     activeHabits: data.habits.filter((h) => !h.archived).sort((a, b) => a.order - b.order),
+    archivedHabits: data.habits.filter((h) => h.archived).sort((a, b) => a.order - b.order),
     logs: data.logs,
     dayNotes: data.dayNotes,
     currentUser: data.user,
@@ -231,6 +234,7 @@ function mergeServerLogs(
 const INITIAL_STATE: HabitStoreState = {
   habits: INITIAL_HABITS,
   activeHabits: INITIAL_ACTIVE_HABITS,
+  archivedHabits: INITIAL_ARCHIVED_HABITS,
   logs: {},
   dayNotes: {},
   currentUser: null,
@@ -247,14 +251,25 @@ const INITIAL_STATE: HabitStoreState = {
 let storeSnapshot: HabitStoreState = INITIAL_STATE;
 let cachedHabitsSource: Habit[] = INITIAL_HABITS;
 let cachedActiveHabits: Habit[] = INITIAL_ACTIVE_HABITS;
+let cachedArchivedHabits: Habit[] = INITIAL_ARCHIVED_HABITS;
 
-function getActiveHabits(habits: Habit[]): Habit[] {
+function ensureHabitsCache(habits: Habit[]) {
   if (habits === cachedHabitsSource) {
-    return cachedActiveHabits;
+    return;
   }
   cachedHabitsSource = habits;
   cachedActiveHabits = habits.filter((h) => !h.archived).sort((a, b) => a.order - b.order);
+  cachedArchivedHabits = habits.filter((h) => h.archived).sort((a, b) => a.order - b.order);
+}
+
+function getActiveHabits(habits: Habit[]): Habit[] {
+  ensureHabitsCache(habits);
   return cachedActiveHabits;
+}
+
+function getArchivedHabits(habits: Habit[]): Habit[] {
+  ensureHabitsCache(habits);
+  return cachedArchivedHabits;
 }
 
 function isSameStoreUser(a: StoreUser | null, b: StoreUser | null): boolean {
@@ -271,11 +286,13 @@ function isSameStoreUser(a: StoreUser | null, b: StoreUser | null): boolean {
 
 function updateStoreSnapshot() {
   const nextActiveHabits = getActiveHabits(globalHabits);
+  const nextArchivedHabits = getArchivedHabits(globalHabits);
   const nextIsLoading = !isStorageLoaded;
 
   if (
     storeSnapshot.habits === globalHabits &&
     storeSnapshot.activeHabits === nextActiveHabits &&
+    storeSnapshot.archivedHabits === nextArchivedHabits &&
     storeSnapshot.logs === globalLogs &&
     storeSnapshot.dayNotes === globalDayNotes &&
     storeSnapshot.currentUser === globalCurrentUser &&
@@ -294,6 +311,7 @@ function updateStoreSnapshot() {
   storeSnapshot = {
     habits: globalHabits,
     activeHabits: nextActiveHabits,
+    archivedHabits: nextArchivedHabits,
     logs: globalLogs,
     dayNotes: globalDayNotes,
     currentUser: globalCurrentUser,
@@ -771,6 +789,7 @@ export function hydrateHabitStore(data: InitialHabitStoreData): void {
   storeSnapshot = {
     habits: globalHabits,
     activeHabits: getActiveHabits(globalHabits),
+    archivedHabits: getArchivedHabits(globalHabits),
     logs: globalLogs,
     dayNotes: globalDayNotes,
     currentUser: globalCurrentUser,
@@ -1301,6 +1320,20 @@ export function useHabitStore(initialSnapshot?: HabitStoreState) {
     [hasSession, persistHabitsAndLogs, sessionId]
   );
 
+  const archiveHabit = useCallback(
+    async (habitId: string) => {
+      await updateHabit(habitId, { archived: true });
+    },
+    [updateHabit]
+  );
+
+  const restoreHabit = useCallback(
+    async (habitId: string) => {
+      await updateHabit(habitId, { archived: false });
+    },
+    [updateHabit]
+  );
+
   const deleteHabit = useCallback(
     async (habitId: string) => {
       if (!hasSession()) return;
@@ -1361,8 +1394,68 @@ export function useHabitStore(initialSnapshot?: HabitStoreState) {
     [hasSession, sessionId]
   );
 
+  const applyImportedData = (payload: {
+    habits: Habit[];
+    logs: HabitLog[];
+    dayNotes?: Record<string, string>;
+    duplicateMode: 'skip' | 'overwrite';
+  }) => {
+    if (!hasSession()) {
+      return {
+        habitsCreated: 0,
+        habitsUpdated: 0,
+        logsImported: 0,
+        logsSkipped: 0,
+        dayNotesImported: 0,
+      };
+    }
+
+    const habitMap = new Map(globalHabits.map((h) => [h.id, h]));
+    let habitsCreated = 0;
+    let habitsUpdated = 0;
+    for (const habit of payload.habits) {
+      if (habitMap.has(habit.id)) {
+        habitsUpdated++;
+      } else {
+        habitsCreated++;
+      }
+      habitMap.set(habit.id, habit);
+    }
+    globalHabits = [...habitMap.values()];
+
+    const nextLogs = { ...globalLogs };
+    let logsImported = 0;
+    let logsSkipped = 0;
+    for (const log of payload.logs) {
+      const key = `${log.habit_id}_${log.date}`;
+      if (nextLogs[key] && payload.duplicateMode === 'skip') {
+        logsSkipped++;
+        continue;
+      }
+      nextLogs[key] = log;
+      logsImported++;
+    }
+    globalLogs = nextLogs;
+
+    let dayNotesImported = 0;
+    if (payload.dayNotes && Object.keys(payload.dayNotes).length > 0) {
+      const nextNotes = { ...globalDayNotes };
+      for (const [dateStr, content] of Object.entries(payload.dayNotes)) {
+        if (content.trim() && !isPlannerNoteExpired(dateStr)) {
+          nextNotes[dateStr] = content;
+          dayNotesImported++;
+        }
+      }
+      globalDayNotes = persistDayNotes(nextNotes, sessionId);
+    }
+
+    persistHabitsAndLogs();
+    return { habitsCreated, habitsUpdated, logsImported, logsSkipped, dayNotesImported };
+  };
+
   return {
     habits: store.activeHabits,
+    archivedHabits: store.archivedHabits,
     allHabits: store.habits,
     logs: store.logs,
     dayNotes: store.dayNotes,
@@ -1379,11 +1472,14 @@ export function useHabitStore(initialSnapshot?: HabitStoreState) {
     saveHabitLogsBatch,
     addHabit,
     updateHabit,
+    archiveHabit,
+    restoreHabit,
     deleteHabit,
     reorderHabits,
     syncWithCloud,
     loadHistoricalLogs,
     saveDayNote,
+    applyImportedData,
     setCurrentUser,
   };
 }

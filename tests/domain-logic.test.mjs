@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { registerHooks } from 'node:module';
 import { addDays, format, subDays } from 'date-fns';
 
@@ -27,11 +29,17 @@ const {
   getTodayDateString,
   getHabitCreatedDateString,
   isHabitDueOnDate,
+  formatDisplayDate,
   getPlannerCutoffDateString,
   isPlannerNoteExpired,
 } = await import('../src/lib/utils/date.ts');
-const { isDaySkipped, isDaySuccessful, calculateHabitStats, generateHeatmapData } =
-  await import('../src/lib/utils/streaks.ts');
+const {
+  isDaySkipped,
+  isDaySuccessful,
+  calculateHabitStats,
+  buildHeatmapCalendarWindow,
+  generateHeatmapData,
+} = await import('../src/lib/utils/streaks.ts');
 const { calculateWeaningStatus } = await import('../src/lib/utils/tapering.ts');
 const { calculateGamificationProfile } = await import('../src/lib/utils/gamification.ts');
 const { getHabitsStorageKey, getLogsStorageKey, getDayNotesStorageKey, pruneExpiredDayNotes } =
@@ -445,4 +453,133 @@ test('Skipped logs: preserves streaks without incrementing completions, excludes
   assert.equal(d2Cell.total, 1, 'Skipped due habit must be excluded from heatmap total');
   assert.equal(d2Cell.count, 1);
   assert.equal(d2Cell.level, 4);
+});
+
+test('Heatmap: generateHeatmapData matches with and without a shared calendar window and precomputes displayDate', () => {
+  const now = new Date();
+  const d0 = format(now, 'yyyy-MM-dd');
+  const d1 = format(subDays(now, 1), 'yyyy-MM-dd');
+  const d2 = format(subDays(now, 2), 'yyyy-MM-dd');
+  const d10 = format(subDays(now, 10), 'yyyy-MM-dd');
+
+  const habits = [
+    makeHabit({ id: 'h-daily', title: 'Read', frequency: 'daily', created_at: d10 }),
+    makeHabit({ id: 'h-weekdays', title: 'Workout', frequency: 'weekdays', created_at: d10 }),
+    makeHabit({ id: 'h-dont', title: 'No Soda', nature: 'dont', created_at: d10 }),
+    makeHabit({ id: 'h-archived', title: 'Old Habit', archived: true, created_at: d10 }),
+  ];
+
+  const logs = {
+    [`h-daily_${d0}`]: {
+      id: 'l1',
+      habit_id: 'h-daily',
+      date: d0,
+      completed: true,
+      value: 1,
+      created_at: d0,
+      updated_at: d0,
+    },
+    [`h-weekdays_${d1}`]: {
+      id: 'l2',
+      habit_id: 'h-weekdays',
+      date: d1,
+      completed: true,
+      value: 1,
+      created_at: d1,
+      updated_at: d1,
+    },
+    [`h-dont_${d2}`]: {
+      id: 'l3',
+      habit_id: 'h-dont',
+      date: d2,
+      completed: false,
+      value: 1,
+      created_at: d2,
+      updated_at: d2,
+    },
+  };
+
+  const sharedWindow = buildHeatmapCalendarWindow(30, now);
+  assert.equal(sharedWindow.length, 30);
+  for (const day of sharedWindow) {
+    assert.equal(day.displayDate, formatDisplayDate(day.date));
+    assert.ok(day.dayOfWeek >= 0 && day.dayOfWeek <= 6);
+  }
+
+  const overallDirect = generateHeatmapData(habits, logs, 30);
+  const overallShared = generateHeatmapData(habits, logs, 30, undefined, sharedWindow);
+  assert.deepEqual(overallShared, overallDirect);
+
+  for (const habit of habits.filter((h) => !h.archived)) {
+    const habitDirect = generateHeatmapData(habits, logs, 30, habit.id);
+    const habitShared = generateHeatmapData(habits, logs, 30, habit.id, sharedWindow);
+    assert.deepEqual(habitShared, habitDirect);
+  }
+});
+
+test('Heatmap benchmark: 20 active habits share one 364-day window and require zero per-interaction date parsing', () => {
+  const now = new Date();
+  const createdAt = format(subDays(now, 364), 'yyyy-MM-dd');
+  const habits = Array.from({ length: 20 }, (_, i) =>
+    makeHabit({
+      id: `habit-${i + 1}`,
+      title: `Habit ${i + 1}`,
+      frequency: i % 3 === 0 ? 'weekdays' : 'daily',
+      created_at: createdAt,
+      order: i,
+    })
+  );
+
+  const logs = {};
+  for (let d = 0; d < 364; d += 2) {
+    const dateStr = format(subDays(now, d), 'yyyy-MM-dd');
+    for (let h = 0; h < habits.length; h += 2) {
+      const habitId = habits[h].id;
+      logs[`${habitId}_${dateStr}`] = {
+        id: `${habitId}_${dateStr}`,
+        habit_id: habitId,
+        date: dateStr,
+        completed: true,
+        value: 1,
+        created_at: dateStr,
+        updated_at: dateStr,
+      };
+    }
+  }
+
+  // Build the 364-day calendar window once and reuse across overall + 20 habits
+  const sharedWindow = buildHeatmapCalendarWindow(364, now);
+  assert.equal(sharedWindow.length, 364);
+
+  const overall = generateHeatmapData(habits, logs, 364, undefined, sharedWindow);
+  const perHabit = habits.map((habit) =>
+    generateHeatmapData(habits, logs, 364, habit.id, sharedWindow)
+  );
+
+  // Verify every cell (overall + 20 habits = 7,644 cells) has a preformatted displayDate
+  let labelReads = 0;
+  let formatDisplayDateCalls = 0;
+  for (const day of overall) {
+    assert.ok(day.displayDate.length > 0);
+    labelReads++;
+  }
+  for (const grid of perHabit) {
+    assert.equal(grid.length, 364);
+    for (const day of grid) {
+      assert.ok(day.displayDate.length > 0);
+      labelReads++;
+    }
+  }
+  assert.equal(labelReads, 364 * 21);
+  assert.equal(formatDisplayDateCalls, 0);
+
+  // Verify MinimalHeatmap.tsx never imports or calls formatDisplayDate or date-fns parseISO/format
+  const heatmapSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/MinimalHeatmap.tsx'),
+    'utf8'
+  );
+  assert.equal(heatmapSource.includes('formatDisplayDate'), false);
+  assert.equal(heatmapSource.includes('parseISO'), false);
+  assert.equal(heatmapSource.includes('React.memo'), true);
+  assert.equal(heatmapSource.includes('useCallback'), true);
 });

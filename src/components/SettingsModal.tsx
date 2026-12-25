@@ -2,18 +2,26 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Archive,
   Bell,
   Check,
   Clock,
   Cloud,
   CloudOff,
+  Download,
   ExternalLink,
+  FileJson,
+  FileSpreadsheet,
   Keyboard,
+  Loader2,
   LogOut,
   Moon,
   RefreshCw,
+  RotateCcw,
   Share2,
   Sun,
+  Upload,
+  Trash2,
   User,
 } from 'lucide-react';
 import { GithubIcon } from './ui/GithubIcon';
@@ -23,13 +31,18 @@ import { AccentId, Theme, useTheme } from '../lib/theme';
 import { formatLastVisitReadable, getLastVisitKey } from '../lib/utils/presence';
 import { validateDisplayName, validatePassword } from '../lib/auth/validation';
 import { updatePasswordAction, updateProfileAction, type AppUser } from '../lib/server/auth';
+import { exportFullHistoryAction } from '../lib/server/actions';
+import { buildCsvExport, buildJsonBackup, getExportFilename } from '../lib/utils/export-import';
 
 export interface SettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
   onOpenShortcutsModal?: () => void;
+  enableSingleKeyShortcuts?: boolean;
+  onToggleSingleKeyShortcuts?: (enabled: boolean) => void;
   onOpenShareModal?: () => void;
   onOpenNotificationModal?: () => void;
+  onOpenImportModal?: () => void;
   onTriggerAbsenceCheck?: () => void;
   onSignOut: () => void | Promise<void>;
   onProfileUpdated?: (user: AppUser) => void;
@@ -53,21 +66,52 @@ export function SettingsModal(props: SettingsModalProps) {
   return <SettingsModalDialog {...props} />;
 }
 
+function triggerFileDownload(content: string, filename: string, mimeType: string) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 function SettingsModalDialog({
   isOpen,
   onClose,
   onOpenShortcutsModal,
+  enableSingleKeyShortcuts = true,
+  onToggleSingleKeyShortcuts,
   onOpenShareModal,
   onOpenNotificationModal,
+  onOpenImportModal,
   onTriggerAbsenceCheck,
   onSignOut,
   onProfileUpdated,
 }: SettingsModalProps) {
-  const { isSyncing, isCloudReady, currentUser, syncWithCloud, syncError } = useHabitStore();
+  const {
+    allHabits,
+    logs,
+    dayNotes,
+    archivedHabits,
+    restoreHabit,
+    deleteHabit,
+    isSyncing,
+    isCloudReady,
+    currentUser,
+    syncWithCloud,
+    syncError,
+  } = useHabitStore();
   const { theme, setTheme, accent, setAccent } = useTheme();
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [justSynced, setJustSynced] = useState(false);
   const showSynced = justSynced && !syncError;
   const syncTimerRef = useRef<number | null>(null);
+
+  const [exportingFormat, setExportingFormat] = useState<'json' | 'csv' | null>(null);
+  const [backupMsg, setBackupMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const [lastVisitDisplay] = useState(() => {
     if (typeof window !== 'undefined' && currentUser?.id) {
@@ -161,6 +205,62 @@ function SettingsModalDialog({
     }
   };
 
+  const handleExport = async (format: 'json' | 'csv') => {
+    if (exportingFormat) return;
+    setExportingFormat(format);
+    setBackupMsg(null);
+    try {
+      let exportHabits = allHabits;
+      let exportLogs = Object.values(logs);
+      let exportNotes = dayNotes;
+      let usedLocalFallback = !isCloudReady;
+
+      if (isCloudReady && currentUser?.id) {
+        const res = await exportFullHistoryAction(currentUser.id);
+        if (res.success && res.habits && res.logs) {
+          exportHabits = res.habits;
+          exportLogs = res.logs;
+          exportNotes = res.dayNotes || {};
+        } else if (!res.isConfigured) {
+          usedLocalFallback = true;
+        } else {
+          setBackupMsg({
+            type: 'err',
+            text: res.error || 'Could not export full history from cloud.',
+          });
+          return;
+        }
+      }
+
+      const filename = getExportFilename(format);
+      if (format === 'json') {
+        const backup = buildJsonBackup({
+          habits: exportHabits,
+          logs: exportLogs,
+          dayNotes: exportNotes,
+        });
+        triggerFileDownload(
+          JSON.stringify(backup, null, 2),
+          filename,
+          'application/json;charset=utf-8'
+        );
+      } else {
+        const csv = buildCsvExport(exportHabits, exportLogs);
+        triggerFileDownload(csv, filename, 'text/csv;charset=utf-8');
+      }
+
+      const sourceNote = usedLocalFallback ? ' from local storage' : '';
+      setBackupMsg({
+        type: 'ok',
+        text: `Exported ${exportHabits.length} habit${exportHabits.length === 1 ? '' : 's'} and ${exportLogs.length.toLocaleString()} log${exportLogs.length === 1 ? '' : 's'}${sourceNote} to ${filename}.`,
+      });
+    } catch {
+      setBackupMsg({ type: 'err', text: 'Unable to build export file right now.' });
+    } finally {
+      setExportingFormat(null);
+    }
+  };
+
   const handleSignOutClick = async () => {
     if (isSigningOut) return;
     setIsSigningOut(true);
@@ -178,7 +278,7 @@ function SettingsModalDialog({
       onClose={onClose}
       maxWidth="lg"
       title="Settings"
-      description="Appearance, cloud sync, reminders, and account settings."
+      description="Appearance, cloud sync, data backup, reminders, and account settings."
       footer={
         <div className="flex w-full items-center justify-between gap-3">
           <a
@@ -322,8 +422,85 @@ function SettingsModalDialog({
           ) : null}
         </section>
 
+        {/* Data and backup */}
+        <section className="space-y-3 border-t border-subtle pt-5">
+          <h3 className="text-xs font-medium text-sub">Data and backup</h3>
+          <div className="space-y-3 rounded-[8px] border border-subtle bg-main/60 p-3.5">
+            <div className="flex items-start gap-2.5">
+              <Download className="mt-0.5 h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
+              <div>
+                <div className="text-sm font-medium text-main">Export and import history</div>
+                <p className="text-xs text-sub">
+                  Download your complete active and archived habit history or import from Zenith
+                  JSON, Streaks, or Loop Habit Tracker CSV.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={exportingFormat !== null}
+                onClick={() => handleExport('json')}
+                className="btn-secondary min-h-[44px] flex-1 sm:flex-initial"
+              >
+                {exportingFormat === 'json' ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-accent" aria-hidden="true" />
+                ) : (
+                  <FileJson className="h-4 w-4 text-accent" aria-hidden="true" />
+                )}
+                <span>{exportingFormat === 'json' ? 'Exporting...' : 'Export JSON'}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={exportingFormat !== null}
+                onClick={() => handleExport('csv')}
+                className="btn-secondary min-h-[44px] flex-1 sm:flex-initial"
+              >
+                {exportingFormat === 'csv' ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-accent" aria-hidden="true" />
+                ) : (
+                  <FileSpreadsheet className="h-4 w-4 text-accent" aria-hidden="true" />
+                )}
+                <span>{exportingFormat === 'csv' ? 'Exporting...' : 'Export CSV'}</span>
+              </button>
+
+              {onOpenImportModal ? (
+                <button
+                  type="button"
+                  disabled={exportingFormat !== null}
+                  onClick={() => {
+                    onClose();
+                    onOpenImportModal();
+                  }}
+                  className="btn-secondary min-h-[44px] flex-1 sm:flex-initial"
+                >
+                  <Upload className="h-4 w-4 text-sub" aria-hidden="true" />
+                  <span>Import data</span>
+                </button>
+              ) : null}
+            </div>
+
+            {backupMsg ? (
+              <p
+                role={backupMsg.type === 'err' ? 'alert' : 'status'}
+                aria-live="polite"
+                className={`text-xs font-medium ${
+                  backupMsg.type === 'ok' ? 'text-positive' : 'text-destructive'
+                }`}
+              >
+                {backupMsg.text}
+              </p>
+            ) : null}
+          </div>
+        </section>
+
         {/* Tools & Reminders */}
-        {onOpenNotificationModal || onOpenShareModal || onOpenShortcutsModal ? (
+        {onOpenNotificationModal ||
+        onOpenShareModal ||
+        onOpenShortcutsModal ||
+        onToggleSingleKeyShortcuts ? (
           <section className="space-y-2 border-t border-subtle pt-5">
             <h3 className="text-xs font-medium text-sub">Tools and reminders</h3>
             <div className="divide-y divide-[var(--border-subtle)] rounded-[8px] border border-subtle bg-main/60">
@@ -361,6 +538,51 @@ function SettingsModalDialog({
                 </button>
               ) : null}
 
+              {onToggleSingleKeyShortcuts ? (
+                <div className="flex min-h-[52px] items-center justify-between gap-3 px-3.5 py-2.5">
+                  <div className="min-w-0 flex-1">
+                    <div
+                      id="settings-single-key-shortcuts-label"
+                      className="text-sm font-medium text-main"
+                    >
+                      Enable single-key shortcuts
+                    </div>
+                    <div id="settings-single-key-shortcuts-desc" className="text-xs text-sub">
+                      {enableSingleKeyShortcuts
+                        ? 'Letter, number, and symbol shortcuts are active outside text inputs.'
+                        : 'Single-key shortcuts are turned off. Esc still closes dialogs.'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={enableSingleKeyShortcuts}
+                    aria-labelledby="settings-single-key-shortcuts-label"
+                    aria-describedby="settings-single-key-shortcuts-desc"
+                    onClick={() => onToggleSingleKeyShortcuts(!enableSingleKeyShortcuts)}
+                    className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-end gap-2 rounded-[8px] px-1.5 transition-colors hover:bg-subtle"
+                  >
+                    <span className="text-xs font-medium text-sub">
+                      {enableSingleKeyShortcuts ? 'On' : 'Off'}
+                    </span>
+                    <span
+                      aria-hidden="true"
+                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
+                        enableSingleKeyShortcuts
+                          ? 'border-accent bg-accent'
+                          : 'border-strong bg-subtle'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 rounded-full bg-[var(--bg-card)] shadow-sm transition-transform ${
+                          enableSingleKeyShortcuts ? 'translate-x-5' : 'translate-x-1'
+                        }`}
+                      />
+                    </span>
+                  </button>
+                </div>
+              ) : null}
+
               {onOpenShortcutsModal ? (
                 <button
                   type="button"
@@ -374,11 +596,17 @@ function SettingsModalDialog({
                   <div className="min-w-0 flex-1">
                     <div className="text-sm font-medium text-main">Keyboard shortcuts</div>
                     <div className="text-xs text-sub">
-                      Press{' '}
-                      <kbd className="rounded-[4px] border border-main bg-card px-1.5 py-0.5 font-mono text-[11px] text-main">
-                        ?
-                      </kbd>{' '}
-                      anytime to open
+                      {enableSingleKeyShortcuts ? (
+                        <>
+                          Press{' '}
+                          <kbd className="rounded-[4px] border border-main bg-card px-1.5 py-0.5 font-mono text-[11px] text-main">
+                            ?
+                          </kbd>{' '}
+                          anytime to open · Esc always closes dialogs
+                        </>
+                      ) : (
+                        'Single-key shortcuts are disabled · Esc still closes dialogs'
+                      )}
                     </div>
                   </div>
                 </button>
@@ -413,6 +641,99 @@ function SettingsModalDialog({
               </button>
             ) : null}
           </div>
+        </section>
+
+        {/* Archived habits */}
+        <section className="space-y-2 border-t border-subtle pt-5">
+          <div className="flex items-baseline justify-between gap-2">
+            <h3 className="text-xs font-medium text-sub">Archived habits</h3>
+            {archivedHabits.length > 0 ? (
+              <span className="font-mono text-xs tabular-nums text-muted">
+                {archivedHabits.length}
+              </span>
+            ) : null}
+          </div>
+
+          {archivedHabits.length === 0 ? (
+            <div className="flex items-start gap-2.5 rounded-[8px] border border-subtle bg-main/60 p-3.5">
+              <Archive className="mt-0.5 h-4 w-4 shrink-0 text-muted" aria-hidden="true" />
+              <div>
+                <div className="text-sm font-medium text-main">No archived habits</div>
+                <p className="text-xs text-sub">
+                  Archived habits stay hidden from active views while keeping their completion
+                  history.
+                </p>
+              </div>
+            </div>
+          ) : (
+            <div
+              role="list"
+              className="divide-y divide-[var(--border-subtle)] rounded-[8px] border border-subtle bg-main/60"
+            >
+              {archivedHabits.map((habit) => {
+                const isConfirming = confirmDeleteId === habit.id;
+                const natureLabel = habit.nature === 'dont' ? 'Quit' : 'Build';
+                return (
+                  <div
+                    key={habit.id}
+                    role="listitem"
+                    className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-sm font-medium text-main">{habit.title}</div>
+                      <div className="text-xs capitalize text-sub">
+                        {natureLabel} · {habit.category}
+                      </div>
+                    </div>
+
+                    {isConfirming ? (
+                      <div className="flex items-center gap-1.5 rounded-[8px] border border-[var(--destructive)]/40 bg-destructive-soft px-2 py-1">
+                        <span className="text-xs font-medium text-destructive">Delete?</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void deleteHabit(habit.id);
+                            setConfirmDeleteId(null);
+                          }}
+                          className="min-h-[32px] rounded-[6px] bg-destructive px-2 text-xs font-medium text-[var(--destructive-fg)] transition-opacity hover:opacity-90"
+                        >
+                          Delete
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="min-h-[32px] rounded-[6px] px-2 text-xs font-medium text-sub transition-colors hover:bg-subtle hover:text-main"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => void restoreHabit(habit.id)}
+                          aria-label={`Restore ${habit.title}`}
+                          className="btn-secondary min-h-[40px] sm:min-h-[36px] px-2.5 py-1.5 text-xs"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Restore</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(habit.id)}
+                          aria-label={`Delete ${habit.title}`}
+                          title={`Delete ${habit.title}`}
+                          className="flex h-10 w-10 min-h-[40px] min-w-[40px] sm:h-9 sm:w-9 sm:min-h-[36px] sm:min-w-[36px] items-center justify-center rounded-[8px] text-muted transition-colors hover:bg-destructive-soft hover:text-destructive"
+                        >
+                          <Trash2 className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </section>
 
         {/* Account */}

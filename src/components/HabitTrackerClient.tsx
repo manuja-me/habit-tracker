@@ -20,6 +20,10 @@ import { calculateGamificationProfile } from '../lib/utils/gamification';
 import { signOutAction, type AppUser } from '../lib/server/auth';
 import { createBrowserSupabaseClient } from '../lib/supabase/client';
 import { useAppShortcuts } from '../lib/hooks/useAppShortcuts';
+import {
+  readSingleKeyShortcutsEnabled,
+  writeSingleKeyShortcutsEnabled,
+} from '../lib/utils/shortcuts';
 import { useGamificationFeedback } from '../lib/hooks/useGamificationFeedback';
 
 import { Header } from './Header';
@@ -96,6 +100,10 @@ const SettingsModal = dynamic(() => import('./SettingsModal').then((m) => m.Sett
   ssr: false,
 });
 
+const ImportDataModal = dynamic(() => import('./ImportDataModal').then((m) => m.ImportDataModal), {
+  ssr: false,
+});
+
 const ShortcutsModal = dynamic(() => import('./ShortcutsModal').then((m) => m.ShortcutsModal), {
   ssr: false,
 });
@@ -163,6 +171,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     saveHabitLogsBatch,
     addHabit,
     updateHabit,
+    archiveHabit,
     deleteHabit,
     reorderHabits,
     loadHistoricalLogs,
@@ -174,6 +183,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
   const [isHabitModalOpen, setIsHabitModalOpen] = useState(false);
   const [editingHabit, setEditingHabit] = useState<Habit | null>(null);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [isShortcutsModalOpen, setIsShortcutsModalOpen] = useState(false);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [isNotificationModalOpen, setIsNotificationModalOpen] = useState(false);
@@ -182,6 +192,10 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
   const [dismissedToastLevel, setDismissedToastLevel] = useState<number | null>(null);
 
   const [focusedIndex, setFocusedIndex] = useState<number>(0);
+  const [focusRequestId, setFocusRequestId] = useState<number>(0);
+  const [enableSingleKeyShortcuts, setEnableSingleKeyShortcuts] = useState<boolean>(() =>
+    readSingleKeyShortcutsEnabled()
+  );
   const [modalInitialNature, setModalInitialNature] = useState<'do' | 'dont'>('do');
   const isDesktopViewport = useSyncExternalStore(
     subscribeDesktopSidebar,
@@ -295,7 +309,6 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     }>
   ) => {
     void saveHabitLogsBatch(batch);
-    recordCurrentVisit(currentUser?.id, true);
   };
 
   // Schedule idle historical log hydration after boot when any active habit is older than 60 days
@@ -482,8 +495,19 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     }
   };
 
+  const handleToggleSingleKeyShortcuts = useCallback((enabled: boolean) => {
+    setEnableSingleKeyShortcuts(enabled);
+    writeSingleKeyShortcutsEnabled(enabled);
+  }, []);
+
+  const handleNavigateHabit = useCallback((nextIndex: number) => {
+    setFocusedIndex(nextIndex);
+    setFocusRequestId((prev) => prev + 1);
+  }, []);
+
   const hasOpenModal =
     isSettingsModalOpen ||
+    isImportModalOpen ||
     isHabitModalOpen ||
     isShortcutsModalOpen ||
     isShareModalOpen ||
@@ -495,9 +519,10 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     activeTab,
     isUnlocked: isUnlocked && isVaultReady,
     hasOpenModal,
+    enableSingleKeyShortcuts,
     displayedDailyHabits,
     safeFocusedIndex,
-    setFocusedIndex,
+    onNavigateHabit: handleNavigateHabit,
     logs,
     selectedDate,
     setSelectedDate,
@@ -565,8 +590,11 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
                   statsMap={statsMap}
                   selectedDate={selectedDate}
                   safeFocusedIndex={safeFocusedIndex}
+                  focusRequestId={focusRequestId}
+                  onFocusIndex={setFocusedIndex}
                   onToggleHabit={toggleHabit}
                   onEditHabit={handleEditHabit}
+                  onArchiveHabit={archiveHabit}
                   onDeleteHabit={deleteHabit}
                   onReorderHabits={reorderHabits}
                   onOpenAddModal={handleOpenAddModal}
@@ -645,12 +673,20 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
           isOpen={isSettingsModalOpen}
           onClose={() => setIsSettingsModalOpen(false)}
           onOpenShortcutsModal={() => setIsShortcutsModalOpen(true)}
+          enableSingleKeyShortcuts={enableSingleKeyShortcuts}
+          onToggleSingleKeyShortcuts={handleToggleSingleKeyShortcuts}
           onOpenShareModal={() => setIsShareModalOpen(true)}
           onOpenNotificationModal={() => setIsNotificationModalOpen(true)}
+          onOpenImportModal={() => setIsImportModalOpen(true)}
           onTriggerAbsenceCheck={handleTriggerAudit}
           onSignOut={handleSignOut}
           onProfileUpdated={handleProfileUpdated}
         />
+      )}
+
+      {/* Import Habit Data Modal */}
+      {isImportModalOpen && (
+        <ImportDataModal isOpen={isImportModalOpen} onClose={() => setIsImportModalOpen(false)} />
       )}
 
       {/* Habit Create / Edit Modal */}
@@ -659,6 +695,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
           isOpen={isHabitModalOpen}
           onClose={() => setIsHabitModalOpen(false)}
           onSave={handleSaveHabit}
+          onArchive={archiveHabit}
           editingHabit={editingHabit}
           initialNature={modalInitialNature}
           availableHabits={habits}
@@ -670,6 +707,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
         <ShortcutsModal
           isOpen={isShortcutsModalOpen}
           onClose={() => setIsShortcutsModalOpen(false)}
+          enableSingleKeyShortcuts={enableSingleKeyShortcuts}
         />
       )}
 
@@ -693,9 +731,10 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
       )}
 
       {/* 24-Hour Absence Audit Modal */}
-      {isAbsenceModalOpen && absenceInfo && (
+      {isAbsenceModalOpen && absenceInfo && currentUser?.id && (
         <AbsenceCatchUpModal
           isOpen={isAbsenceModalOpen}
+          userId={currentUser.id}
           absence={absenceInfo}
           habits={habits}
           logs={logs}

@@ -1,5 +1,5 @@
 import { subDays, format, parseISO, differenceInCalendarDays } from 'date-fns';
-import type { Habit, HabitLog, HabitStats, HeatmapDay } from '../types';
+import type { Habit, HabitLog, HabitStats, HeatmapCalendarDay, HeatmapDay } from '../types';
 import { getTodayDateString, getHabitCreatedDateString, isHabitDueOnDate } from './date';
 
 /**
@@ -151,29 +151,50 @@ export function calculateHabitStats(habit: Habit, logs: Record<string, HabitLog>
 }
 
 /**
+ * Builds a reusable calendar window containing ISO dates, day-of-week indices,
+ * and preformatted display labels so multiple heatmaps share one pass of date math.
+ */
+export function buildHeatmapCalendarWindow(
+  daysCount: number = 365,
+  referenceDate: Date = new Date()
+): HeatmapCalendarDay[] {
+  const days: HeatmapCalendarDay[] = [];
+  for (let i = daysCount - 1; i >= 0; i--) {
+    const date = subDays(referenceDate, i);
+    days.push({
+      date: format(date, 'yyyy-MM-dd'),
+      dayOfWeek: date.getDay(),
+      displayDate: format(date, 'EEEE, MMMM d'),
+    });
+  }
+  return days;
+}
+
+/**
  * Generates data for GitHub-style activity heatmaps
  */
 export function generateHeatmapData(
   habits: Habit[],
   logs: Record<string, HabitLog>,
   daysCount: number = 365,
-  filterHabitId?: string
+  filterHabitId?: string,
+  calendarWindow?: HeatmapCalendarDay[]
 ): HeatmapDay[] {
   const activeHabits = filterHabitId
     ? habits.filter((h) => h.id === filterHabitId)
     : habits.filter((h) => !h.archived);
 
-  const heatmap: HeatmapDay[] = [];
-  const today = new Date();
-  const todayStr = format(today, 'yyyy-MM-dd');
+  const window = calendarWindow ?? buildHeatmapCalendarWindow(daysCount);
+  const todayStr =
+    window.length > 0 ? window[window.length - 1].date : format(new Date(), 'yyyy-MM-dd');
   const createdMap = new Map(
     activeHabits.map((h) => [h.id, getHabitCreatedDateString(h, todayStr)])
   );
 
-  for (let i = daysCount - 1; i >= 0; i--) {
-    const date = subDays(today, i);
-    const dateStr = format(date, 'yyyy-MM-dd');
-    const dayOfWeek = date.getDay();
+  const heatmap: HeatmapDay[] = new Array(window.length);
+
+  for (let idx = 0; idx < window.length; idx++) {
+    const { date: dateStr, dayOfWeek, displayDate } = window[idx];
 
     const dueHabits = activeHabits.filter(
       (h) =>
@@ -202,13 +223,14 @@ export function generateHeatmapData(
       else level = 4;
     }
 
-    heatmap.push({
+    heatmap[idx] = {
       date: dateStr,
+      displayDate,
       count,
       total: totalDue,
       level,
       completedHabits,
-    });
+    };
   }
 
   return heatmap;

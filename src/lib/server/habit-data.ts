@@ -355,7 +355,6 @@ export async function loadInitialHabitData(): Promise<InitialHabitDataResult> {
       .from('habits')
       .select('*')
       .eq('user_id', authUser.id)
-      .eq('archived', false)
       .order('sort_order', { ascending: true }),
     readLogs((start, end) =>
       supabase

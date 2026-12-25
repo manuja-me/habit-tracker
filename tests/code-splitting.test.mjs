@@ -85,7 +85,7 @@ test('src/components/HabitTrackerClient.tsx conditionally mounts modals and gate
     ['NotificationModal', /\{isNotificationModalOpen\s*&&\s*\(\s*<NotificationModal/],
     [
       'AbsenceCatchUpModal',
-      /\{isAbsenceModalOpen\s*&&\s*absenceInfo\s*&&\s*\(\s*<AbsenceCatchUpModal/,
+      /\{isAbsenceModalOpen\s*&&\s*absenceInfo\s*&&\s*currentUser\?\.id\s*&&\s*\(\s*<AbsenceCatchUpModal/,
     ],
   ];
 
