@@ -51,6 +51,7 @@ test('actions.ts enforces requireAuth via requireExpectedAccount and scopes ever
 
   const scopedActions = [
     'getHabitsAndLogsAction',
+    'getHistoricalHabitLogsAction',
     'recordAccountVisitAction',
     'saveHabitAction',
     'deleteHabitAction',
@@ -199,4 +200,19 @@ test('auth.ts verifies sessions with getUser(), never getSession(), and avoids a
   assert.ok(authSource.includes('safeAvatarUrl('));
   assert.ok(callbackSource.includes('sanitizeRedirectPath('));
   assert.ok(callbackSource.includes('exchangeCodeForSession('));
+});
+
+test('actions.ts removes count: exact from habit_logs queries and schema.sql indexes (user_id, updated_at DESC)', () => {
+  assert.equal(
+    actionsSource.includes("count: 'exact'"),
+    false,
+    'actions.ts must not issue { count: "exact" } queries on habit_logs'
+  );
+  const schemaSource = readFileSync(new URL('../supabase/schema.sql', import.meta.url), 'utf8');
+  assert.ok(
+    schemaSource.includes(
+      'CREATE INDEX idx_habit_logs_user_updated_at ON public.habit_logs(user_id, updated_at DESC);'
+    ),
+    'schema.sql must define composite index on habit_logs(user_id, updated_at DESC)'
+  );
 });

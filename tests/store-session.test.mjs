@@ -4,33 +4,72 @@ import test from 'node:test';
 
 let receive;
 let finishSync;
+let finishHistorySync;
 let reads = 0;
+let historyReads = 0;
 let writes = 0;
+let logWrites = 0;
+let lastSyncOptions;
+let lastHistoryBeforeDate;
 let activeUserId = '11111111-1111-4111-8111-111111111111';
 let note = '';
 let rejectNote = true;
 let savedLog = null;
-let logWrites = 0;
 let rejectLog = false;
 const storage = new Map();
+const setItemCalls = [];
+const postedMessages = [];
+const windowListeners = new Map();
+const documentListeners = new Map();
 
 globalThis.window = globalThis;
+globalThis.addEventListener = (event, handler) => {
+  if (!windowListeners.has(event)) windowListeners.set(event, []);
+  windowListeners.get(event).push(handler);
+};
+globalThis.dispatchWindowEvent = (event) => {
+  for (const handler of windowListeners.get(event) || []) handler();
+};
+globalThis.document = {
+  visibilityState: 'visible',
+  addEventListener: (event, handler) => {
+    if (!documentListeners.has(event)) documentListeners.set(event, []);
+    documentListeners.get(event).push(handler);
+  },
+};
+globalThis.dispatchDocumentEvent = (event) => {
+  for (const handler of documentListeners.get(event) || []) handler();
+};
 globalThis.BroadcastChannel = class {
   set onmessage(handler) {
     receive = handler;
   }
-  postMessage() {}
+  postMessage(msg) {
+    postedMessages.push(msg);
+  }
 };
 globalThis.localStorage = {
   getItem: (key) => storage.get(key) ?? null,
-  setItem: (key, value) => storage.set(key, value),
+  setItem: (key, value) => {
+    setItemCalls.push(key);
+    storage.set(key, value);
+  },
   removeItem: (key) => storage.delete(key),
 };
-globalThis.getTestHabits = (expectedUser) => {
+globalThis.getTestHabits = (expectedUser, options) => {
   reads++;
+  lastSyncOptions = options;
   assert.equal(expectedUser, activeUserId);
   return new Promise((resolve) => {
     finishSync = resolve;
+  });
+};
+globalThis.getTestHistoricalLogs = (expectedUser, beforeDate) => {
+  historyReads++;
+  lastHistoryBeforeDate = beforeDate;
+  assert.equal(expectedUser, activeUserId);
+  return new Promise((resolve) => {
+    finishHistorySync = resolve;
   });
 };
 globalThis.writeTestNote = async (date, value, expectedUser) => {
@@ -59,7 +98,7 @@ registerHooks({
     }
     if (specifier === './server/actions') {
       return {
-        url: 'data:text/javascript,export const getHabitsAndLogsAction = globalThis.getTestHabits; export const saveHabitAction = () => {}, deleteHabitAction = () => {}, saveHabitLogAction = globalThis.writeTestLog, reorderHabitsAction = () => {}, saveDayNoteAction = globalThis.writeTestNote;',
+        url: 'data:text/javascript,export const getHabitsAndLogsAction = globalThis.getTestHabits; export const getHistoricalHabitLogsAction = globalThis.getTestHistoricalLogs; export const saveHabitAction = () => ({ success: true }), deleteHabitAction = () => ({ success: true }), saveHabitLogAction = globalThis.writeTestLog, reorderHabitsAction = () => ({ success: true }), saveDayNoteAction = globalThis.writeTestNote;',
         shortCircuit: true,
       };
     }
@@ -162,6 +201,8 @@ test('clearLocalUserData purges user-scoped vault keys when synced and preserves
   const vaultKeys = [
     `zenith_habits_${activeUserId}`,
     `zenith_logs_${activeUserId}`,
+    `zenith_logs_watermark_${activeUserId}`,
+    `zenith_history_loaded_${activeUserId}`,
     `zenith_day_notes_${activeUserId}`,
     `zenith_day_notes_meta_${activeUserId}`,
     `zenith_projects_v1_${activeUserId}`,
@@ -268,12 +309,13 @@ test('toggleHabit persists skipped logs optimistically, enforces date bounds, an
   assert.equal(useHabitStore().logs[`${habit.id}_${tomorrow}`], undefined);
   assert.equal(useHabitStore().logs[`${habit.id}_${yesterday}`], undefined);
 
-  // Eligible date (today) saves optimistically to memory + localStorage and queues cloud write
+  // Eligible date (today) saves optimistically to memory + localStorage (flushed on pagehide) and queues cloud write
   await useHabitStore().toggleHabit(habit.id, today, false, 0, 'skipped');
   const key = `${habit.id}_${today}`;
   assert.equal(useHabitStore().logs[key]?.status, 'skipped');
   assert.equal(useHabitStore().logs[key]?.completed, false);
   assert.equal(useHabitStore().logs[key]?.value, 0);
+  globalThis.dispatchWindowEvent('pagehide');
   const persisted = JSON.parse(storage.get(`zenith_logs_${user.id}`));
   assert.equal(persisted[key]?.status, 'skipped');
 
@@ -298,4 +340,375 @@ test('toggleHabit persists skipped logs optimistically, enforces date bounds, an
   await retrySync;
   assert.equal(useHabitStore().syncError, null);
   assert.equal(useHabitStore().logs[key]?.status, 'skipped');
+});
+
+test('watermark delta sync merges changed logs, prunes deleted habits, and falls back on missing/stale watermarks', async () => {
+  clearLocalUserData();
+  storage.clear();
+  postedMessages.length = 0;
+  reads = 0;
+  lastSyncOptions = undefined;
+  activeUserId = '44444444-4444-4444-8444-444444444444';
+  const user = {
+    id: activeUserId,
+    username: 'Delta',
+    email: 'delta@example.com',
+    avatarUrl: null,
+    provider: 'email',
+  };
+  const habit1 = {
+    id: 'h-1',
+    title: 'Read',
+    archived: false,
+    order: 0,
+    target_value: 1,
+    created_at: '2026-01-01T00:00:00.000Z',
+  };
+  const habit2 = {
+    id: 'h-2',
+    title: 'Run',
+    archived: false,
+    order: 1,
+    target_value: 1,
+    created_at: '2026-01-01T00:00:00.000Z',
+  };
+  const today = getTodayDateString();
+  const initialWatermark = new Date(Date.now() - 60_000).toISOString();
+  const log1 = {
+    id: 'log-1',
+    habit_id: 'h-1',
+    date: today,
+    completed: true,
+    value: 1,
+    created_at: initialWatermark,
+    updated_at: initialWatermark,
+  };
+  const log2 = {
+    id: 'log-2',
+    habit_id: 'h-2',
+    date: today,
+    completed: true,
+    value: 1,
+    created_at: initialWatermark,
+    updated_at: initialWatermark,
+  };
+
+  setCurrentUser(user);
+
+  // 1. Initial sync has no watermark -> full 60-day window sync
+  const sync1 = useHabitStore().syncWithCloud();
+  assert.equal(lastSyncOptions, undefined);
+  finishSync({
+    success: true,
+    isConfigured: true,
+    user,
+    habits: [habit1, habit2],
+    logs: { [`h-1_${today}`]: log1, [`h-2_${today}`]: log2 },
+    dayNotes: {},
+    syncMode: 'window',
+    syncedAt: initialWatermark,
+    windowStartDate: '2026-10-26',
+  });
+  await sync1;
+  assert.equal(storage.get(`zenith_logs_watermark_${activeUserId}`), initialWatermark);
+  assert.equal(Object.keys(useHabitStore().logs).length, 2);
+
+  // 2. Subsequent steady-state sync passes sinceUpdatedAt and handles 0 rows without mutating logs or JSON.stringify on logs
+  const prevLogsRef = useHabitStore().logs;
+  const watermark2 = new Date().toISOString();
+  const origStringify = JSON.stringify;
+  let stringifiedLogs = false;
+  JSON.stringify = (value, ...rest) => {
+    if (value === prevLogsRef) stringifiedLogs = true;
+    return origStringify(value, ...rest);
+  };
+  try {
+    const sync2 = useHabitStore().syncWithCloud(true);
+    assert.deepEqual(lastSyncOptions, { sinceUpdatedAt: initialWatermark });
+    finishSync({
+      success: true,
+      isConfigured: true,
+      user,
+      habits: [habit1, habit2],
+      logs: {},
+      dayNotes: {},
+      syncMode: 'delta',
+      syncedAt: watermark2,
+    });
+    await sync2;
+  } finally {
+    JSON.stringify = origStringify;
+  }
+  assert.equal(
+    stringifiedLogs,
+    false,
+    'steady-state delta sync must not JSON.stringify globalLogs'
+  );
+  assert.equal(
+    useHabitStore().logs,
+    prevLogsRef,
+    'steady-state 0-row delta must keep logs reference'
+  );
+  assert.equal(storage.get(`zenith_logs_watermark_${activeUserId}`), watermark2);
+
+  // 3. Delta sync merges updated log AND prunes logs for deleted habit2
+  const updatedLog1 = { ...log1, completed: false, value: 0, updated_at: watermark2 };
+  const sync3 = useHabitStore().syncWithCloud(true);
+  assert.deepEqual(lastSyncOptions, { sinceUpdatedAt: watermark2 });
+  finishSync({
+    success: true,
+    isConfigured: true,
+    user,
+    habits: [habit1],
+    logs: { [`h-1_${today}`]: updatedLog1 },
+    dayNotes: {},
+    syncMode: 'delta',
+    syncedAt: watermark2,
+  });
+  await sync3;
+  assert.equal(useHabitStore().logs[`h-1_${today}`].completed, false);
+  assert.equal(useHabitStore().logs[`h-2_${today}`], undefined);
+
+  // 4. Stale (>370 days) or invalid watermark in localStorage falls back to full-window sync
+  clearLocalUserData();
+  storage.clear();
+  setCurrentUser(user);
+  storage.set(`zenith_logs_watermark_${activeUserId}`, 'not-a-valid-date');
+  loadLocalDataFromStorage(activeUserId);
+  const syncInvalid = useHabitStore().syncWithCloud();
+  assert.equal(lastSyncOptions, undefined);
+  finishSync({
+    success: true,
+    isConfigured: true,
+    user,
+    habits: [habit1],
+    logs: {},
+    dayNotes: {},
+    syncMode: 'window',
+    syncedAt: watermark2,
+  });
+  await syncInvalid;
+
+  clearLocalUserData();
+  storage.clear();
+  setCurrentUser(user);
+  const staleWatermark = new Date(Date.now() - 400 * 24 * 60 * 60 * 1000).toISOString();
+  storage.set(`zenith_logs_watermark_${activeUserId}`, staleWatermark);
+  loadLocalDataFromStorage(activeUserId);
+  const syncStale = useHabitStore().syncWithCloud();
+  assert.equal(lastSyncOptions, undefined);
+  finishSync({
+    success: true,
+    isConfigured: true,
+    user,
+    habits: [habit1],
+    logs: {},
+    dayNotes: {},
+    syncMode: 'window',
+    syncedAt: watermark2,
+  });
+  await syncStale;
+});
+
+test('SYNC_DELTA updates single log across tabs and loadHistoricalLogs merges older rows without clobbering newer ones', async () => {
+  clearLocalUserData();
+  storage.clear();
+  postedMessages.length = 0;
+  historyReads = 0;
+  rejectLog = false;
+  activeUserId = '55555555-5555-4555-8555-555555555555';
+  const user = {
+    id: activeUserId,
+    username: 'CrossTab',
+    email: 'cross@example.com',
+    avatarUrl: null,
+    provider: 'email',
+  };
+  const habit = {
+    id: 'h-cross',
+    title: 'Meditate',
+    archived: false,
+    order: 0,
+    target_value: 1,
+    created_at: '2025-01-01T00:00:00.000Z',
+  };
+  const today = getTodayDateString();
+  const recentLog = {
+    id: 'log-recent',
+    habit_id: habit.id,
+    date: today,
+    completed: true,
+    value: 1,
+    created_at: '2026-12-25T00:00:00.000Z',
+    updated_at: '2026-12-25T00:00:00.000Z',
+  };
+
+  setCurrentUser(user);
+  const initSync = useHabitStore().syncWithCloud();
+  finishSync({
+    success: true,
+    isConfigured: true,
+    user,
+    habits: [habit],
+    logs: { [`${habit.id}_${today}`]: recentLog },
+    dayNotes: {},
+    syncMode: 'window',
+    syncedAt: new Date().toISOString(),
+    windowStartDate: '2026-10-26',
+  });
+  await initSync;
+
+  // Receive SYNC_DELTA from another tab for same user
+  const deltaLog = {
+    id: 'log-delta',
+    habit_id: habit.id,
+    date: '2026-12-24',
+    completed: true,
+    value: 1,
+    created_at: '2026-12-24T10:00:00.000Z',
+    updated_at: '2026-12-24T10:00:00.000Z',
+  };
+  receive({
+    data: {
+      type: 'SYNC_DELTA',
+      userId: activeUserId,
+      logs: { [`${habit.id}_2026-12-24`]: deltaLog },
+    },
+  });
+  assert.deepEqual(useHabitStore().logs[`${habit.id}_2026-12-24`], deltaLog);
+  assert.deepEqual(useHabitStore().logs[`${habit.id}_${today}`], recentLog);
+
+  // Ignore SYNC_DELTA for different user
+  receive({
+    data: {
+      type: 'SYNC_DELTA',
+      userId: 'other-user',
+      logs: { [`${habit.id}_2026-12-23`]: { ...deltaLog, date: '2026-12-23' } },
+    },
+  });
+  assert.equal(useHabitStore().logs[`${habit.id}_2026-12-23`], undefined);
+
+  // Deduplicated historical load merges older rows and sets history flag
+  const hist1 = useHabitStore().loadHistoricalLogs();
+  const hist2 = useHabitStore().loadHistoricalLogs();
+  assert.equal(historyReads, 1);
+  assert.equal(lastHistoryBeforeDate, '2026-10-26');
+  const oldLog = {
+    id: 'log-old',
+    habit_id: habit.id,
+    date: '2026-03-01',
+    completed: true,
+    value: 1,
+    created_at: '2026-03-01T10:00:00.000Z',
+    updated_at: '2026-03-01T10:00:00.000Z',
+  };
+  finishHistorySync({
+    success: true,
+    isConfigured: true,
+    logs: { [`${habit.id}_2026-03-01`]: oldLog },
+    rangeStartDate: '2025-12-20',
+    rangeEndDate: '2026-10-26',
+  });
+  await Promise.all([hist1, hist2]);
+  assert.equal(useHabitStore().isHistoryLoaded, true);
+  assert.equal(storage.get(`zenith_history_loaded_${activeUserId}`), 'true');
+  assert.deepEqual(useHabitStore().logs[`${habit.id}_2026-03-01`], oldLog);
+
+  // Calling loadHistoricalLogs again after loaded is a no-op
+  await useHabitStore().loadHistoricalLogs();
+  assert.equal(historyReads, 1);
+});
+
+test('rapid habit toggles debounce localStorage writes, send compact SYNC_DELTA, and flush synchronously on pagehide/visibilitychange', async () => {
+  clearLocalUserData();
+  storage.clear();
+  setItemCalls.length = 0;
+  postedMessages.length = 0;
+  logWrites = 0;
+  rejectLog = true;
+  activeUserId = '66666666-6666-4666-8666-666666666666';
+  const user = {
+    id: activeUserId,
+    username: 'Debounce',
+    email: 'debounce@example.com',
+    avatarUrl: null,
+    provider: 'email',
+  };
+  const habits = Array.from({ length: 10 }, (_, idx) => ({
+    id: `habit-${idx}`,
+    title: `Habit ${idx}`,
+    archived: false,
+    order: idx,
+    target_value: 1,
+    created_at: '2026-01-01T00:00:00.000Z',
+  }));
+  const today = getTodayDateString();
+
+  setCurrentUser(user);
+  const initSync = useHabitStore().syncWithCloud();
+  finishSync({
+    success: true,
+    isConfigured: true,
+    user,
+    habits,
+    logs: {},
+    dayNotes: {},
+    syncMode: 'window',
+    syncedAt: new Date().toISOString(),
+  });
+  await initSync;
+  // Flush initial sync persistence so we start clean
+  globalThis.dispatchWindowEvent('pagehide');
+  setItemCalls.length = 0;
+  postedMessages.length = 0;
+
+  // Toggle 10 habits rapidly while offline
+  const logsKey = `zenith_logs_${activeUserId}`;
+  const { toggleHabit } = useHabitStore();
+  for (const h of habits) {
+    await toggleHabit(h.id, today);
+  }
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(logWrites >= 1, 'offline toggle should attempt cloud write');
+
+  // Zero synchronous full-log localStorage.setItem calls during the 10 toggles
+  const syncLogWrites = setItemCalls.filter((k) => k === logsKey);
+  assert.equal(syncLogWrites.length, 0, 'toggleHabit must not synchronously write full logs');
+
+  // Every toggle sent a compact SYNC_DELTA with exactly 1 log entry
+  assert.equal(postedMessages.length, 10);
+  for (const msg of postedMessages) {
+    assert.equal(msg.type, 'SYNC_DELTA');
+    assert.equal(Object.keys(msg.logs).length, 1);
+  }
+
+  // Trigger hidden visibilitychange -> flushes logs & pending keys synchronously in 1 write
+  globalThis.document.visibilityState = 'hidden';
+  globalThis.dispatchDocumentEvent('visibilitychange');
+  globalThis.document.visibilityState = 'visible';
+
+  const flushedLogWrites = setItemCalls.filter((k) => k === logsKey);
+  assert.equal(flushedLogWrites.length, 1, 'visibilitychange hidden must flush logs in one write');
+
+  const persistedLogs = JSON.parse(storage.get(logsKey));
+  assert.equal(Object.keys(persistedLogs).length, 10);
+  const pendingKeys = JSON.parse(storage.get(`zenith_pending_keys_${activeUserId}`));
+  assert.equal(pendingKeys.length, 10);
+
+  // Also verify deferred debounce timer coalesces multiple rapid toggles into 1 write without unload
+  setItemCalls.length = 0;
+  for (let i = 0; i < 5; i++) {
+    await toggleHabit(habits[i].id, today);
+  }
+  assert.equal(
+    setItemCalls.filter((k) => k === logsKey).length,
+    0,
+    'rapid toggles must not write synchronously before debounce timer fires'
+  );
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  assert.equal(
+    setItemCalls.filter((k) => k === logsKey).length,
+    1,
+    'debounced timer must coalesce 5 rapid toggles into a single localStorage write'
+  );
 });
