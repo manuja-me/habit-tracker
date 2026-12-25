@@ -3,6 +3,8 @@
 import React, { useState } from 'react';
 import {
   Check,
+  ChevronDown,
+  ChevronUp,
   Flame,
   Edit3,
   Trash2,
@@ -39,6 +41,10 @@ interface MinimalHabitItemProps {
   dateStr: string;
   isFocused?: boolean;
   isDraggable?: boolean;
+  canMoveUp?: boolean;
+  canMoveDown?: boolean;
+  onMoveUp?: () => void;
+  onMoveDown?: () => void;
   onToggle: (habitId: string, dateStr: string, completed?: boolean, value?: number) => void;
   onEdit: (habit: Habit) => void;
   onDelete: (habitId: string) => void;
@@ -57,6 +63,10 @@ export function MinimalHabitItem({
   dateStr,
   isFocused,
   isDraggable = true,
+  canMoveUp = false,
+  canMoveDown = false,
+  onMoveUp,
+  onMoveDown,
   onToggle,
   onEdit,
   onDelete,
@@ -141,6 +151,7 @@ export function MinimalHabitItem({
         : 0;
 
   const daysRemaining = Math.max(0, weaningStatus.targetDaysClean - weaningStatus.daysClean);
+  const showReorderControls = Boolean((onMoveUp || onMoveDown) && (canMoveUp || canMoveDown));
 
   return (
     <div
@@ -297,6 +308,40 @@ export function MinimalHabitItem({
             </div>
           ) : (
             <>
+              {showReorderControls && (
+                <>
+                  <button
+                    type="button"
+                    disabled={!canMoveUp}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onMoveUp?.();
+                    }}
+                    aria-label={`Move ${habit.title} up`}
+                    title={`Move ${habit.title} up`}
+                    data-reorder-habit-id={habit.id}
+                    data-reorder-direction="up"
+                    className="w-10 h-10 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-[8px] text-muted hover:text-main hover:bg-subtle disabled:opacity-35 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-muted transition-colors touch-manipulation"
+                  >
+                    <ChevronUp className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canMoveDown}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onMoveDown?.();
+                    }}
+                    aria-label={`Move ${habit.title} down`}
+                    title={`Move ${habit.title} down`}
+                    data-reorder-habit-id={habit.id}
+                    data-reorder-direction="down"
+                    className="w-10 h-10 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-[8px] text-muted hover:text-main hover:bg-subtle disabled:opacity-35 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-muted transition-colors touch-manipulation"
+                  >
+                    <ChevronDown className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 onClick={() => onEdit(habit)}
