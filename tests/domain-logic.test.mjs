@@ -39,6 +39,8 @@ const {
   calculateHabitStats,
   buildHeatmapCalendarWindow,
   generateHeatmapData,
+  getWeeklyQuotaProgress,
+  isWeeklyHabitSatisfiedForWeek,
 } = await import('../src/lib/utils/streaks.ts');
 const { calculateWeaningStatus } = await import('../src/lib/utils/tapering.ts');
 const { calculateGamificationProfile } = await import('../src/lib/utils/gamification.ts');
@@ -330,6 +332,241 @@ test('Presence & inactivity: midnight rollover within threshold does not trigger
 
   delete globalThis.window;
   delete globalThis.localStorage;
+});
+
+function makeCompletedLog(habitId, dateStr) {
+  return {
+    id: `log-${habitId}-${dateStr}`,
+    habit_id: habitId,
+    date: dateStr,
+    completed: true,
+    value: 1,
+    created_at: dateStr,
+    updated_at: dateStr,
+  };
+}
+
+test('Weekly quota: isHabitDueOnDate enables any day from start date onward', () => {
+  const weeklyHabit = makeHabit({
+    id: 'h-weekly-due',
+    frequency: 'weekly',
+    weekly_target: 3,
+    created_at: '2026-12-09', // Wednesday
+  });
+
+  // Before creation date -> not due
+  assert.equal(isHabitDueOnDate(weeklyHabit, '2026-12-08'), false);
+  // Every day from creation onward (Wed..Sun, Mon, Tue) -> due
+  for (const d of [
+    '2026-12-09',
+    '2026-12-10',
+    '2026-12-11',
+    '2026-12-12',
+    '2026-12-13',
+    '2026-12-14',
+    '2026-12-15',
+  ]) {
+    assert.equal(isHabitDueOnDate(weeklyHabit, d), true, `expected weekly habit due on ${d}`);
+  }
+});
+
+test('Weekly quota: flexible weekdays sustain ISO-week streak, mid-week gaps do not break streak, and hitting target early extends streak', () => {
+  // Week 1: Mon 2026-12-07 .. Sun 2026-12-13
+  // Week 2: Mon 2026-12-14 .. Sun 2026-12-20
+  // Week 3 (in progress): Mon 2026-12-21 .. Sun 2026-12-27
+  const workout = makeHabit({
+    id: 'h-workout',
+    title: 'Workout',
+    frequency: 'weekly',
+    weekly_target: 3,
+    created_at: '2026-12-07',
+  });
+
+  const logs = {
+    // Week 1: Tue, Thu, Sun (3/3)
+    'h-workout_2026-12-08': makeCompletedLog('h-workout', '2026-12-08'),
+    'h-workout_2026-12-10': makeCompletedLog('h-workout', '2026-12-10'),
+    'h-workout_2026-12-13': makeCompletedLog('h-workout', '2026-12-13'),
+    // Week 2: Mon, Wed, Sat (3/3)
+    'h-workout_2026-12-14': makeCompletedLog('h-workout', '2026-12-14'),
+    'h-workout_2026-12-16': makeCompletedLog('h-workout', '2026-12-16'),
+    'h-workout_2026-12-19': makeCompletedLog('h-workout', '2026-12-19'),
+    // Week 3 (in progress): Mon, Thu (2/3 so far, skipped Tue/Wed)
+    'h-workout_2026-12-21': makeCompletedLog('h-workout', '2026-12-21'),
+    'h-workout_2026-12-24': makeCompletedLog('h-workout', '2026-12-24'),
+  };
+
+  // On Friday 2026-12-25: 2/3 in current week does not break the 2-week streak
+  const fridayNow = new Date('2026-12-25T12:00:00');
+  const midWeekStats = calculateHabitStats(workout, logs, fridayNow);
+  assert.equal(midWeekStats.currentStreak, 2);
+  assert.equal(midWeekStats.longestStreak, 2);
+  assert.equal(midWeekStats.totalCompletions, 8);
+
+  const midWeekProgress = getWeeklyQuotaProgress(workout, logs, '2026-12-25', '2026-12-25');
+  assert.equal(midWeekProgress.completed, 2);
+  assert.equal(midWeekProgress.target, 3);
+  assert.equal(midWeekProgress.isMet, false);
+
+  // Completing 3rd workout on Saturday 2026-12-26 immediately counts toward currentStreak
+  logs['h-workout_2026-12-26'] = makeCompletedLog('h-workout', '2026-12-26');
+  const saturdayNow = new Date('2026-12-26T12:00:00');
+  const metEarlyStats = calculateHabitStats(workout, logs, saturdayNow);
+  assert.equal(metEarlyStats.currentStreak, 3);
+  assert.equal(metEarlyStats.longestStreak, 3);
+  assert.equal(metEarlyStats.totalCompletions, 9);
+
+  const metProgress = getWeeklyQuotaProgress(workout, logs, '2026-12-26', '2026-12-26');
+  assert.equal(metProgress.completed, 3);
+  assert.equal(metProgress.isMet, true);
+});
+
+test('Weekly quota: missed completed week resets streak on Monday while preserving longest streak', () => {
+  const workout = makeHabit({
+    id: 'h-reset',
+    title: 'Workout',
+    frequency: 'weekly',
+    weekly_target: 3,
+    created_at: '2026-12-07',
+  });
+
+  const logs = {
+    // Week 1 (Dec 7-13): 3/3 met
+    'h-reset_2026-12-07': makeCompletedLog('h-reset', '2026-12-07'),
+    'h-reset_2026-12-09': makeCompletedLog('h-reset', '2026-12-09'),
+    'h-reset_2026-12-11': makeCompletedLog('h-reset', '2026-12-11'),
+    // Week 2 (Dec 14-20): 3/3 met
+    'h-reset_2026-12-15': makeCompletedLog('h-reset', '2026-12-15'),
+    'h-reset_2026-12-17': makeCompletedLog('h-reset', '2026-12-17'),
+    'h-reset_2026-12-20': makeCompletedLog('h-reset', '2026-12-20'),
+    // Week 3 (Dec 21-27): only 2/3 completed
+    'h-reset_2026-12-22': makeCompletedLog('h-reset', '2026-12-22'),
+    'h-reset_2026-12-25': makeCompletedLog('h-reset', '2026-12-25'),
+  };
+
+  // Still Sunday 2026-12-27: week not over yet, streak remains 2
+  const sundayStats = calculateHabitStats(workout, logs, new Date('2026-12-27T18:00:00'));
+  assert.equal(sundayStats.currentStreak, 2);
+  assert.equal(sundayStats.longestStreak, 2);
+
+  // Monday 2026-12-28: Week 3 ended with 2/3 -> currentStreak resets to 0, longestStreak stays 2
+  const mondayStats = calculateHabitStats(workout, logs, new Date('2026-12-28T09:00:00'));
+  assert.equal(mondayStats.currentStreak, 0);
+  assert.equal(mondayStats.longestStreak, 2);
+  assert.equal(mondayStats.totalCompletions, 8);
+});
+
+test('Weekly quota: 30-day completion rate compares logged completions against expected weekly targets', () => {
+  // 4 full weeks: Mon 2026-11-30 .. Sun 2026-12-27 (28 active days)
+  const workout = makeHabit({
+    id: 'h-rate',
+    title: 'Strength',
+    frequency: 'weekly',
+    weekly_target: 3,
+    created_at: '2026-11-30',
+  });
+
+  // 3 completions in each of the 4 weeks = 12 completions (expected = 12, not 28)
+  const dates = [
+    '2026-12-01',
+    '2026-12-03',
+    '2026-12-05',
+    '2026-12-08',
+    '2026-12-10',
+    '2026-12-13',
+    '2026-12-14',
+    '2026-12-17',
+    '2026-12-19',
+    '2026-12-22',
+    '2026-12-24',
+    '2026-12-27',
+  ];
+  const logs = Object.fromEntries(dates.map((d) => [`h-rate_${d}`, makeCompletedLog('h-rate', d)]));
+
+  const stats = calculateHabitStats(workout, logs, new Date('2026-12-27T12:00:00'));
+  assert.equal(stats.completionRate30Days, 100);
+  assert.equal(stats.currentStreak, 4);
+  assert.equal(stats.longestStreak, 4);
+});
+
+test('Weekly quota: isWeeklyHabitSatisfiedForWeek reflects whether weekly target is met', () => {
+  const weeklyHabit = makeHabit({
+    id: 'h-weekly',
+    title: 'Gym',
+    frequency: 'weekly',
+    weekly_target: 3,
+    created_at: '2026-12-21',
+  });
+
+  // Weekly habit completed Mon, Tue, Wed (3/3) -> satisfied on Thu 2026-12-24
+  const logs = {
+    'h-weekly_2026-12-21': makeCompletedLog('h-weekly', '2026-12-21'),
+    'h-weekly_2026-12-22': makeCompletedLog('h-weekly', '2026-12-22'),
+    'h-weekly_2026-12-23': makeCompletedLog('h-weekly', '2026-12-23'),
+  };
+
+  assert.equal(isWeeklyHabitSatisfiedForWeek(weeklyHabit, '2026-12-24', logs, '2026-12-24'), true);
+
+  // If weekly habit has only 2/3 so far, it is not yet satisfied
+  const partialLogs = {
+    'h-weekly_2026-12-21': makeCompletedLog('h-weekly', '2026-12-21'),
+    'h-weekly_2026-12-22': makeCompletedLog('h-weekly', '2026-12-22'),
+  };
+  assert.equal(
+    isWeeklyHabitSatisfiedForWeek(weeklyHabit, '2026-12-24', partialLogs, '2026-12-24'),
+    false
+  );
+});
+
+test('Weekly quota: skipped days do not count as completions and preserve streak when an entire week is skipped', () => {
+  const weeklyHabit = makeHabit({
+    id: 'h-weekly-skip',
+    title: 'Swim',
+    frequency: 'weekly',
+    weekly_target: 2,
+    created_at: '2026-12-07',
+  });
+  // Week 1 (Dec 7-13): 2 completions (met)
+  // Week 2 (Dec 14-20): all 7 days skipped (neutral, preserves streak)
+  // Week 3 (Dec 21-27, now=Dec 24): 1 completed + 1 skipped (not met yet, streak stays 1)
+  const logs = {
+    'h-weekly-skip_2026-12-08': makeCompletedLog('h-weekly-skip', '2026-12-08'),
+    'h-weekly-skip_2026-12-10': makeCompletedLog('h-weekly-skip', '2026-12-10'),
+    'h-weekly-skip_2026-12-21': makeCompletedLog('h-weekly-skip', '2026-12-21'),
+    'h-weekly-skip_2026-12-22': {
+      id: 'log-skip-22',
+      habit_id: 'h-weekly-skip',
+      date: '2026-12-22',
+      completed: false,
+      status: 'skipped',
+      value: 0,
+      created_at: '2026-12-22',
+      updated_at: '2026-12-22',
+    },
+  };
+  for (let d = 14; d <= 20; d++) {
+    const dateStr = `2026-12-${d}`;
+    logs[`h-weekly-skip_${dateStr}`] = {
+      id: `log-skip-${d}`,
+      habit_id: 'h-weekly-skip',
+      date: dateStr,
+      completed: false,
+      status: 'skipped',
+      value: 0,
+      created_at: dateStr,
+      updated_at: dateStr,
+    };
+  }
+
+  const progress = getWeeklyQuotaProgress(weeklyHabit, logs, '2026-12-24', '2026-12-24');
+  assert.equal(progress.completed, 1);
+  assert.equal(progress.target, 2);
+  assert.equal(progress.isMet, false);
+
+  const stats = calculateHabitStats(weeklyHabit, logs, new Date(2026, 11, 24, 12, 0, 0));
+  assert.equal(stats.totalCompletions, 3);
+  assert.equal(stats.currentStreak, 1);
+  assert.equal(stats.longestStreak, 1);
 });
 
 test('Skipped logs: preserves streaks without incrementing completions, excludes from 30d rate and heatmap, and preserves backward compatibility', () => {

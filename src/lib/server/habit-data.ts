@@ -53,6 +53,7 @@ export interface DbHabitRecord {
   target_unit?: string | null;
   frequency: HabitFrequency;
   custom_days?: number[] | null;
+  weekly_target?: number | null;
   replacement_habit_id?: string | null;
   archived?: boolean | null;
   sort_order?: number | null;
@@ -293,6 +294,7 @@ export function buildHabitDashboardPayload({
       target_unit: h.target_unit || '',
       frequency: h.frequency,
       custom_days: h.custom_days || [],
+      weekly_target: typeof h.weekly_target === 'number' ? h.weekly_target : undefined,
       archived: Boolean(h.archived),
       order: h.sort_order || 0,
       created_at: h.created_at,

@@ -125,6 +125,18 @@ export function getHabitCreatedDateString(habit: Habit, fallbackStr?: string): s
   return format(parsed, 'yyyy-MM-dd');
 }
 
+export function isWeeklyQuotaHabit(habit: Habit): boolean {
+  return habit.frequency === 'weekly' && habit.nature !== 'dont';
+}
+
+export function getWeeklyTarget(habit: Habit): number {
+  const raw = habit.weekly_target;
+  if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 1 && raw <= 7) {
+    return raw;
+  }
+  return 1;
+}
+
 export function isHabitDueOnDate(
   habit: Habit,
   dateStr: string,
@@ -144,6 +156,8 @@ export function isHabitDueOnDate(
 
   switch (habit.frequency) {
     case 'daily':
+      return true;
+    case 'weekly':
       return true;
     case 'weekdays':
       return dayOfWeek >= 1 && dayOfWeek <= 5;

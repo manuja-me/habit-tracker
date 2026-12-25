@@ -14,7 +14,12 @@ import {
   type InitialHabitStoreData,
 } from '../lib/store';
 import { Habit, HabitLogStatus } from '../lib/types';
-import { calculateHabitStats, isDaySkipped, isDaySuccessful } from '../lib/utils/streaks';
+import {
+  calculateHabitStats,
+  isDaySkipped,
+  isDaySuccessful,
+  isWeeklyHabitSatisfiedForWeek,
+} from '../lib/utils/streaks';
 import { getTodayDateString, isHabitDueOnDate } from '../lib/utils/date';
 import { calculateGamificationProfile } from '../lib/utils/gamification';
 import { signOutAction, type AppUser } from '../lib/server/auth';
@@ -399,7 +404,12 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
   }, [habits, logs]);
 
   const { completedCount, totalCount } = useMemo(() => {
-    const activeDue = dueHabits.filter((h) => !isDaySkipped(h, selectedDate, logs));
+    const activeDue = dueHabits.filter(
+      (h) =>
+        !isDaySkipped(h, selectedDate, logs) &&
+        (!isWeeklyHabitSatisfiedForWeek(h, selectedDate, logs) ||
+          isDaySuccessful(h, selectedDate, logs))
+    );
     const total = activeDue.length;
     const completed = activeDue.filter((h) => {
       return isDaySuccessful(h, selectedDate, logs);
@@ -428,7 +438,8 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
           (h) =>
             isHabitDueOnDate(h, todayStr) &&
             !isDaySkipped(h, todayStr, logs, todayStr) &&
-            !isDaySuccessful(h, todayStr, logs, todayStr)
+            !isDaySuccessful(h, todayStr, logs, todayStr) &&
+            !isWeeklyHabitSatisfiedForWeek(h, todayStr, logs, todayStr)
         );
         if (pendingToday.length > 0) {
           localStorage.setItem('zenith_reminder_last_date', todayStr);

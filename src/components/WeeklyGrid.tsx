@@ -19,6 +19,7 @@ import {
   getTodayDateString,
   getWeekDays,
   isHabitDueOnDate,
+  isWeeklyQuotaHabit,
   parseDate,
 } from '../lib/utils/date';
 import {
@@ -28,6 +29,7 @@ import {
   isHabitSlipped,
 } from '../lib/utils/habit-input';
 import { getHabitIcon } from '../lib/utils/icons';
+import { getWeeklyQuotaProgress } from '../lib/utils/streaks';
 
 interface WeeklyGridProps {
   habits: Habit[];
@@ -70,6 +72,10 @@ export function WeeklyGrid({
 
   const renderHabitRow = (habit: Habit) => {
     const isDont = habit.nature === 'dont';
+    const isWeekly = isWeeklyQuotaHabit(habit);
+    const weeklyProgress = isWeekly
+      ? getWeeklyQuotaProgress(habit, logs, weekDays[0], todayStr)
+      : null;
     const IconComponent = getHabitIcon(habit.icon);
 
     return (
@@ -87,7 +93,21 @@ export function WeeklyGrid({
             >
               <IconComponent className="w-3.5 h-3.5" />
             </span>
-            <span className="text-sm font-sans font-medium text-main truncate">{habit.title}</span>
+            <div className="min-w-0 flex-1">
+              <span className="block text-sm font-sans font-medium text-main truncate">
+                {habit.title}
+              </span>
+              {weeklyProgress && (
+                <span
+                  aria-label={`${weeklyProgress.completed} of ${weeklyProgress.target} completed this week`}
+                  className={`block font-mono text-[11px] tabular-nums leading-tight mt-0.5 ${
+                    weeklyProgress.isMet ? 'text-positive font-medium' : 'text-muted'
+                  }`}
+                >
+                  {weeklyProgress.completed}/{weeklyProgress.target} this week
+                </span>
+              )}
+            </div>
           </div>
         </th>
 
