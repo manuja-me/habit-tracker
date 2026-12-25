@@ -1,20 +1,33 @@
 'use client';
 
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { addDays, subDays } from 'date-fns';
-import { Check, ChevronLeft, ChevronRight, ShieldAlert, ShieldCheck } from 'lucide-react';
-import { Habit, HabitLog } from '../lib/types';
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  ShieldAlert,
+  ShieldCheck,
+  SkipForward,
+} from 'lucide-react';
+import { Habit, HabitLog, HabitLogStatus } from '../lib/types';
 import {
   formatDate,
   formatDayName,
   formatShortDate,
+  getHabitCreatedDateString,
   getTodayDateString,
   getWeekDays,
   isHabitDueOnDate,
   isWeeklyQuotaHabit,
   parseDate,
 } from '../lib/utils/date';
-import { getToggledLog, isHabitChecked } from '../lib/utils/habit-input';
+import {
+  getToggledLog,
+  isHabitChecked,
+  isHabitSkipped,
+  isHabitSlipped,
+} from '../lib/utils/habit-input';
 import { getHabitIcon } from '../lib/utils/icons';
 import { getWeeklyQuotaProgress } from '../lib/utils/streaks';
 
@@ -23,7 +36,13 @@ interface WeeklyGridProps {
   logs: Record<string, HabitLog>;
   selectedDate: string;
   onSelectDate: (date: string) => void;
-  onToggle: (habitId: string, dateStr: string, completed?: boolean, value?: number) => void;
+  onToggle: (
+    habitId: string,
+    dateStr: string,
+    completed?: boolean,
+    value?: number,
+    status?: HabitLogStatus
+  ) => void;
 }
 
 export function WeeklyGrid({
@@ -33,6 +52,7 @@ export function WeeklyGrid({
   onSelectDate,
   onToggle,
 }: WeeklyGridProps) {
+  const [isSkipMode, setIsSkipMode] = useState(false);
   const weekDays = useMemo(() => getWeekDays(selectedDate), [selectedDate]);
   const todayStr = getTodayDateString();
 
@@ -93,7 +113,9 @@ export function WeeklyGrid({
 
         {weekDays.map((dStr) => {
           const isToday = dStr === todayStr;
-          const isDue = isHabitDueOnDate(habit, dStr);
+          const createdDateStr = getHabitCreatedDateString(habit, todayStr);
+          const isDue = isHabitDueOnDate(habit, dStr, createdDateStr);
+          const canSkipDate = dStr >= createdDateStr && dStr <= todayStr;
           const log = logs[`${habit.id}_${dStr}`];
           const dayLabel = `${formatDayName(dStr)} ${formatShortDate(dStr)}`;
           const todayCellClass = isToday ? 'bg-[var(--accent-soft)]' : '';
@@ -114,29 +136,101 @@ export function WeeklyGrid({
             );
           }
 
+          const isSkipped = isHabitSkipped(log);
           const isCompleted = isHabitChecked(habit, log);
-          const toggleDay = () => {
-            const next = getToggledLog(habit, log);
-            onToggle(habit.id, dStr, next.completed, next.value);
+          const isSlippedUp = isHabitSlipped(habit, log);
+
+          const toggleSkip = () => {
+            if (!canSkipDate) return;
+            if (isSkipped) {
+              if (isDont) {
+                onToggle(habit.id, dStr, true, 0, 'completed');
+              } else {
+                onToggle(habit.id, dStr, false, 0, 'incomplete');
+              }
+              return;
+            }
+            onToggle(habit.id, dStr, false, 0, 'skipped');
           };
 
-          if (isDont) {
-            const isSlippedUp = !isCompleted;
+          const handleCellClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+            if (isSkipMode || e.shiftKey) {
+              toggleSkip();
+              return;
+            }
+            const next = getToggledLog(habit, log);
+            onToggle(
+              habit.id,
+              dStr,
+              next.completed,
+              next.value,
+              next.completed ? 'completed' : 'incomplete'
+            );
+          };
+
+          const handleCellContextMenu = (e: React.MouseEvent<HTMLButtonElement>) => {
+            if (!canSkipDate) return;
+            e.preventDefault();
+            toggleSkip();
+          };
+
+          const isDisabledInSkipMode = isSkipMode && !canSkipDate;
+
+          if (isSkipped) {
             return (
               <td key={dStr} className={`py-2 px-1 text-center align-middle ${todayCellClass}`}>
                 <button
                   type="button"
-                  onClick={toggleDay}
-                  aria-pressed={isCompleted}
+                  disabled={isDisabledInSkipMode}
+                  onClick={handleCellClick}
+                  onContextMenu={handleCellContextMenu}
+                  aria-pressed={isSkipMode ? true : false}
                   aria-label={
-                    isSlippedUp
-                      ? `${habit.title} on ${dayLabel}: slipped. Mark as clean`
-                      : `${habit.title} on ${dayLabel}: clean. Mark as slipped`
+                    isSkipMode
+                      ? `${habit.title} on ${dayLabel}: skipped. Clear skipped status`
+                      : isDont
+                        ? `${habit.title} on ${dayLabel}: skipped. Mark as clean`
+                        : `${habit.title} on ${dayLabel}: skipped. Mark complete`
                   }
                   title={
-                    isSlippedUp ? 'Slipped. Click to mark clean' : 'Clean. Click if you slipped'
+                    isSkipMode
+                      ? 'Skipped. Click to clear skipped status'
+                      : 'Skipped (streak protected). Click to log or Shift+click to unskip'
                   }
-                  className={`w-11 h-11 min-w-[44px] min-h-[44px] rounded-[8px] inline-flex items-center justify-center transition-[background-color,border-color,color,transform] duration-150 active:scale-95 touch-manipulation border ${
+                  className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-[8px] inline-flex items-center justify-center transition-[background-color,border-color,color,transform] duration-150 active:scale-95 touch-manipulation border border-dashed border-strong bg-subtle text-sub hover:border-accent hover:text-main disabled:opacity-45"
+                >
+                  <SkipForward className="w-4 h-4 stroke-[2.25]" aria-hidden="true" />
+                </button>
+              </td>
+            );
+          }
+
+          if (isDont) {
+            return (
+              <td key={dStr} className={`py-2 px-1 text-center align-middle ${todayCellClass}`}>
+                <button
+                  type="button"
+                  disabled={isDisabledInSkipMode}
+                  onClick={handleCellClick}
+                  onContextMenu={handleCellContextMenu}
+                  aria-pressed={isSkipMode ? false : isCompleted}
+                  aria-label={
+                    isSkipMode
+                      ? `${habit.title} on ${dayLabel}: ${isSlippedUp ? 'slipped' : 'clean'}. Mark as skipped`
+                      : isSlippedUp
+                        ? `${habit.title} on ${dayLabel}: slipped. Mark as clean`
+                        : `${habit.title} on ${dayLabel}: clean. Mark as slipped`
+                  }
+                  title={
+                    isDisabledInSkipMode
+                      ? 'Future dates cannot be skipped'
+                      : isSkipMode
+                        ? 'Click to mark day as skipped'
+                        : isSlippedUp
+                          ? 'Slipped. Click to mark clean (Shift+click to skip)'
+                          : 'Clean. Click if you slipped (Shift+click to skip)'
+                  }
+                  className={`w-11 h-11 min-w-[44px] min-h-[44px] rounded-[8px] inline-flex items-center justify-center transition-[background-color,border-color,color,transform] duration-150 active:scale-95 touch-manipulation border disabled:opacity-45 ${
                     isSlippedUp
                       ? 'bg-destructive text-[var(--destructive-fg)] border-[var(--destructive)]'
                       : 'bg-positive-soft text-positive border-[var(--positive)]/40 hover:border-[var(--positive)]'
@@ -156,14 +250,27 @@ export function WeeklyGrid({
             <td key={dStr} className={`py-2 px-1 text-center align-middle ${todayCellClass}`}>
               <button
                 type="button"
-                onClick={toggleDay}
-                aria-pressed={isCompleted}
+                disabled={isDisabledInSkipMode}
+                onClick={handleCellClick}
+                onContextMenu={handleCellContextMenu}
+                aria-pressed={isSkipMode ? false : isCompleted}
                 aria-label={
-                  isCompleted
-                    ? `${habit.title} on ${dayLabel}: completed. Mark incomplete`
-                    : `${habit.title} on ${dayLabel}: incomplete. Mark complete`
+                  isSkipMode
+                    ? `${habit.title} on ${dayLabel}: ${isCompleted ? 'completed' : 'incomplete'}. Mark as skipped`
+                    : isCompleted
+                      ? `${habit.title} on ${dayLabel}: completed. Mark incomplete`
+                      : `${habit.title} on ${dayLabel}: incomplete. Mark complete`
                 }
-                className={`w-11 h-11 min-w-[44px] min-h-[44px] rounded-[8px] inline-flex items-center justify-center transition-[background-color,border-color,color,transform] duration-150 active:scale-95 touch-manipulation border ${
+                title={
+                  isDisabledInSkipMode
+                    ? 'Future dates cannot be skipped'
+                    : isSkipMode
+                      ? 'Click to mark day as skipped'
+                      : isCompleted
+                        ? 'Completed. Click to mark incomplete (Shift+click to skip)'
+                        : 'Incomplete. Click to complete (Shift+click to skip)'
+                }
+                className={`w-11 h-11 min-w-[44px] min-h-[44px] rounded-[8px] inline-flex items-center justify-center transition-[background-color,border-color,color,transform] duration-150 active:scale-95 touch-manipulation border disabled:opacity-45 ${
                   isCompleted
                     ? 'bg-positive text-[var(--positive-fg)] border-[var(--positive)]'
                     : 'bg-input text-transparent border-main hover:border-strong'
@@ -202,36 +309,57 @@ export function WeeklyGrid({
             </p>
           </div>
 
-          <div
-            role="group"
-            aria-label="Week navigation"
-            className="inline-flex items-center justify-between sm:justify-start gap-1 rounded-[8px] border border-main bg-input p-1 self-start sm:self-auto"
-          >
+          <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
             <button
               type="button"
-              onClick={handlePrevWeek}
-              aria-label="Previous week"
-              title="Previous week"
-              className="w-11 h-11 min-w-[44px] min-h-[44px] sm:w-9 sm:h-9 sm:min-w-[36px] sm:min-h-[36px] rounded-[6px] inline-flex items-center justify-center text-sub hover:bg-subtle hover:text-main transition-colors touch-manipulation"
+              onClick={() => setIsSkipMode((prev) => !prev)}
+              aria-pressed={isSkipMode}
+              aria-label={
+                isSkipMode
+                  ? 'Exit skip mode'
+                  : 'Enter skip mode to mark rest days on the weekly grid'
+              }
+              className={`min-h-[44px] sm:min-h-[38px] px-3 rounded-[8px] border text-xs font-medium inline-flex items-center gap-1.5 transition-colors touch-manipulation whitespace-nowrap ${
+                isSkipMode
+                  ? 'bg-subtle border-dashed border-accent text-main'
+                  : 'bg-input border-main text-sub hover:border-strong hover:text-main'
+              }`}
             >
-              <ChevronLeft className="w-4 h-4" aria-hidden="true" />
+              <SkipForward className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{isSkipMode ? 'Skip mode: On' : 'Skip day'}</span>
             </button>
-            <button
-              type="button"
-              onClick={() => onSelectDate(todayStr)}
-              className="min-h-[44px] sm:min-h-[36px] px-3 rounded-[6px] text-xs font-medium text-sub hover:bg-subtle hover:text-main transition-colors touch-manipulation whitespace-nowrap"
+
+            <div
+              role="group"
+              aria-label="Week navigation"
+              className="inline-flex items-center justify-between sm:justify-start gap-1 rounded-[8px] border border-main bg-input p-1"
             >
-              Current week
-            </button>
-            <button
-              type="button"
-              onClick={handleNextWeek}
-              aria-label="Next week"
-              title="Next week"
-              className="w-11 h-11 min-w-[44px] min-h-[44px] sm:w-9 sm:h-9 sm:min-w-[36px] sm:min-h-[36px] rounded-[6px] inline-flex items-center justify-center text-sub hover:bg-subtle hover:text-main transition-colors touch-manipulation"
-            >
-              <ChevronRight className="w-4 h-4" aria-hidden="true" />
-            </button>
+              <button
+                type="button"
+                onClick={handlePrevWeek}
+                aria-label="Previous week"
+                title="Previous week"
+                className="w-11 h-11 min-w-[44px] min-h-[44px] sm:w-9 sm:h-9 sm:min-w-[36px] sm:min-h-[36px] rounded-[6px] inline-flex items-center justify-center text-sub hover:bg-subtle hover:text-main transition-colors touch-manipulation"
+              >
+                <ChevronLeft className="w-4 h-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onSelectDate(todayStr)}
+                className="min-h-[44px] sm:min-h-[36px] px-3 rounded-[6px] text-xs font-medium text-sub hover:bg-subtle hover:text-main transition-colors touch-manipulation whitespace-nowrap"
+              >
+                Current week
+              </button>
+              <button
+                type="button"
+                onClick={handleNextWeek}
+                aria-label="Next week"
+                title="Next week"
+                className="w-11 h-11 min-w-[44px] min-h-[44px] sm:w-9 sm:h-9 sm:min-w-[36px] sm:min-h-[36px] rounded-[6px] inline-flex items-center justify-center text-sub hover:bg-subtle hover:text-main transition-colors touch-manipulation"
+              >
+                <ChevronRight className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
           </div>
         </div>
 
@@ -331,9 +459,44 @@ export function WeeklyGrid({
                 </tbody>
               </table>
             </div>
-            <p className="mt-3 text-xs text-muted">
-              Scheduled days shown from each habit&apos;s start date.
-            </p>
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+              <p>
+                {isSkipMode
+                  ? 'Skip mode active: click any eligible day to mark or clear a rest day.'
+                  : 'Scheduled days shown from each habit\u2019s start date. Use Skip day or Shift+click to mark a rest day.'}
+              </p>
+              <div className="flex flex-wrap items-center gap-3" aria-label="Cell state legend">
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    className="w-3.5 h-3.5 rounded-[4px] bg-positive border border-[var(--positive)] inline-flex items-center justify-center text-[var(--positive-fg)]"
+                    aria-hidden="true"
+                  >
+                    <Check className="w-2.5 h-2.5 stroke-[3]" />
+                  </span>
+                  <span>Done</span>
+                </span>
+                {dontHabits.length > 0 && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span
+                      className="w-3.5 h-3.5 rounded-[4px] bg-destructive border border-[var(--destructive)] inline-flex items-center justify-center text-[var(--destructive-fg)]"
+                      aria-hidden="true"
+                    >
+                      <ShieldAlert className="w-2.5 h-2.5" />
+                    </span>
+                    <span>Slipped</span>
+                  </span>
+                )}
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    className="w-3.5 h-3.5 rounded-[4px] bg-subtle border border-dashed border-strong inline-flex items-center justify-center text-sub"
+                    aria-hidden="true"
+                  >
+                    <SkipForward className="w-2.5 h-2.5" />
+                  </span>
+                  <span>Skipped</span>
+                </span>
+              </div>
+            </div>
           </>
         )}
       </div>

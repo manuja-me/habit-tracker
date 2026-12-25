@@ -1,10 +1,20 @@
 import type { Habit, HabitLog } from '../types';
 
+export function isHabitSkipped(log?: Pick<HabitLog, 'status'>): boolean {
+  return log?.status === 'skipped';
+}
+
 export function isHabitChecked(habit: Habit, log?: HabitLog) {
+  if (isHabitSkipped(log)) return false;
   if (habit.nature !== 'dont') return Boolean(log?.completed);
   return (
     log?.completed !== false && (habit.type !== 'number' || (log?.value ?? 0) <= habit.target_value)
   );
+}
+
+export function isHabitSlipped(habit: Habit, log?: HabitLog): boolean {
+  if (habit.nature !== 'dont' || isHabitSkipped(log)) return false;
+  return !isHabitChecked(habit, log);
 }
 
 export function getToggledLog(habit: Habit, log?: HabitLog) {

@@ -35,12 +35,15 @@ export interface Habit {
   updated_at?: string;
 }
 
+export type HabitLogStatus = 'completed' | 'incomplete' | 'skipped';
+
 export interface HabitLog {
   id: string;
   habit_id: string;
   date: string; // YYYY-MM-DD format
   completed: boolean;
   value: number;
+  status?: HabitLogStatus;
   created_at: string;
   updated_at: string;
 }
@@ -54,8 +57,15 @@ export interface HabitStats {
   todayValue: number;
 }
 
+export interface HeatmapCalendarDay {
+  date: string;
+  dayOfWeek: number;
+  displayDate: string;
+}
+
 export interface HeatmapDay {
   date: string;
+  displayDate: string;
   count: number;
   total: number;
   level: 0 | 1 | 2 | 3 | 4;

@@ -4,7 +4,7 @@ import React, { useState } from 'react';
 import { Habit, HabitCategory, HabitFrequency, HabitType, HabitNature } from '../lib/types';
 import { AVAILABLE_ICONS } from '../lib/utils/icons';
 import { DEFAULT_HABIT_COLOR, HABIT_CATEGORIES } from '../lib/utils/categories';
-import { Minus, Plus, PlusCircle, ShieldAlert, ShieldOff } from 'lucide-react';
+import { Archive, Minus, Plus, PlusCircle, ShieldAlert, ShieldOff } from 'lucide-react';
 import { ModalShell } from './ui/ModalShell';
 import { Select } from './ui/Select';
 
@@ -34,6 +34,7 @@ export interface HabitModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSave: (habitData: HabitFormData) => void;
+  onArchive?: (habitId: string) => void;
   editingHabit?: Habit | null;
   initialNature?: HabitNature;
   availableHabits?: Habit[];
@@ -70,6 +71,7 @@ function HabitModalDialog({
   isOpen,
   onClose,
   onSave,
+  onArchive,
   editingHabit,
   initialNature = 'do',
   availableHabits = [],
@@ -200,14 +202,38 @@ function HabitModalDialog({
           : 'Track an unwanted habit with optional tapering and a replacement.'
       }
       footer={
-        <>
-          <button type="button" onClick={onClose} className="btn-secondary min-h-[44px]">
-            Cancel
-          </button>
-          <button type="submit" form={FORM_ID} className="btn-primary min-h-[44px]">
-            {editingHabit ? 'Save changes' : 'Create habit'}
-          </button>
-        </>
+        editingHabit && !editingHabit.archived && onArchive ? (
+          <div className="flex w-full flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                onArchive(editingHabit.id);
+                onClose();
+              }}
+              className="btn-ghost min-h-[44px] border border-main text-sub hover:bg-subtle hover:text-main"
+            >
+              <Archive className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Archive</span>
+            </button>
+            <div className="flex items-center gap-2">
+              <button type="button" onClick={onClose} className="btn-secondary min-h-[44px]">
+                Cancel
+              </button>
+              <button type="submit" form={FORM_ID} className="btn-primary min-h-[44px]">
+                Save changes
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
+            <button type="button" onClick={onClose} className="btn-secondary min-h-[44px]">
+              Cancel
+            </button>
+            <button type="submit" form={FORM_ID} className="btn-primary min-h-[44px]">
+              {editingHabit ? 'Save changes' : 'Create habit'}
+            </button>
+          </>
+        )
       }
     >
       <form id={FORM_ID} onSubmit={handleSubmit} noValidate className="space-y-5">

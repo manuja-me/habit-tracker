@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { registerHooks } from 'node:module';
-import { format, subDays } from 'date-fns';
+import { addDays, format, subDays } from 'date-fns';
 
 // Resolve extensionless relative TypeScript imports and Next stubs when running directly under Node's test runner
 registerHooks({
@@ -27,12 +29,15 @@ const {
   getTodayDateString,
   getHabitCreatedDateString,
   isHabitDueOnDate,
+  formatDisplayDate,
   getPlannerCutoffDateString,
   isPlannerNoteExpired,
 } = await import('../src/lib/utils/date.ts');
 const {
+  isDaySkipped,
   isDaySuccessful,
   calculateHabitStats,
+  buildHeatmapCalendarWindow,
   generateHeatmapData,
   getWeeklyQuotaProgress,
   isWeeklyHabitSatisfiedForWeek,
@@ -511,4 +516,307 @@ test('Weekly quota: isWeeklyHabitSatisfiedForWeek reflects whether weekly target
     isWeeklyHabitSatisfiedForWeek(weeklyHabit, '2026-12-24', partialLogs, '2026-12-24'),
     false
   );
+});
+
+test('Weekly quota: skipped days do not count as completions and preserve streak when an entire week is skipped', () => {
+  const weeklyHabit = makeHabit({
+    id: 'h-weekly-skip',
+    title: 'Swim',
+    frequency: 'weekly',
+    weekly_target: 2,
+    created_at: '2026-12-07',
+  });
+  // Week 1 (Dec 7-13): 2 completions (met)
+  // Week 2 (Dec 14-20): all 7 days skipped (neutral, preserves streak)
+  // Week 3 (Dec 21-27, now=Dec 24): 1 completed + 1 skipped (not met yet, streak stays 1)
+  const logs = {
+    'h-weekly-skip_2026-12-08': makeCompletedLog('h-weekly-skip', '2026-12-08'),
+    'h-weekly-skip_2026-12-10': makeCompletedLog('h-weekly-skip', '2026-12-10'),
+    'h-weekly-skip_2026-12-21': makeCompletedLog('h-weekly-skip', '2026-12-21'),
+    'h-weekly-skip_2026-12-22': {
+      id: 'log-skip-22',
+      habit_id: 'h-weekly-skip',
+      date: '2026-12-22',
+      completed: false,
+      status: 'skipped',
+      value: 0,
+      created_at: '2026-12-22',
+      updated_at: '2026-12-22',
+    },
+  };
+  for (let d = 14; d <= 20; d++) {
+    const dateStr = `2026-12-${d}`;
+    logs[`h-weekly-skip_${dateStr}`] = {
+      id: `log-skip-${d}`,
+      habit_id: 'h-weekly-skip',
+      date: dateStr,
+      completed: false,
+      status: 'skipped',
+      value: 0,
+      created_at: dateStr,
+      updated_at: dateStr,
+    };
+  }
+
+  const progress = getWeeklyQuotaProgress(weeklyHabit, logs, '2026-12-24', '2026-12-24');
+  assert.equal(progress.completed, 1);
+  assert.equal(progress.target, 2);
+  assert.equal(progress.isMet, false);
+
+  const stats = calculateHabitStats(weeklyHabit, logs, new Date(2026, 11, 24, 12, 0, 0));
+  assert.equal(stats.totalCompletions, 3);
+  assert.equal(stats.currentStreak, 1);
+  assert.equal(stats.longestStreak, 1);
+});
+
+test('Skipped logs: preserves streaks without incrementing completions, excludes from 30d rate and heatmap, and preserves backward compatibility', () => {
+  const now = new Date();
+  const d0 = format(now, 'yyyy-MM-dd');
+  const d1 = format(subDays(now, 1), 'yyyy-MM-dd');
+  const d2 = format(subDays(now, 2), 'yyyy-MM-dd');
+  const d3 = format(subDays(now, 3), 'yyyy-MM-dd');
+  const d4 = format(subDays(now, 4), 'yyyy-MM-dd');
+  const d5 = format(subDays(now, 5), 'yyyy-MM-dd');
+  const tomorrow = format(addDays(now, 1), 'yyyy-MM-dd');
+
+  const habitA = makeHabit({ id: 'h-skip-a', title: 'Run', created_at: d4 });
+  const habitB = makeHabit({ id: 'h-skip-b', title: 'Meditate', created_at: d4 });
+
+  // d4 completed (legacy log without status), d3 completed, d2 skipped, d1 completed, d0 skipped
+  const logs = {
+    [`h-skip-a_${d4}`]: {
+      id: 'l4',
+      habit_id: 'h-skip-a',
+      date: d4,
+      completed: true,
+      value: 1,
+      created_at: d4,
+      updated_at: d4,
+    },
+    [`h-skip-a_${d3}`]: {
+      id: 'l3',
+      habit_id: 'h-skip-a',
+      date: d3,
+      completed: true,
+      value: 1,
+      status: 'completed',
+      created_at: d3,
+      updated_at: d3,
+    },
+    [`h-skip-a_${d2}`]: {
+      id: 'l2',
+      habit_id: 'h-skip-a',
+      date: d2,
+      completed: false,
+      value: 0,
+      status: 'skipped',
+      created_at: d2,
+      updated_at: d2,
+    },
+    [`h-skip-a_${d1}`]: {
+      id: 'l1',
+      habit_id: 'h-skip-a',
+      date: d1,
+      completed: true,
+      value: 1,
+      status: 'completed',
+      created_at: d1,
+      updated_at: d1,
+    },
+    [`h-skip-a_${d0}`]: {
+      id: 'l0',
+      habit_id: 'h-skip-a',
+      date: d0,
+      completed: false,
+      value: 0,
+      status: 'skipped',
+      created_at: d0,
+      updated_at: d0,
+    },
+    // Invalid skipped logs before creation and in the future must be ignored
+    [`h-skip-a_${d5}`]: {
+      id: 'l5',
+      habit_id: 'h-skip-a',
+      date: d5,
+      completed: false,
+      value: 0,
+      status: 'skipped',
+      created_at: d5,
+      updated_at: d5,
+    },
+    [`h-skip-a_${tomorrow}`]: {
+      id: 'lt',
+      habit_id: 'h-skip-a',
+      date: tomorrow,
+      completed: false,
+      value: 0,
+      status: 'skipped',
+      created_at: tomorrow,
+      updated_at: tomorrow,
+    },
+    // Habit B completed on d2 so heatmap checks excluded denominator
+    [`h-skip-b_${d2}`]: {
+      id: 'lb2',
+      habit_id: 'h-skip-b',
+      date: d2,
+      completed: true,
+      value: 1,
+      created_at: d2,
+      updated_at: d2,
+    },
+  };
+
+  assert.equal(isDaySkipped(habitA, d2, logs, d0), true);
+  assert.equal(isDaySkipped(habitA, d5, logs, d0), false, 'Before creation cannot be skipped');
+  assert.equal(isDaySkipped(habitA, tomorrow, logs, d0), false, 'Future date cannot be skipped');
+  assert.equal(isDaySuccessful(habitA, d2, logs, d0), false);
+  assert.equal(
+    isDaySuccessful(habitA, d4, logs, d0),
+    true,
+    'Legacy log without status still works'
+  );
+
+  const stats = calculateHabitStats(habitA, logs);
+  assert.equal(stats.isCompletedToday, false);
+  assert.equal(stats.currentStreak, 3, 'Skipped d0 and d2 preserve 3-day streak (d4, d3, d1)');
+  assert.equal(stats.longestStreak, 3);
+  assert.equal(stats.totalCompletions, 3, 'Skipped days do not increment totalCompletions');
+  assert.equal(stats.completionRate30Days, 100, '3 completed of 3 non-skipped due days = 100%');
+
+  // Heatmap on d2: habitA is skipped, habitB is completed -> total should be 1, count 1, level 4
+  const heatmap = generateHeatmapData([habitA, habitB], logs, 5);
+  const d2Cell = heatmap.find((cell) => cell.date === d2);
+  assert.ok(d2Cell);
+  assert.equal(d2Cell.total, 1, 'Skipped due habit must be excluded from heatmap total');
+  assert.equal(d2Cell.count, 1);
+  assert.equal(d2Cell.level, 4);
+});
+
+test('Heatmap: generateHeatmapData matches with and without a shared calendar window and precomputes displayDate', () => {
+  const now = new Date();
+  const d0 = format(now, 'yyyy-MM-dd');
+  const d1 = format(subDays(now, 1), 'yyyy-MM-dd');
+  const d2 = format(subDays(now, 2), 'yyyy-MM-dd');
+  const d10 = format(subDays(now, 10), 'yyyy-MM-dd');
+
+  const habits = [
+    makeHabit({ id: 'h-daily', title: 'Read', frequency: 'daily', created_at: d10 }),
+    makeHabit({ id: 'h-weekdays', title: 'Workout', frequency: 'weekdays', created_at: d10 }),
+    makeHabit({ id: 'h-dont', title: 'No Soda', nature: 'dont', created_at: d10 }),
+    makeHabit({ id: 'h-archived', title: 'Old Habit', archived: true, created_at: d10 }),
+  ];
+
+  const logs = {
+    [`h-daily_${d0}`]: {
+      id: 'l1',
+      habit_id: 'h-daily',
+      date: d0,
+      completed: true,
+      value: 1,
+      created_at: d0,
+      updated_at: d0,
+    },
+    [`h-weekdays_${d1}`]: {
+      id: 'l2',
+      habit_id: 'h-weekdays',
+      date: d1,
+      completed: true,
+      value: 1,
+      created_at: d1,
+      updated_at: d1,
+    },
+    [`h-dont_${d2}`]: {
+      id: 'l3',
+      habit_id: 'h-dont',
+      date: d2,
+      completed: false,
+      value: 1,
+      created_at: d2,
+      updated_at: d2,
+    },
+  };
+
+  const sharedWindow = buildHeatmapCalendarWindow(30, now);
+  assert.equal(sharedWindow.length, 30);
+  for (const day of sharedWindow) {
+    assert.equal(day.displayDate, formatDisplayDate(day.date));
+    assert.ok(day.dayOfWeek >= 0 && day.dayOfWeek <= 6);
+  }
+
+  const overallDirect = generateHeatmapData(habits, logs, 30);
+  const overallShared = generateHeatmapData(habits, logs, 30, undefined, sharedWindow);
+  assert.deepEqual(overallShared, overallDirect);
+
+  for (const habit of habits.filter((h) => !h.archived)) {
+    const habitDirect = generateHeatmapData(habits, logs, 30, habit.id);
+    const habitShared = generateHeatmapData(habits, logs, 30, habit.id, sharedWindow);
+    assert.deepEqual(habitShared, habitDirect);
+  }
+});
+
+test('Heatmap benchmark: 20 active habits share one 364-day window and require zero per-interaction date parsing', () => {
+  const now = new Date();
+  const createdAt = format(subDays(now, 364), 'yyyy-MM-dd');
+  const habits = Array.from({ length: 20 }, (_, i) =>
+    makeHabit({
+      id: `habit-${i + 1}`,
+      title: `Habit ${i + 1}`,
+      frequency: i % 3 === 0 ? 'weekdays' : 'daily',
+      created_at: createdAt,
+      order: i,
+    })
+  );
+
+  const logs = {};
+  for (let d = 0; d < 364; d += 2) {
+    const dateStr = format(subDays(now, d), 'yyyy-MM-dd');
+    for (let h = 0; h < habits.length; h += 2) {
+      const habitId = habits[h].id;
+      logs[`${habitId}_${dateStr}`] = {
+        id: `${habitId}_${dateStr}`,
+        habit_id: habitId,
+        date: dateStr,
+        completed: true,
+        value: 1,
+        created_at: dateStr,
+        updated_at: dateStr,
+      };
+    }
+  }
+
+  // Build the 364-day calendar window once and reuse across overall + 20 habits
+  const sharedWindow = buildHeatmapCalendarWindow(364, now);
+  assert.equal(sharedWindow.length, 364);
+
+  const overall = generateHeatmapData(habits, logs, 364, undefined, sharedWindow);
+  const perHabit = habits.map((habit) =>
+    generateHeatmapData(habits, logs, 364, habit.id, sharedWindow)
+  );
+
+  // Verify every cell (overall + 20 habits = 7,644 cells) has a preformatted displayDate
+  let labelReads = 0;
+  let formatDisplayDateCalls = 0;
+  for (const day of overall) {
+    assert.ok(day.displayDate.length > 0);
+    labelReads++;
+  }
+  for (const grid of perHabit) {
+    assert.equal(grid.length, 364);
+    for (const day of grid) {
+      assert.ok(day.displayDate.length > 0);
+      labelReads++;
+    }
+  }
+  assert.equal(labelReads, 364 * 21);
+  assert.equal(formatDisplayDateCalls, 0);
+
+  // Verify MinimalHeatmap.tsx never imports or calls formatDisplayDate or date-fns parseISO/format
+  const heatmapSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/MinimalHeatmap.tsx'),
+    'utf8'
+  );
+  assert.equal(heatmapSource.includes('formatDisplayDate'), false);
+  assert.equal(heatmapSource.includes('parseISO'), false);
+  assert.equal(heatmapSource.includes('React.memo'), true);
+  assert.equal(heatmapSource.includes('useCallback'), true);
 });

@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { HabitLogStatus } from '../types';
 
 export interface DbLogRecord {
   id: string;
@@ -6,6 +7,7 @@ export interface DbLogRecord {
   date: string;
   completed: boolean;
   value: number;
+  status?: HabitLogStatus | null;
   created_at: string;
   updated_at: string;
 }
@@ -135,7 +137,7 @@ export async function fetchActiveHabitLogs(params: {
   const parsedSinceMs = parseIsoTimestamp(logsSince);
   const logsMode: LogsSyncMode = parsedSinceMs !== null ? 'delta' : 'full';
   const selectColumns =
-    'id, habit_id, date, completed, value, created_at, updated_at, habits!inner(id)';
+    'id, habit_id, date, completed, value, status, created_at, updated_at, habits!inner(id)';
 
   let result: { data: DbLogRecord[] | null; error: { code: string; message: string } | null };
 

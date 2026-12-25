@@ -42,6 +42,7 @@ export interface WeaningStatus {
  */
 export function isTaperingSlipUp(habit: Habit, log: HabitLog): boolean {
   if (log.habit_id !== habit.id) return false;
+  if (log.status === 'skipped') return false;
   if (log.completed === false) return true;
   if (habit.type === 'number' && (habit.target_value ?? 0) > 0) {
     return (log.value ?? 0) > (habit.target_value ?? 0);
@@ -80,14 +81,28 @@ function buildWeaningStatus(
   protocol: WeaningProtocol,
   intervals: number[],
   lastSlipUpDateStr: string | null,
-  todayStr: string
+  todayStr: string,
+  skippedDates?: Set<string>
 ): WeaningStatus {
   const createdStr = getHabitCreatedDateString(habit, todayStr);
+  const baseDateStr = lastSlipUpDateStr || createdStr;
+  let skippedDaysCount = 0;
+  if (skippedDates) {
+    for (const d of skippedDates) {
+      if (d > baseDateStr && d <= todayStr) {
+        skippedDaysCount++;
+      }
+    }
+  }
+
   let daysClean = 0;
   if (!lastSlipUpDateStr) {
-    // No slip-ups logged yet: count days since habit creation
+    // No slip-ups logged yet: count non-skipped days since habit creation
     try {
-      daysClean = Math.max(0, differenceInCalendarDays(parseISO(todayStr), parseISO(createdStr)));
+      daysClean = Math.max(
+        0,
+        differenceInCalendarDays(parseISO(todayStr), parseISO(createdStr)) - skippedDaysCount
+      );
     } catch {
       daysClean = 1;
     }
@@ -95,7 +110,7 @@ function buildWeaningStatus(
     try {
       daysClean = Math.max(
         0,
-        differenceInCalendarDays(parseISO(todayStr), parseISO(lastSlipUpDateStr))
+        differenceInCalendarDays(parseISO(todayStr), parseISO(lastSlipUpDateStr)) - skippedDaysCount
       );
     } catch {
       daysClean = 0;
@@ -133,7 +148,7 @@ function buildWeaningStatus(
     : createdStr
       ? parseISO(createdStr)
       : parseISO(todayStr);
-  const targetDate = format(addDays(baseDate, targetDaysClean), 'yyyy-MM-dd');
+  const targetDate = format(addDays(baseDate, targetDaysClean + skippedDaysCount), 'yyyy-MM-dd');
 
   let statusMessage = '';
   if (isGoalReached) {
@@ -178,18 +193,25 @@ export function calculateWeaningStatus(
     return buildDisabledWeaningStatus(todayStr);
   }
 
-  // Find the date of the most recent slip-up in a single pass
+  // Find the date of the most recent slip-up and collect skipped dates in a single pass
   let lastSlipUpDateStr: string | null = null;
+  let skippedDates: Set<string> | undefined;
   for (const key in logs) {
     if (!Object.prototype.hasOwnProperty.call(logs, key)) continue;
     const log = logs[key];
-    if (!log || !isTaperingSlipUp(habit, log)) continue;
+    if (!log || log.habit_id !== habit.id) continue;
+    if (log.status === 'skipped') {
+      if (!skippedDates) skippedDates = new Set();
+      skippedDates.add(log.date);
+      continue;
+    }
+    if (!isTaperingSlipUp(habit, log)) continue;
     if (lastSlipUpDateStr === null || log.date > lastSlipUpDateStr) {
       lastSlipUpDateStr = log.date;
     }
   }
 
-  return buildWeaningStatus(habit, protocol, intervals, lastSlipUpDateStr, todayStr);
+  return buildWeaningStatus(habit, protocol, intervals, lastSlipUpDateStr, todayStr, skippedDates);
 }
 
 /**
@@ -225,12 +247,22 @@ export function calculateWeaningStatusMap(
   }
 
   const latestSlipUpByHabit = new Map<string, string>();
+  const skippedDatesByHabit = new Map<string, Set<string>>();
   for (const key in logs) {
     if (!Object.prototype.hasOwnProperty.call(logs, key)) continue;
     const log = logs[key];
     if (!log) continue;
     const entry = activeWeaningHabits.get(log.habit_id);
     if (!entry) continue;
+    if (log.status === 'skipped') {
+      let set = skippedDatesByHabit.get(entry.habit.id);
+      if (!set) {
+        set = new Set();
+        skippedDatesByHabit.set(entry.habit.id, set);
+      }
+      set.add(log.date);
+      continue;
+    }
     if (isTaperingSlipUp(entry.habit, log)) {
       const prev = latestSlipUpByHabit.get(entry.habit.id);
       if (prev === undefined || log.date > prev) {
@@ -245,7 +277,8 @@ export function calculateWeaningStatusMap(
       entry.protocol,
       entry.intervals,
       latestSlipUpByHabit.get(habitId) ?? null,
-      todayStr
+      todayStr,
+      skippedDatesByHabit.get(habitId)
     );
   }
 

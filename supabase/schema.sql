@@ -127,6 +127,7 @@ CREATE TABLE public.habit_logs (
     date DATE NOT NULL,
     completed BOOLEAN NOT NULL DEFAULT FALSE,
     value NUMERIC NOT NULL DEFAULT 0 CHECK (value >= 0 AND value <= 1000000),
+    status TEXT NOT NULL DEFAULT 'incomplete' CHECK (status IN ('completed', 'incomplete', 'skipped')),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT unique_habit_date UNIQUE (habit_id, date)

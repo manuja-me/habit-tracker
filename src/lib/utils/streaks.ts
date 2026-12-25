@@ -6,7 +6,7 @@ import {
   differenceInCalendarDays,
   startOfWeek,
 } from 'date-fns';
-import type { Habit, HabitLog, HabitStats, HeatmapDay } from '../types';
+import type { Habit, HabitLog, HabitStats, HeatmapCalendarDay, HeatmapDay } from '../types';
 import {
   getTodayDateString,
   getHabitCreatedDateString,
@@ -68,8 +68,27 @@ export function isWeeklyHabitSatisfiedForWeek(
 }
 
 /**
+ * Checks if a habit was explicitly marked as skipped on a specific date.
+ * Future dates and dates before habit creation can never be skipped.
+ */
+export function isDaySkipped(
+  habit: Habit,
+  dateStr: string,
+  logs: Record<string, HabitLog>,
+  todayStr: string = getTodayDateString(),
+  createdDateStr?: string
+): boolean {
+  const createdStr = createdDateStr || getHabitCreatedDateString(habit, todayStr);
+  if (dateStr < createdStr || dateStr > todayStr) {
+    return false;
+  }
+  return logs[`${habit.id}_${dateStr}`]?.status === 'skipped';
+}
+
+/**
  * Checks if a habit was successful (clean/completed) on a specific date.
  * A habit can only be successful on or after its creation date and not in the future.
+ * Skipped days are neutral and never count as successful completions.
  * For 'do' habits: requires log?.completed === true.
  * For 'dont' (addiction/quit) habits: clean by default on/after creation date unless explicitly logged as a slip-up.
  */
@@ -93,6 +112,10 @@ export function isDaySuccessful(
   }
 
   const log = logs[`${habit.id}_${dateStr}`];
+  if (log?.status === 'skipped') {
+    return false;
+  }
+
   if (habit.nature === 'dont') {
     if (habit.type === 'number') {
       const val = log?.value ?? 0;
@@ -158,12 +181,20 @@ function calculateWeeklyHabitStats(
     if (weekStart < earliestWeekStart) break;
 
     let weekCompletions = 0;
+    let weekActiveDays = 0;
     let activeDaysIn30 = 0;
     let completedDaysIn30 = 0;
 
     for (let d = 0; d < 7; d++) {
       const dStr = format(addDays(weekStart, d), 'yyyy-MM-dd');
       if (dStr > todayStr) continue;
+
+      const skipped = isDaySkipped(habit, dStr, logs, todayStr, createdDateStr);
+      if (skipped) continue;
+
+      if (dStr >= effectiveCreatedStr) {
+        weekActiveDays++;
+      }
 
       const passed = isDaySuccessful(habit, dStr, logs, todayStr, createdDateStr);
       if (dStr >= effectiveCreatedStr && passed) {
@@ -177,7 +208,12 @@ function calculateWeeklyHabitStats(
       }
     }
 
-    weekMetFlags.push(weekCompletions >= target);
+    if (weekActiveDays > 0) {
+      const met = weekCompletions >= target;
+      if (weekOffset > 0 || met) {
+        weekMetFlags.push(met);
+      }
+    }
 
     if (activeDaysIn30 > 0) {
       completedIn30 += completedDaysIn30;
@@ -186,11 +222,10 @@ function calculateWeeklyHabitStats(
   }
 
   // Current streak (in weeks):
-  // - If the current in-progress week already meets or exceeds the target, count it immediately.
-  // - Otherwise, an in-progress week does not break the streak; count consecutive met completed weeks before it.
+  // - weekMetFlags includes the current in-progress week only if already met.
+  // - Entirely skipped weeks are omitted so they preserve streaks without incrementing them.
   let currentStreak = 0;
-  const startIdx = weekMetFlags[0] ? 0 : 1;
-  for (let i = startIdx; i < weekMetFlags.length; i++) {
+  for (let i = 0; i < weekMetFlags.length; i++) {
     if (weekMetFlags[i]) {
       currentStreak++;
     } else {
@@ -275,6 +310,10 @@ export function calculateHabitStats(
       continue;
     }
 
+    if (isDaySkipped(habit, dStr, logs, todayStr, createdDateStr)) {
+      continue;
+    }
+
     const isPassed = isDaySuccessful(habit, dStr, logs, todayStr, createdDateStr);
 
     if (i <= daysSinceCreation) {
@@ -321,32 +360,55 @@ export function calculateHabitStats(
 }
 
 /**
+ * Builds a reusable calendar window containing ISO dates, day-of-week indices,
+ * and preformatted display labels so multiple heatmaps share one pass of date math.
+ */
+export function buildHeatmapCalendarWindow(
+  daysCount: number = 365,
+  referenceDate: Date = new Date()
+): HeatmapCalendarDay[] {
+  const days: HeatmapCalendarDay[] = [];
+  for (let i = daysCount - 1; i >= 0; i--) {
+    const date = subDays(referenceDate, i);
+    days.push({
+      date: format(date, 'yyyy-MM-dd'),
+      dayOfWeek: date.getDay(),
+      displayDate: format(date, 'EEEE, MMMM d'),
+    });
+  }
+  return days;
+}
+
+/**
  * Generates data for GitHub-style activity heatmaps
  */
 export function generateHeatmapData(
   habits: Habit[],
   logs: Record<string, HabitLog>,
   daysCount: number = 365,
-  filterHabitId?: string
+  filterHabitId?: string,
+  calendarWindow?: HeatmapCalendarDay[]
 ): HeatmapDay[] {
   const activeHabits = filterHabitId
     ? habits.filter((h) => h.id === filterHabitId)
     : habits.filter((h) => !h.archived);
 
-  const heatmap: HeatmapDay[] = [];
-  const today = new Date();
-  const todayStr = format(today, 'yyyy-MM-dd');
+  const window = calendarWindow ?? buildHeatmapCalendarWindow(daysCount);
+  const todayStr =
+    window.length > 0 ? window[window.length - 1].date : format(new Date(), 'yyyy-MM-dd');
   const createdMap = new Map(
     activeHabits.map((h) => [h.id, getHabitCreatedDateString(h, todayStr)])
   );
 
-  for (let i = daysCount - 1; i >= 0; i--) {
-    const date = subDays(today, i);
-    const dateStr = format(date, 'yyyy-MM-dd');
-    const dayOfWeek = date.getDay();
+  const heatmap: HeatmapDay[] = new Array(window.length);
 
-    const dueHabits = activeHabits.filter((h) =>
-      isHabitDueOnDate(h, dateStr, createdMap.get(h.id), dayOfWeek)
+  for (let idx = 0; idx < window.length; idx++) {
+    const { date: dateStr, dayOfWeek, displayDate } = window[idx];
+
+    const dueHabits = activeHabits.filter(
+      (h) =>
+        isHabitDueOnDate(h, dateStr, createdMap.get(h.id), dayOfWeek) &&
+        !isDaySkipped(h, dateStr, logs, todayStr, createdMap.get(h.id))
     );
     const totalDue = dueHabits.length;
 
@@ -370,13 +432,14 @@ export function generateHeatmapData(
       else level = 4;
     }
 
-    heatmap.push({
+    heatmap[idx] = {
       date: dateStr,
+      displayDate,
       count,
       total: totalDue,
       level,
       completedHabits,
-    });
+    };
   }
 
   return heatmap;
