@@ -136,6 +136,12 @@ function areLogRecordsEqual(a: HabitLog | undefined, b: HabitLog): boolean {
   );
 }
 
+function getLogsCutoffDateString(now: Date = new Date()): string {
+  const cutoffDate = new Date(now);
+  cutoffDate.setDate(cutoffDate.getDate() - 370);
+  return cutoffDate.toISOString().split('T')[0];
+}
+
 function mergeServerLogs(
   currentLogs: Record<string, HabitLog>,
   serverLogs: Record<string, HabitLog>,
@@ -150,26 +156,21 @@ function mergeServerLogs(
   deletedKeys: string[];
 } {
   const serverEntries = Object.entries(serverLogs);
+  const cutoffDateStr = getLogsCutoffDateString();
 
   if (mode === 'delta') {
-    if (serverEntries.length === 0 && !habitsRemoved) {
-      return { logs: currentLogs, changed: false, deltaLogs: {}, deletedKeys: [] };
-    }
-
     const deltaLogs: Record<string, HabitLog> = {};
     for (const [key, log] of serverEntries) {
-      if (!activeHabitIds.has(log.habit_id)) continue;
+      if (!activeHabitIds.has(log.habit_id) || log.date < cutoffDateStr) continue;
       if (!areLogRecordsEqual(currentLogs[key], log)) {
         deltaLogs[key] = log;
       }
     }
 
     const deletedKeys: string[] = [];
-    if (habitsRemoved) {
-      for (const [key, log] of Object.entries(currentLogs)) {
-        if (!activeHabitIds.has(log.habit_id)) {
-          deletedKeys.push(key);
-        }
+    for (const [key, log] of Object.entries(currentLogs)) {
+      if ((habitsRemoved && !activeHabitIds.has(log.habit_id)) || log.date < cutoffDateStr) {
+        deletedKeys.push(key);
       }
     }
 
@@ -633,7 +634,6 @@ function ensurePersistenceLifecycleListeners() {
 }
 
 ensurePersistenceLifecycleListeners();
-
 export function clearLocalUserData() {
   const prevUserId = globalCurrentUser?.id;
   const shouldPurgeVaultCache = Boolean(
@@ -1003,9 +1003,13 @@ async function executeCloudSync(isBackground = false): Promise<void> {
       const serverLogs = res.logs || {};
       const serverNotes = pruneExpiredDayNotes(res.dayNotes || {}).dayNotes;
       const initializedKey = `${INITIALIZED_KEY}_${user.id}`;
-      localStorage.setItem(initializedKey, 'true');
+      try {
+        if (localStorage.getItem(initializedKey) !== 'true') {
+          localStorage.setItem(initializedKey, 'true');
+        }
+      } catch {}
 
-      const nextWatermark = normalizeValidWatermark(res.syncedAt);
+      const nextWatermark = normalizeValidWatermark(res.syncedAt ?? res.logsCursor);
       if (nextWatermark) {
         globalLogsWatermark = nextWatermark;
         try {
@@ -1018,7 +1022,8 @@ async function executeCloudSync(isBackground = false): Promise<void> {
 
       const activeHabitIds = new Set(serverHabits.map((h) => h.id));
       const habitsRemoved = globalHabits.some((h) => !activeHabitIds.has(h.id));
-      const syncMode: 'window' | 'delta' = res.syncMode ?? (validWatermark ? 'delta' : 'window');
+      const syncMode: 'window' | 'delta' =
+        res.syncMode ?? (res.logsMode === 'delta' ? 'delta' : validWatermark ? 'delta' : 'window');
 
       const habitsChanged = JSON.stringify(serverHabits) !== JSON.stringify(globalHabits);
       const notesChanged = JSON.stringify(serverNotes) !== JSON.stringify(globalDayNotes);

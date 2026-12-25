@@ -247,7 +247,18 @@ function createMockSupabase(handler) {
           state.filters.push(['lte', col, val]);
           return builder;
         },
+        lt(col, val) {
+          state.filters.push(['lt', col, val]);
+          return builder;
+        },
+        or(expr) {
+          state.filters.push(['or', expr]);
+          return builder;
+        },
         order() {
+          return builder;
+        },
+        limit() {
           return builder;
         },
         range() {
