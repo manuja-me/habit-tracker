@@ -1,6 +1,14 @@
 'use client';
 
-import React, { useCallback, useContext, useEffect, useId, useRef, useState, createContext } from 'react';
+import React, {
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  createContext,
+} from 'react';
 import {
   Plus,
   Trash2,
@@ -14,13 +22,7 @@ import {
   Pencil,
   RotateCcw,
 } from 'lucide-react';
-import {
-  Project,
-  ProjectGroup,
-  ProjectGroupKind,
-  ProjectStatus,
-  ProjectTask,
-} from '../lib/types';
+import { Project, ProjectGroup, ProjectGroupKind, ProjectStatus, ProjectTask } from '../lib/types';
 import { generateId } from '../lib/utils/storage';
 import { COLOR_PALETTES } from '../lib/utils/icons';
 import {
@@ -126,7 +128,10 @@ function AddForm({
         {children}
       </fieldset>
       {error ? (
-        <div role="alert" className="mt-2 flex flex-wrap items-center gap-2 text-xs text-destructive">
+        <div
+          role="alert"
+          className="mt-2 flex flex-wrap items-center gap-2 text-xs text-destructive"
+        >
           <span>{isAuthError(error) ? 'Session expired. Sign in to save changes.' : error}</span>
           {isAuthError(error) && onSessionExpired ? (
             <button
@@ -552,9 +557,7 @@ function ProjectSettingsModal({
                           role="checkbox"
                           aria-checked={t.done}
                           aria-label={
-                            t.done
-                              ? `Mark "${t.title}" incomplete`
-                              : `Mark "${t.title}" complete`
+                            t.done ? `Mark "${t.title}" incomplete` : `Mark "${t.title}" complete`
                           }
                           onClick={() =>
                             void onChange((current) => ({
@@ -573,7 +576,9 @@ function ProjectSettingsModal({
                                 : 'border-strong bg-input'
                             }`}
                           >
-                            {t.done ? <Check className="h-3.5 w-3.5 stroke-[2.5]" aria-hidden="true" /> : null}
+                            {t.done ? (
+                              <Check className="h-3.5 w-3.5 stroke-[2.5]" aria-hidden="true" />
+                            ) : null}
                           </span>
                         </button>
                         <span
@@ -621,10 +626,7 @@ function ProjectSettingsModal({
                 placeholder="Write a next step"
                 className="input-editorial min-w-0 flex-1"
               />
-              <button
-                type="submit"
-                className="btn-secondary min-h-[44px] shrink-0"
-              >
+              <button type="submit" className="btn-secondary min-h-[44px] shrink-0">
                 <Plus className="h-4 w-4" aria-hidden="true" />
                 Add
               </button>
@@ -775,9 +777,7 @@ function GlobalProjectSettingsModal({
           </div>
 
           {sortedGroups.length === 0 ? (
-            <p className="py-4 text-sm text-muted">
-              No organizations or people added yet.
-            </p>
+            <p className="py-4 text-sm text-muted">No organizations or people added yet.</p>
           ) : (
             <ul className="divide-y divide-subtle border-y border-subtle">
               {sortedGroups.map((g) => {
@@ -975,9 +975,7 @@ function ProjectRow({
                             role="checkbox"
                             aria-checked={t.done}
                             aria-label={
-                              t.done
-                                ? `Mark "${t.title}" incomplete`
-                                : `Mark "${t.title}" complete`
+                              t.done ? `Mark "${t.title}" incomplete` : `Mark "${t.title}" complete`
                             }
                             onClick={() => void updateTask(t.id, { done: !t.done })}
                             className="flex h-11 w-11 sm:h-9 sm:w-9 -ml-2.5 shrink-0 items-center justify-center rounded-[8px] hover:bg-subtle/60 transition-colors"
@@ -1189,11 +1187,16 @@ function ProjectStatusSection({
   inputRef?: React.RefObject<HTMLInputElement | null>;
   onFocusFirstAddInput: () => void;
   onViewAll: () => void;
-  onCreateProject: (title: string, status: ProjectStatus, groupId: string | null) => Promise<Result>;
+  onCreateProject: (
+    title: string,
+    status: ProjectStatus,
+    groupId: string | null
+  ) => Promise<Result>;
   onUpdateProject: (id: string, edit: ProjectEdit) => Promise<Result>;
   onRequestDeleteProject: (project: Project) => void;
 }) {
-  const ownerOf = (p: Project) => (sortedGroups.some((g) => g.id === p.group_id) ? p.group_id : null);
+  const ownerOf = (p: Project) =>
+    sortedGroups.some((g) => g.id === p.group_id) ? p.group_id : null;
   const list = projects.filter((p) => p.status === status).sort((a, b) => a.order - b.order);
   const buckets = [...sortedGroups, null]
     .map((g) => ({ g, items: list.filter((p) => ownerOf(p) === (g?.id ?? null)) }))
@@ -1226,7 +1229,8 @@ function ProjectStatusSection({
           <div className="border-t border-subtle py-8 text-center space-y-2.5">
             <p className="font-serif text-lg text-main">No projects yet</p>
             <p className="text-sm text-sub max-w-md mx-auto">
-              Add your first project above to track milestones, notes, and group work by team or person.
+              Add your first project above to track milestones, notes, and group work by team or
+              person.
             </p>
             <div className="pt-1">
               <button
@@ -1356,9 +1360,7 @@ export function ProjectsView({
         if (!res.success) throw new Error(res.error || 'Failed to load projects');
         let initial: ProjectBoard = { projects: res.projects || [], groups: res.groups || [] };
         if (!res.isConfigured) {
-          const raw = JSON.parse(
-            localStorage.getItem(getProjectsStorageKey(userId)) || '{}'
-          );
+          const raw = JSON.parse(localStorage.getItem(getProjectsStorageKey(userId)) || '{}');
           const local = Array.isArray(raw) ? { projects: raw, groups: [] } : raw;
           initial = {
             projects: (local.projects || []).map((p: Project) => ({
@@ -1380,9 +1382,7 @@ export function ProjectsView({
         if (!active) return;
         let recoveredFromCache = false;
         try {
-          const raw = JSON.parse(
-            localStorage.getItem(getProjectsStorageKey(userId)) || '{}'
-          );
+          const raw = JSON.parse(localStorage.getItem(getProjectsStorageKey(userId)) || '{}');
           const local = Array.isArray(raw) ? { projects: raw, groups: [] } : raw;
           if (local.projects && local.projects.length > 0) {
             const normalized: ProjectBoard = {
@@ -1648,10 +1648,7 @@ export function ProjectsView({
             </div>
           </div>
         ) : loadFailed ? (
-          <div
-            role="alert"
-            className="border-y border-main py-8 space-y-3"
-          >
+          <div role="alert" className="border-y border-main py-8 space-y-3">
             <h3 className="font-serif text-xl font-medium text-main">Could not load projects</h3>
             <p className="text-sm text-destructive break-words">
               {isAuthError(error) ? 'Session expired. Valid session required.' : error}
@@ -1735,7 +1732,9 @@ export function ProjectsView({
                   onViewAll={() => setActiveTab('all')}
                   onCreateProject={createProject}
                   onUpdateProject={updateProject}
-                  onRequestDeleteProject={(project) => setPendingDelete({ type: 'project', project })}
+                  onRequestDeleteProject={(project) =>
+                    setPendingDelete({ type: 'project', project })
+                  }
                 />
               ) : null}
               {showPlanned ? (
@@ -1755,7 +1754,9 @@ export function ProjectsView({
                   onViewAll={() => setActiveTab('all')}
                   onCreateProject={createProject}
                   onUpdateProject={updateProject}
-                  onRequestDeleteProject={(project) => setPendingDelete({ type: 'project', project })}
+                  onRequestDeleteProject={(project) =>
+                    setPendingDelete({ type: 'project', project })
+                  }
                 />
               ) : null}
             </div>

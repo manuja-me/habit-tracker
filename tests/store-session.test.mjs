@@ -190,7 +190,11 @@ test('clearLocalUserData purges user-scoped vault keys when synced and preserves
   }
   clearLocalUserData();
   for (const key of vaultKeys) {
-    assert.equal(storage.has(key), true, `expected ${key} to be preserved when pending writes remain`);
+    assert.equal(
+      storage.has(key),
+      true,
+      `expected ${key} to be preserved when pending writes remain`
+    );
   }
 
   // 3. Local-only / unconfigured mode: clearLocalUserData preserves vault keys

@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   lint-typecheck:
-    name: Lint & Typecheck
+    name: Lint, Format & Typecheck
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -35,6 +35,9 @@ jobs:
 
       - name: Run ESLint
         run: npm run lint
+
+      - name: Run Prettier format check
+        run: npm run format:check
 
       - name: Run TypeScript typecheck
         run: npm run typecheck

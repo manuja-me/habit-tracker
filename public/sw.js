@@ -5,36 +5,38 @@ const PUBLIC_ASSETS = new Set([
   '/icon-512.png',
   '/apple-icon.png',
 ]);
-const NO_CACHE_PATHS = new Set([
-  '/',
-  '/login',
-  '/register',
-  '/forgot-password',
-  '/reset-password',
-]);
+const NO_CACHE_PATHS = new Set(['/', '/login', '/register', '/forgot-password', '/reset-password']);
 
 self.addEventListener('install', (event) => {
-  event.waitUntil((async () => {
-    const cache = await caches.open(CACHE_NAME);
-    await cache.addAll(
-      [...PUBLIC_ASSETS].map(
-        (path) => new Request(new URL(path, self.location.origin), { credentials: 'omit', cache: 'reload' })
-      )
-    );
-    await self.skipWaiting();
-  })());
+  event.waitUntil(
+    (async () => {
+      const cache = await caches.open(CACHE_NAME);
+      await cache.addAll(
+        [...PUBLIC_ASSETS].map(
+          (path) =>
+            new Request(new URL(path, self.location.origin), {
+              credentials: 'omit',
+              cache: 'reload',
+            })
+        )
+      );
+      await self.skipWaiting();
+    })()
+  );
 });
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil((async () => {
-    const keys = await caches.keys();
-    await Promise.all(
-      keys
-        .filter((key) => key.startsWith('zenith-cache-') && key !== CACHE_NAME)
-        .map((key) => caches.delete(key))
-    );
-    await self.clients.claim();
-  })());
+  event.waitUntil(
+    (async () => {
+      const keys = await caches.keys();
+      await Promise.all(
+        keys
+          .filter((key) => key.startsWith('zenith-cache-') && key !== CACHE_NAME)
+          .map((key) => caches.delete(key))
+      );
+      await self.clients.claim();
+    })()
+  );
 });
 
 self.addEventListener('fetch', (event) => {
@@ -53,15 +55,17 @@ self.addEventListener('fetch', (event) => {
 
   if (!url.pathname.startsWith('/_next/static/') && !PUBLIC_ASSETS.has(url.pathname)) return;
 
-  event.respondWith((async () => {
-    const cached = await caches.match(request, { cacheName: CACHE_NAME });
-    if (cached) return cached;
+  event.respondWith(
+    (async () => {
+      const cached = await caches.match(request, { cacheName: CACHE_NAME });
+      if (cached) return cached;
 
-    const response = await fetch(request);
-    if (response.ok && !response.redirected) {
-      const cache = await caches.open(CACHE_NAME);
-      await cache.put(request, response.clone()).catch(() => {});
-    }
-    return response;
-  })());
+      const response = await fetch(request);
+      if (response.ok && !response.redirected) {
+        const cache = await caches.open(CACHE_NAME);
+        await cache.put(request, response.clone()).catch(() => {});
+      }
+      return response;
+    })()
+  );
 });

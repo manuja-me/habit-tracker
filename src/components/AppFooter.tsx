@@ -12,7 +12,9 @@ export function AppFooter({ onOpenShortcutsModal }: AppFooterProps) {
     <footer className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6 pt-6 pb-8 mt-10 border-t border-subtle flex flex-col sm:flex-row items-center justify-between gap-3 text-sm text-muted">
       <div className="flex items-center gap-2">
         <span className="font-serif text-main font-medium">Zenith</span>
-        <span aria-hidden="true" className="text-border-strong">/</span>
+        <span aria-hidden="true" className="text-border-strong">
+          /
+        </span>
         <span className="text-xs text-muted">Daily habit ledger</span>
       </div>
       <div className="flex items-center gap-1 sm:gap-3">

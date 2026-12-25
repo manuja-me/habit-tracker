@@ -22,73 +22,73 @@
 
 ### Light (`[data-theme="light"]`, alias `gruvbox-light`)
 
-| Token | Value | Role |
-| --- | --- | --- |
-| `--bg-main` | `#F5F2EB` | Archival paper canvas |
-| `--bg-card` | `#FAF8F4` | Elevated ledger sheet and dialogs |
-| `--bg-subtle` | `#EAE5DB` | Secondary fills, tracks, hover wash |
-| `--bg-input` | `#FFFFFF` | Form input surface |
-| `--border-main` | `#CFC7B8` | Primary hairline rule |
-| `--border-subtle` | `#E2DCD0` | Inner row divider |
-| `--border-strong` | `#7C7468` | Focus/hover border (4.12:1 on main, 4.35:1 on card) |
-| `--text-main` | `#1C1917` | Primary ink (15.64:1 on main, 16.49:1 on card) |
-| `--text-sub` | `#4A453F` | Secondary ink (8.48:1 on main, 8.94:1 on card) |
-| `--text-muted` | `#5A534A` | Metadata and placeholders (6.78:1 on main, 7.14:1 on card) |
-| `--accent` | `#A83B24` | Terracotta active marker (5.66:1 on main, 5.97:1 on card) |
-| `--accent-hover` | `#8B2E1B` | Hover fill (7.91:1 with `--accent-fg`) |
-| `--accent-fg` | `#FAF8F4` | Text on accent fill (5.97:1 on `--accent`) |
-| `--accent-soft` | `rgba(168,59,36,0.10)` | Soft active tint |
-| `--accent-border` | `rgba(168,59,36,0.38)` | Soft active border |
-| `--positive` | `#2A5C43` | Botanical green completion (6.93:1 on main, 7.30:1 on card) |
-| `--positive-fg` | `#FAF8F4` | Text on positive fill (7.30:1) |
-| `--destructive` | `#9E2A2B` | Destructive actions (6.66:1 on main, 7.02:1 on card) |
-| `--destructive-fg` | `#FAF8F4` | Text on destructive fill (7.02:1) |
-| `--heatmap-0` to `4` | `#EAE5DB`, `#C8DDD0`, `#8CB89F`, `#4E8B6C`, `#2A5C43` | Consistency ramp |
+| Token                | Value                                                 | Role                                                        |
+| -------------------- | ----------------------------------------------------- | ----------------------------------------------------------- |
+| `--bg-main`          | `#F5F2EB`                                             | Archival paper canvas                                       |
+| `--bg-card`          | `#FAF8F4`                                             | Elevated ledger sheet and dialogs                           |
+| `--bg-subtle`        | `#EAE5DB`                                             | Secondary fills, tracks, hover wash                         |
+| `--bg-input`         | `#FFFFFF`                                             | Form input surface                                          |
+| `--border-main`      | `#CFC7B8`                                             | Primary hairline rule                                       |
+| `--border-subtle`    | `#E2DCD0`                                             | Inner row divider                                           |
+| `--border-strong`    | `#7C7468`                                             | Focus/hover border (4.12:1 on main, 4.35:1 on card)         |
+| `--text-main`        | `#1C1917`                                             | Primary ink (15.64:1 on main, 16.49:1 on card)              |
+| `--text-sub`         | `#4A453F`                                             | Secondary ink (8.48:1 on main, 8.94:1 on card)              |
+| `--text-muted`       | `#5A534A`                                             | Metadata and placeholders (6.78:1 on main, 7.14:1 on card)  |
+| `--accent`           | `#A83B24`                                             | Terracotta active marker (5.66:1 on main, 5.97:1 on card)   |
+| `--accent-hover`     | `#8B2E1B`                                             | Hover fill (7.91:1 with `--accent-fg`)                      |
+| `--accent-fg`        | `#FAF8F4`                                             | Text on accent fill (5.97:1 on `--accent`)                  |
+| `--accent-soft`      | `rgba(168,59,36,0.10)`                                | Soft active tint                                            |
+| `--accent-border`    | `rgba(168,59,36,0.38)`                                | Soft active border                                          |
+| `--positive`         | `#2A5C43`                                             | Botanical green completion (6.93:1 on main, 7.30:1 on card) |
+| `--positive-fg`      | `#FAF8F4`                                             | Text on positive fill (7.30:1)                              |
+| `--destructive`      | `#9E2A2B`                                             | Destructive actions (6.66:1 on main, 7.02:1 on card)        |
+| `--destructive-fg`   | `#FAF8F4`                                             | Text on destructive fill (7.02:1)                           |
+| `--heatmap-0` to `4` | `#EAE5DB`, `#C8DDD0`, `#8CB89F`, `#4E8B6C`, `#2A5C43` | Consistency ramp                                            |
 
 ### Dark (`:root`, `[data-theme="dark"]`, aliases `gruvbox-dark`, `oled`)
 
-| Token | Value | Role |
-| --- | --- | --- |
-| `--bg-main` | `#161513` | Warm charcoal canvas |
-| `--bg-card` | `#1F1D1A` | Elevated sheet and dialogs |
-| `--bg-subtle` | `#2A2723` | Secondary fills, tracks, hover wash |
-| `--bg-input` | `#12110F` | Form input surface |
-| `--border-main` | `#3A352E` | Primary hairline rule |
-| `--border-subtle` | `#2B2722` | Inner row divider |
-| `--border-strong` | `#7A7266` | Focus/hover border (3.85:1 on main, 3.54:1 on card) |
-| `--text-main` | `#F3EFE6` | Primary ink (15.90:1 on main, 14.65:1 on card) |
-| `--text-sub` | `#CBC4B8` | Secondary ink (10.54:1 on main, 9.71:1 on card) |
-| `--text-muted` | `#ABA396` | Metadata and placeholders (7.31:1 on main, 6.73:1 on card) |
-| `--accent` | `#E07456` | Terracotta active marker (5.91:1 on main, 5.45:1 on card) |
-| `--accent-hover` | `#EA8B70` | Hover fill (7.32:1 with `--accent-fg`) |
-| `--accent-fg` | `#161513` | Text on accent fill (5.91:1 on `--accent`) |
-| `--accent-soft` | `rgba(224,116,86,0.14)` | Soft active tint |
-| `--accent-border` | `rgba(224,116,86,0.42)` | Soft active border |
-| `--positive` | `#6BB88F` | Botanical green completion (7.71:1 on main, 7.11:1 on card) |
-| `--positive-fg` | `#161513` | Text on positive fill (7.71:1) |
-| `--destructive` | `#EC7878` | Destructive actions (6.54:1 on main, 6.02:1 on card) |
-| `--destructive-fg` | `#161513` | Text on destructive fill (6.54:1) |
-| `--heatmap-0` to `4` | `#2A2723`, `#244032`, `#35634B`, `#4D8F6C`, `#6BB88F` | Consistency ramp |
+| Token                | Value                                                 | Role                                                        |
+| -------------------- | ----------------------------------------------------- | ----------------------------------------------------------- |
+| `--bg-main`          | `#161513`                                             | Warm charcoal canvas                                        |
+| `--bg-card`          | `#1F1D1A`                                             | Elevated sheet and dialogs                                  |
+| `--bg-subtle`        | `#2A2723`                                             | Secondary fills, tracks, hover wash                         |
+| `--bg-input`         | `#12110F`                                             | Form input surface                                          |
+| `--border-main`      | `#3A352E`                                             | Primary hairline rule                                       |
+| `--border-subtle`    | `#2B2722`                                             | Inner row divider                                           |
+| `--border-strong`    | `#7A7266`                                             | Focus/hover border (3.85:1 on main, 3.54:1 on card)         |
+| `--text-main`        | `#F3EFE6`                                             | Primary ink (15.90:1 on main, 14.65:1 on card)              |
+| `--text-sub`         | `#CBC4B8`                                             | Secondary ink (10.54:1 on main, 9.71:1 on card)             |
+| `--text-muted`       | `#ABA396`                                             | Metadata and placeholders (7.31:1 on main, 6.73:1 on card)  |
+| `--accent`           | `#E07456`                                             | Terracotta active marker (5.91:1 on main, 5.45:1 on card)   |
+| `--accent-hover`     | `#EA8B70`                                             | Hover fill (7.32:1 with `--accent-fg`)                      |
+| `--accent-fg`        | `#161513`                                             | Text on accent fill (5.91:1 on `--accent`)                  |
+| `--accent-soft`      | `rgba(224,116,86,0.14)`                               | Soft active tint                                            |
+| `--accent-border`    | `rgba(224,116,86,0.42)`                               | Soft active border                                          |
+| `--positive`         | `#6BB88F`                                             | Botanical green completion (7.71:1 on main, 7.11:1 on card) |
+| `--positive-fg`      | `#161513`                                             | Text on positive fill (7.71:1)                              |
+| `--destructive`      | `#EC7878`                                             | Destructive actions (6.54:1 on main, 6.02:1 on card)        |
+| `--destructive-fg`   | `#161513`                                             | Text on destructive fill (6.54:1)                           |
+| `--heatmap-0` to `4` | `#2A2723`, `#244032`, `#35634B`, `#4D8F6C`, `#6BB88F` | Consistency ramp                                            |
 
 ## Optional User Accents (`data-accent`)
 
 All accent swatches pass WCAG AA (>= 4.5:1) against `--bg-main`, `--bg-card`, `--bg-subtle`, and `--accent-fg` in both modes (verified with `contrast-check.py`, 82/82 passing).
 
-| Accent | Legacy Alias | Light Hex (Hover) | Dark Hex (Hover) | Light Ratio (main/card/subtle/fg) | Dark Ratio (main/card/subtle/fg) |
-| --- | --- | --- | --- | --- | --- |
-| `terracotta` (default) | `orange` | `#A83B24` (`#8B2E1B`) | `#E07456` (`#EA8B70`) | 5.66 / 5.97 / 5.04 / 5.97 | 5.91 / 5.45 / 4.81 / 5.91 |
-| `forest` | `green`, `aqua` | `#2A5C43` (`#1F4633`) | `#6BB88F` (`#82C6A1`) | 6.93 / 7.30 / 6.17 / 7.30 | 7.71 / 7.11 / 6.28 / 7.71 |
-| `ochre` | `yellow` | `#8A5A10` (`#6F470B`) | `#D8A84E` (`#E2BA6A`) | 5.29 / 5.58 / 4.71 / 5.58 | 8.37 / 7.71 / 6.82 / 8.37 |
-| `slate` | `blue` | `#2F566B` (`#224050`) | `#7AA9C2` (`#92BBD1`) | 7.05 / 7.43 / 6.28 / 7.43 | 7.20 / 6.63 / 5.86 / 7.20 |
-| `plum` | none | `#6E3B5B` (`#572C47`) | `#C98CB0` (`#D7A3C2`) | 7.70 / 8.12 / 6.86 / 8.12 | 6.83 / 6.29 / 5.56 / 6.83 |
+| Accent                 | Legacy Alias    | Light Hex (Hover)     | Dark Hex (Hover)      | Light Ratio (main/card/subtle/fg) | Dark Ratio (main/card/subtle/fg) |
+| ---------------------- | --------------- | --------------------- | --------------------- | --------------------------------- | -------------------------------- |
+| `terracotta` (default) | `orange`        | `#A83B24` (`#8B2E1B`) | `#E07456` (`#EA8B70`) | 5.66 / 5.97 / 5.04 / 5.97         | 5.91 / 5.45 / 4.81 / 5.91        |
+| `forest`               | `green`, `aqua` | `#2A5C43` (`#1F4633`) | `#6BB88F` (`#82C6A1`) | 6.93 / 7.30 / 6.17 / 7.30         | 7.71 / 7.11 / 6.28 / 7.71        |
+| `ochre`                | `yellow`        | `#8A5A10` (`#6F470B`) | `#D8A84E` (`#E2BA6A`) | 5.29 / 5.58 / 4.71 / 5.58         | 8.37 / 7.71 / 6.82 / 8.37        |
+| `slate`                | `blue`          | `#2F566B` (`#224050`) | `#7AA9C2` (`#92BBD1`) | 7.05 / 7.43 / 6.28 / 7.43         | 7.20 / 6.63 / 5.86 / 7.20        |
+| `plum`                 | none            | `#6E3B5B` (`#572C47`) | `#C98CB0` (`#D7A3C2`) | 7.70 / 8.12 / 6.86 / 8.12         | 6.83 / 6.29 / 5.56 / 6.83        |
 
 ## Typography
 
-| Role | Family | Variable | Use |
-| --- | --- | --- | --- |
-| Editorial serif | `Newsreader` (variable, `opsz` axis) | `--font-newsreader` -> `--font-serif` | Dates, page headers, dialog titles |
-| Interface sans | `IBM Plex Sans` (variable) | `--font-ibm-plex-sans` -> `--font-sans` | Habit names, body copy, controls, labels |
-| Tabular mono | `IBM Plex Mono` (`400`, `500`, `600`) | `--font-ibm-plex-mono` -> `--font-mono` | Dates, counters, streaks, keyboard shortcuts |
+| Role            | Family                                | Variable                                | Use                                          |
+| --------------- | ------------------------------------- | --------------------------------------- | -------------------------------------------- |
+| Editorial serif | `Newsreader` (variable, `opsz` axis)  | `--font-newsreader` -> `--font-serif`   | Dates, page headers, dialog titles           |
+| Interface sans  | `IBM Plex Sans` (variable)            | `--font-ibm-plex-sans` -> `--font-sans` | Habit names, body copy, controls, labels     |
+| Tabular mono    | `IBM Plex Mono` (`400`, `500`, `600`) | `--font-ibm-plex-mono` -> `--font-mono` | Dates, counters, streaks, keyboard shortcuts |
 
 - All numeric counters use `tabular-nums` so rows never jitter when values change.
 - Avoid `uppercase tracking-widest`; prefer sentence case and clear typographic weight/scale.

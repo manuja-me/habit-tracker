@@ -151,7 +151,8 @@ export function UrgeSurferModal({
       {!isCompleted ? (
         <div className="flex flex-col items-center text-center space-y-5 py-1">
           <p className="text-sm text-sub max-w-sm leading-relaxed">
-            Cravings rise and fade like waves. Stay with the breath for three minutes without fighting it or acting on it.
+            Cravings rise and fade like waves. Stay with the breath for three minutes without
+            fighting it or acting on it.
           </p>
 
           {/* Calm Breathing Guide */}
@@ -165,10 +166,7 @@ export function UrgeSurferModal({
               style={{ borderColor: phaseData.color }}
               aria-live="polite"
             >
-              <span
-                className="font-serif text-2xl font-medium"
-                style={{ color: phaseData.color }}
-              >
+              <span className="font-serif text-2xl font-medium" style={{ color: phaseData.color }}>
                 {phaseData.label}
               </span>
               <span className="mt-1 font-mono text-xl font-semibold tabular-nums text-main">
@@ -236,20 +234,17 @@ export function UrgeSurferModal({
           </div>
 
           <div className="space-y-1.5">
-            <h3 className="font-serif text-xl font-medium text-main">
-              Urge passed
-            </h3>
+            <h3 className="font-serif text-xl font-medium text-main">Urge passed</h3>
             <p className="text-sm text-sub max-w-sm leading-relaxed">
-              You noticed the craving and waited it out without acting on it. Each pause makes the next one easier.
+              You noticed the craving and waited it out without acting on it. Each pause makes the
+              next one easier.
             </p>
           </div>
 
           {replacementHabit && (
             <div className="w-full rounded-[8px] border border-main bg-subtle/35 p-4 text-left space-y-3">
               <div className="space-y-1">
-                <p className="text-xs font-medium text-sub">
-                  Linked replacement habit
-                </p>
+                <p className="text-xs font-medium text-sub">Linked replacement habit</p>
                 <p className="text-sm text-main">
                   Redirect this moment by completing your replacement routine.
                 </p>
@@ -293,11 +288,7 @@ export function UrgeSurferModal({
             </div>
           )}
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="btn-secondary w-full min-h-[44px]"
-          >
+          <button type="button" onClick={onClose} className="btn-secondary w-full min-h-[44px]">
             Return to habits
           </button>
         </div>

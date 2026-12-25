@@ -80,7 +80,12 @@ export function Select({
     const flat: SelectOption[] = [];
     const items: Array<
       | { kind: 'option'; option: SelectOption; flatIndex: number }
-      | { kind: 'group'; label: string; isFirst: boolean; options: Array<{ option: SelectOption; flatIndex: number }> }
+      | {
+          kind: 'group';
+          label: string;
+          isFirst: boolean;
+          options: Array<{ option: SelectOption; flatIndex: number }>;
+        }
     > = [];
     let groupCount = 0;
 
@@ -92,7 +97,12 @@ export function Select({
           flat.push(opt);
           return { option: opt, flatIndex };
         });
-        items.push({ kind: 'group', label: item.label, isFirst: groupCount === 0 && items.length === 0, options: mapped });
+        items.push({
+          kind: 'group',
+          label: item.label,
+          isFirst: groupCount === 0 && items.length === 0,
+          options: mapped,
+        });
         groupCount += 1;
       } else {
         const flatIndex = flat.length;
@@ -114,18 +124,32 @@ export function Select({
     const trigger = triggerRef.current;
     if (!trigger) return null;
     const rect = trigger.getBoundingClientRect();
-    if (rect.bottom < 0 || rect.top > window.innerHeight || rect.right < 0 || rect.left > window.innerWidth) {
+    if (
+      rect.bottom < 0 ||
+      rect.top > window.innerHeight ||
+      rect.right < 0 ||
+      rect.left > window.innerWidth
+    ) {
       return null;
     }
 
     const groupHeaderCount = renderItems.filter((item) => item.kind === 'group').length;
-    const estimatedHeight = Math.min(MAX_MENU_HEIGHT, flatOptions.length * 38 + groupHeaderCount * 28 + 10);
-    const spaceBelow = Math.max(0, window.innerHeight - rect.bottom - MENU_OFFSET - VIEWPORT_MARGIN);
+    const estimatedHeight = Math.min(
+      MAX_MENU_HEIGHT,
+      flatOptions.length * 38 + groupHeaderCount * 28 + 10
+    );
+    const spaceBelow = Math.max(
+      0,
+      window.innerHeight - rect.bottom - MENU_OFFSET - VIEWPORT_MARGIN
+    );
     const spaceAbove = Math.max(0, rect.top - MENU_OFFSET - VIEWPORT_MARGIN);
     const openUpward = spaceBelow < estimatedHeight && spaceAbove > spaceBelow;
     const maxHeight = Math.max(80, Math.min(MAX_MENU_HEIGHT, openUpward ? spaceAbove : spaceBelow));
     const width = Math.min(rect.width, window.innerWidth - VIEWPORT_MARGIN * 2);
-    const left = Math.max(VIEWPORT_MARGIN, Math.min(rect.left, window.innerWidth - width - VIEWPORT_MARGIN));
+    const left = Math.max(
+      VIEWPORT_MARGIN,
+      Math.min(rect.left, window.innerWidth - width - VIEWPORT_MARGIN)
+    );
     const top = openUpward
       ? Math.max(VIEWPORT_MARGIN, rect.top - MENU_OFFSET)
       : Math.min(window.innerHeight - VIEWPORT_MARGIN, rect.bottom + MENU_OFFSET);
@@ -220,7 +244,11 @@ export function Select({
     };
 
     const handleReposition = (event: Event) => {
-      if (event.type === 'scroll' && event.target instanceof Node && listboxRef.current?.contains(event.target)) {
+      if (
+        event.type === 'scroll' &&
+        event.target instanceof Node &&
+        listboxRef.current?.contains(event.target)
+      ) {
         return;
       }
       const next = computeMenuPosition();
@@ -267,7 +295,9 @@ export function Select({
       setHighlightedIndex((prev) => findEnabledIndex(prev < 0 ? 0 : prev + 1, 1));
     } else if (key === 'ArrowUp') {
       event.preventDefault();
-      setHighlightedIndex((prev) => findEnabledIndex(prev < 0 ? flatOptions.length - 1 : prev - 1, -1));
+      setHighlightedIndex((prev) =>
+        findEnabledIndex(prev < 0 ? flatOptions.length - 1 : prev - 1, -1)
+      );
     } else if (key === 'Home') {
       event.preventDefault();
       setHighlightedIndex(findEnabledIndex(0, 1));
@@ -341,14 +371,16 @@ export function Select({
           option.disabled
             ? 'cursor-not-allowed opacity-50'
             : isSelected
-            ? 'cursor-pointer bg-accent-soft font-medium text-accent'
-            : isHighlighted
-            ? 'cursor-pointer bg-subtle text-main'
-            : 'cursor-pointer text-main'
+              ? 'cursor-pointer bg-accent-soft font-medium text-accent'
+              : isHighlighted
+                ? 'cursor-pointer bg-subtle text-main'
+                : 'cursor-pointer text-main'
         }`}
       >
         <span className="truncate">{option.label}</span>
-        {isSelected ? <Check className="h-3.5 w-3.5 shrink-0 text-accent" aria-hidden="true" /> : null}
+        {isSelected ? (
+          <Check className="h-3.5 w-3.5 shrink-0 text-accent" aria-hidden="true" />
+        ) : null}
       </div>
     );
   };

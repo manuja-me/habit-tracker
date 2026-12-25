@@ -24,18 +24,18 @@ Quiet paper-and-ink habit ledger that tracks what you actually did, not what you
 
 Disabled while typing in inputs, textareas, or selects.
 
-| Key | Action |
-| :--- | :--- |
-| `j` / `↓` | Focus next habit (Today) |
-| `k` / `↑` | Focus previous habit (Today) |
-| `Space` / `x` | Toggle check or slip-up |
-| `+` / `-` | Step numeric counter |
-| `n` | New habit |
-| `s` / `,` | Open settings |
-| `t` | Jump to today |
-| `1` – `6` | Switch tabs (`Today`, `Week`, `Planner`, `Projects`, `Heatmap`, `Stats`) |
-| `?` | Shortcuts help |
-| `Esc` | Close modal |
+| Key           | Action                                                                   |
+| :------------ | :----------------------------------------------------------------------- |
+| `j` / `↓`     | Focus next habit (Today)                                                 |
+| `k` / `↑`     | Focus previous habit (Today)                                             |
+| `Space` / `x` | Toggle check or slip-up                                                  |
+| `+` / `-`     | Step numeric counter                                                     |
+| `n`           | New habit                                                                |
+| `s` / `,`     | Open settings                                                            |
+| `t`           | Jump to today                                                            |
+| `1` – `6`     | Switch tabs (`Today`, `Week`, `Planner`, `Projects`, `Heatmap`, `Stats`) |
+| `?`           | Shortcuts help                                                           |
+| `Esc`         | Close modal                                                              |
 
 ---
 

@@ -68,12 +68,11 @@ export function Header({
   const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
 
   const safeAvatar =
-    user?.avatarUrl &&
-    user.avatarUrl.startsWith('https://') &&
-    failedAvatarUrl !== user.avatarUrl
+    user?.avatarUrl && user.avatarUrl.startsWith('https://') && failedAvatarUrl !== user.avatarUrl
       ? user.avatarUrl
       : null;
-  const userInitial = (user?.displayName || user?.email || 'U').trim().charAt(0).toUpperCase() || 'U';
+  const userInitial =
+    (user?.displayName || user?.email || 'U').trim().charAt(0).toUpperCase() || 'U';
 
   const todayStr = getTodayDateString();
   const isToday = selectedDate === todayStr;

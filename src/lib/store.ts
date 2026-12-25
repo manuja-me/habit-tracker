@@ -258,7 +258,9 @@ function broadcastLocalUpdate() {
 
 export function clearLocalUserData() {
   const prevUserId = globalCurrentUser?.id;
-  const shouldPurgeVaultCache = Boolean(prevUserId && globalIsCloudReady && pendingWrites.size === 0);
+  const shouldPurgeVaultCache = Boolean(
+    prevUserId && globalIsCloudReady && pendingWrites.size === 0
+  );
 
   sessionGeneration++;
   activeSyncPromise = null;

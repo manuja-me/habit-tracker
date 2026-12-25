@@ -17,7 +17,9 @@ export function useGamificationFeedback({
   totalCount,
   gamificationProfile,
 }: UseGamificationFeedbackOptions) {
-  const [levelUpToast, setLevelUpToast] = useState<{ level: number; tierName: string } | null>(null);
+  const [levelUpToast, setLevelUpToast] = useState<{ level: number; tierName: string } | null>(
+    null
+  );
 
   const prevCompletionRef = useRef<boolean>(false);
 

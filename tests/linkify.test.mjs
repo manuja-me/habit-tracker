@@ -29,9 +29,7 @@ test('www. URLs get https:// prefix without catching email or path substrings', 
 
 test('query params and hash fragments stay inside href', () => {
   const input = 'https://example.com/search?q=habit&page=2#top';
-  assert.deepEqual(parseTextWithLinks(input), [
-    { type: 'link', value: input, href: input },
-  ]);
+  assert.deepEqual(parseTextWithLinks(input), [{ type: 'link', value: input, href: input }]);
 });
 
 test('trailing sentence punctuation and unbalanced closing parens are excluded', () => {

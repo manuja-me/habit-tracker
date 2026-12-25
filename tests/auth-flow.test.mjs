@@ -9,10 +9,8 @@ const {
   sanitizeRedirectPath,
   safeAvatarUrl,
 } = await import('../src/lib/auth/validation.ts');
-const {
-  getPublicSupabaseConfig,
-  isSupabaseConfigured,
-} = await import('../src/lib/supabase/config.ts');
+const { getPublicSupabaseConfig, isSupabaseConfigured } =
+  await import('../src/lib/supabase/config.ts');
 
 function withEnv(overrides, fn) {
   const keys = [
@@ -108,7 +106,11 @@ test('sanitizeRedirectPath blocks CWE-601 open redirects, auth loops, and preser
     undefined,
   ];
   for (const vector of maliciousVectors) {
-    assert.equal(sanitizeRedirectPath(vector), '/', `expected ${JSON.stringify(vector)} to sanitize to '/'`);
+    assert.equal(
+      sanitizeRedirectPath(vector),
+      '/',
+      `expected ${JSON.stringify(vector)} to sanitize to '/'`
+    );
   }
 
   assert.equal(sanitizeRedirectPath('/'), '/');

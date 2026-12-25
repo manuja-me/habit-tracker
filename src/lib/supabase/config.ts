@@ -36,8 +36,7 @@ export function getPublicSupabaseConfig(): PublicSupabaseConfig | null {
   }
 
   const isLocal =
-    parsed.protocol === 'http:' &&
-    ['127.0.0.1', 'localhost', '[::1]'].includes(parsed.hostname);
+    parsed.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(parsed.hostname);
   if (
     (!isLocal && parsed.protocol !== 'https:') ||
     parsed.username ||

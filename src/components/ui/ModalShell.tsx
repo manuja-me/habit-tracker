@@ -91,9 +91,9 @@ export function ModalShell({
       if (event.key === 'Tab') {
         const panel = panelRef.current;
         if (!panel) return;
-        const focusables = Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-          (el) => el.offsetParent !== null
-        );
+        const focusables = Array.from(
+          panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
+        ).filter((el) => el.offsetParent !== null);
         if (focusables.length === 0) {
           event.preventDefault();
           panel.focus();

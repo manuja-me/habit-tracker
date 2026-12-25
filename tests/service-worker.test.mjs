@@ -73,13 +73,28 @@ test('service worker uses zenith-cache-v3, never caches HTML or auth routes, cac
   }
 
   // Never cache HTML or auth routes
-  for (const path of ['/', '/login', '/register', '/forgot-password', '/reset-password', '/auth/callback', '/auth/confirm']) {
-    assert.equal(intercept(path, 'navigate').responded, false, `${path} navigate must bypass SW cache`);
+  for (const path of [
+    '/',
+    '/login',
+    '/register',
+    '/forgot-password',
+    '/reset-password',
+    '/auth/callback',
+    '/auth/confirm',
+  ]) {
+    assert.equal(
+      intercept(path, 'navigate').responded,
+      false,
+      `${path} navigate must bypass SW cache`
+    );
     assert.equal(intercept(path, 'cors').responded, false, `${path} cors must bypass SW cache`);
   }
   assert.equal(intercept('/', 'cors', 'POST').responded, false);
   assert.equal(intercept('/?_rsc=abcd', 'cors').responded, false);
-  assert.equal(intercept('/_next/static/chunk.js', 'cors', 'GET', 'https://other.example').responded, false);
+  assert.equal(
+    intercept('/_next/static/chunk.js', 'cors', 'GET', 'https://other.example').responded,
+    false
+  );
 
   // Cache static assets and public icons
   const staticHit = intercept('/_next/static/app.js', 'cors');
@@ -95,7 +110,11 @@ test('service worker uses zenith-cache-v3, never caches HTML or auth routes, cac
 
   // Install precaches public assets without credentials
   let installPromise;
-  handlers.install({ waitUntil(v) { installPromise = v; } });
+  handlers.install({
+    waitUntil(v) {
+      installPromise = v;
+    },
+  });
   await installPromise;
   assert.ok(added.length > 0);
   for (const req of added) {
@@ -105,7 +124,11 @@ test('service worker uses zenith-cache-v3, never caches HTML or auth routes, cac
 
   // Activate removes only older zenith-cache-* versions
   let activatePromise;
-  handlers.activate({ waitUntil(v) { activatePromise = v; } });
+  handlers.activate({
+    waitUntil(v) {
+      activatePromise = v;
+    },
+  });
   await activatePromise;
   assert.deepEqual(deleted, ['zenith-cache-v1', 'zenith-cache-v2']);
 });

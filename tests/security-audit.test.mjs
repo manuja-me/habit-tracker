@@ -12,7 +12,10 @@ const rlsFixMigrationSql = readFileSync(
 );
 const schemaSql = readFileSync(new URL('../supabase/schema.sql', import.meta.url), 'utf8');
 const proxySource = readFileSync(new URL('../src/proxy.ts', import.meta.url), 'utf8');
-const confettiSource = readFileSync(new URL('../src/lib/utils/confetti.ts', import.meta.url), 'utf8');
+const confettiSource = readFileSync(
+  new URL('../src/lib/utils/confetti.ts', import.meta.url),
+  'utf8'
+);
 
 const TABLES = ['profiles', 'habits', 'habit_logs', 'day_notes', 'project_groups', 'projects'];
 
@@ -27,7 +30,9 @@ for (const [label, sql] of [
         `${label} must enable RLS on public.${table}`
       );
       assert.ok(
-        new RegExp(`REVOKE\\s+ALL\\s+ON\\s+TABLE[\\s\\S]*?public\\.${table}[\\s\\S]*?FROM\\s+anon;`).test(sql),
+        new RegExp(
+          `REVOKE\\s+ALL\\s+ON\\s+TABLE[\\s\\S]*?public\\.${table}[\\s\\S]*?FROM\\s+anon;`
+        ).test(sql),
         `${label} must revoke anon access on public.${table}`
       );
       assert.ok(
@@ -48,12 +53,18 @@ for (const [label, sql] of [
       );
     }
 
-    assert.ok(sql.includes('(select auth.uid())'), `${label} must wrap auth.uid() in (select auth.uid())`);
+    assert.ok(
+      sql.includes('(select auth.uid())'),
+      `${label} must wrap auth.uid() in (select auth.uid())`
+    );
     const bareAuthUid = sql.replaceAll('(select auth.uid())', '').match(/\bauth\.uid\(\)/);
     assert.equal(bareAuthUid, null, `${label} must not contain unwrapped auth.uid() calls`);
 
     const searchPathMatches = sql.match(/SET search_path = public/g) ?? [];
-    assert.ok(searchPathMatches.length >= 2, `${label} must pin SET search_path = public on both trigger functions`);
+    assert.ok(
+      searchPathMatches.length >= 2,
+      `${label} must pin SET search_path = public on both trigger functions`
+    );
 
     // Cross-row ownership checks in RLS policies
     assert.match(
@@ -79,7 +90,11 @@ for (const [label, sql] of [
 
     // Only allow app_users inside the initial DROP TABLE IF EXISTS cleanup statement
     const withoutDropBlock = sql.replace(/DROP TABLE IF EXISTS[\s\S]*?CASCADE;/, '');
-    assert.equal(withoutDropBlock.includes('app_users'), false, `${label} must not reference app_users outside DROP TABLE cleanup`);
+    assert.equal(
+      withoutDropBlock.includes('app_users'),
+      false,
+      `${label} must not reference app_users outside DROP TABLE cleanup`
+    );
   });
 }
 
@@ -121,15 +136,38 @@ for (const [label, sql] of [
 }
 
 test('proxy.ts enforces nonce CSP, strict security headers, auth redirects, and zero hardcoded keys', () => {
-  assert.ok(proxySource.includes('crypto.randomUUID()'), 'proxy.ts must generate a per-request nonce');
-  assert.ok(proxySource.includes("'nonce-${nonce}'"), 'proxy.ts must attach nonce to script-src CSP');
+  assert.ok(
+    proxySource.includes('crypto.randomUUID()'),
+    'proxy.ts must generate a per-request nonce'
+  );
+  assert.ok(
+    proxySource.includes("'nonce-${nonce}'"),
+    'proxy.ts must attach nonce to script-src CSP'
+  );
   assert.ok(proxySource.includes("frame-ancestors 'none'"));
   assert.ok(proxySource.includes("response.headers.set('X-Content-Type-Options', 'nosniff')"));
-  assert.ok(proxySource.includes("response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin')"));
-  assert.ok(proxySource.includes('supabase.auth.getUser()'), 'proxy.ts must validate session via getUser()');
-  assert.equal(proxySource.includes('getSession('), false, 'proxy.ts must not trust getSession() alone');
-  assert.match(proxySource, /if \(!hasUser && pathname === '\/'\)[\s\S]*?loginUrl\.pathname = '\/login'/);
-  assert.match(proxySource, /if \(!supabaseConfig\)[\s\S]*?pathname === '\/'[\s\S]*?loginUrl\.pathname = '\/login'/);
+  assert.ok(
+    proxySource.includes(
+      "response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin')"
+    )
+  );
+  assert.ok(
+    proxySource.includes('supabase.auth.getUser()'),
+    'proxy.ts must validate session via getUser()'
+  );
+  assert.equal(
+    proxySource.includes('getSession('),
+    false,
+    'proxy.ts must not trust getSession() alone'
+  );
+  assert.match(
+    proxySource,
+    /if \(!hasUser && pathname === '\/'\)[\s\S]*?loginUrl\.pathname = '\/login'/
+  );
+  assert.match(
+    proxySource,
+    /if \(!supabaseConfig\)[\s\S]*?pathname === '\/'[\s\S]*?loginUrl\.pathname = '\/login'/
+  );
   assert.match(
     proxySource,
     /pathname === '\/'[\s\S]*?searchParams\.has\('code'\)[\s\S]*?callbackUrl\.pathname = '\/auth\/callback'/,
@@ -138,8 +176,16 @@ test('proxy.ts enforces nonce CSP, strict security headers, auth redirects, and 
 
   // No hardcoded JWTs, Supabase project URLs, or service_role keys
   assert.equal(/eyJ[A-Za-z0-9_-]{10,}/.test(proxySource), false, 'proxy.ts must not hardcode JWTs');
-  assert.equal(/https:\/\/[a-z0-9-]+\.supabase\.co/i.test(proxySource), false, 'proxy.ts must not hardcode Supabase URL');
-  assert.equal(proxySource.includes('service_role'), false, 'proxy.ts must not reference service_role');
+  assert.equal(
+    /https:\/\/[a-z0-9-]+\.supabase\.co/i.test(proxySource),
+    false,
+    'proxy.ts must not hardcode Supabase URL'
+  );
+  assert.equal(
+    proxySource.includes('service_role'),
+    false,
+    'proxy.ts must not reference service_role'
+  );
 });
 
 test('confetti.ts disables web worker (CSP-safe) and respects reduced motion', () => {

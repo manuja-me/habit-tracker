@@ -29,7 +29,7 @@ import {
   Skull,
   ShieldAlert,
   ShieldOff,
-  LucideIcon
+  LucideIcon,
 } from 'lucide-react';
 
 export const AVAILABLE_ICONS: Record<string, LucideIcon> = {

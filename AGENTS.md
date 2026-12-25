@@ -8,11 +8,35 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 <!-- END:nextjs-agent-rules -->
 
+## Local Checks and Pre-Commit Hooks
+
+This repository uses [Lefthook](https://github.com/evilmartians/lefthook), ESLint, and Prettier to enforce code quality and formatting before commit and in CI.
+
+### Install Git Hooks
+
+```bash
+npm ci
+npx lefthook install
+```
+
+### Run Pre-Commit Hooks
+
+```bash
+npx lefthook run pre-commit
+```
+
+To auto-format files locally:
+
+```bash
+npm run format
+```
+
 ## Verification Commands
 
 Run the same checks executed in GitHub Actions (`.github/workflows/ci.yml`) locally before pushing:
 
 - `npm run lint` — Run ESLint checks
+- `npm run format:check` — Check formatting with Prettier
 - `npm run typecheck` — Run strict TypeScript typechecking (`tsc --noEmit`)
 - `npm test` — Run all automated tests (`node --experimental-strip-types --test tests/*.test.mjs`)
 - `npm run build` — Build the production Next.js bundle

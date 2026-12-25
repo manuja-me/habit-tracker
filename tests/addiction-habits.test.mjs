@@ -24,10 +24,12 @@ registerHooks({
 
 const { getTodayDateString } = await import('../src/lib/utils/date.ts');
 const { isDaySuccessful, calculateHabitStats } = await import('../src/lib/utils/streaks.ts');
-const { getHabitStep, getSteppedLog, getToggledLog } = await import('../src/lib/utils/habit-input.ts');
+const { getHabitStep, getSteppedLog, getToggledLog } =
+  await import('../src/lib/utils/habit-input.ts');
 const { calculateWeaningStatus } = await import('../src/lib/utils/tapering.ts');
 const { calculateGamificationProfile } = await import('../src/lib/utils/gamification.ts');
-const { parseHabitDescription, serializeHabitDescription } = await import('../src/lib/utils/habit-serialization.ts');
+const { parseHabitDescription, serializeHabitDescription } =
+  await import('../src/lib/utils/habit-serialization.ts');
 
 function makeHabit(overrides = {}) {
   return {
@@ -166,7 +168,11 @@ test('Tapering milestones: baseDate uses creation date when no slips, and isGoal
   const status = calculateWeaningStatus(habit, {});
   assert.equal(status.daysClean, 4);
   assert.equal(status.targetDaysClean, 4);
-  assert.equal(status.isGoalReached, true, 'Reaching exactly 4 days clean should mark stage complete');
+  assert.equal(
+    status.isGoalReached,
+    true,
+    'Reaching exactly 4 days clean should mark stage complete'
+  );
   assert.equal(status.currentLevel, 3);
   assert.equal(status.nextLevelTarget, 7);
   assert.ok(status.statusMessage.includes('Stage 3 Target Met (4d)'));
@@ -188,14 +194,34 @@ test('Gamification: quantitative DONT habit does not award proportional XP when 
 
   // Case A: stayed under ceiling (3 consumed) -> successful day -> awards 20 clean XP + 50 Perfect Day bonus
   const logsClean = {
-    [`h-smoke_${d0}`]: { id: '1', habit_id: 'h-smoke', date: d0, completed: true, value: 3, created_at: d0, updated_at: d0 },
+    [`h-smoke_${d0}`]: {
+      id: '1',
+      habit_id: 'h-smoke',
+      date: d0,
+      completed: true,
+      value: 3,
+      created_at: d0,
+      updated_at: d0,
+    },
   };
   const profileClean = calculateGamificationProfile([habit], logsClean, d0);
-  assert.equal(profileClean.totalXp, 70, 'Clean day should award 20 clean XP + 50 Perfect Day bonus');
+  assert.equal(
+    profileClean.totalXp,
+    70,
+    'Clean day should award 20 clean XP + 50 Perfect Day bonus'
+  );
 
   // Case B: exceeded ceiling (8 consumed) -> slipped up -> must NOT award proportional XP
   const logsExceeded = {
-    [`h-smoke_${d0}`]: { id: '2', habit_id: 'h-smoke', date: d0, completed: false, value: 8, created_at: d0, updated_at: d0 },
+    [`h-smoke_${d0}`]: {
+      id: '2',
+      habit_id: 'h-smoke',
+      date: d0,
+      completed: false,
+      value: 8,
+      created_at: d0,
+      updated_at: d0,
+    },
   };
   const profileExceeded = calculateGamificationProfile([habit], logsExceeded, d0);
   assert.equal(profileExceeded.totalXp, 0, 'Exceeding ceiling should award 0 XP for that habit');
@@ -279,7 +305,11 @@ test('Abstinence Violation Effect: rolling 30d clean rate remains high when stre
   const stats = calculateHabitStats(habit, logs);
   assert.equal(stats.currentStreak, 0, 'Current streak must reset to 0');
   // 20 clean days out of 21 total days = 95%
-  assert.equal(stats.completionRate30Days, 95, 'Rolling 30d adherence preserves 20/21 (95%) to mitigate AVE');
+  assert.equal(
+    stats.completionRate30Days,
+    95,
+    'Rolling 30d adherence preserves 20/21 (95%) to mitigate AVE'
+  );
   assert.equal(stats.isCompletedToday, false);
 });
 

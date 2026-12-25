@@ -20,10 +20,7 @@ import {
   getPlannerCutoffDateString,
   isPlannerNoteExpired,
 } from '../utils/date';
-import {
-  parseHabitDescription,
-  serializeHabitDescription,
-} from '../utils/habit-serialization';
+import { parseHabitDescription, serializeHabitDescription } from '../utils/habit-serialization';
 
 interface DbHabitRecord {
   id: string;
@@ -124,7 +121,12 @@ const VALID_HABIT_CATEGORIES = new Set<HabitCategory>([
   'finance',
   'lifestyle',
 ]);
-const VALID_HABIT_FREQUENCIES = new Set<HabitFrequency>(['daily', 'weekdays', 'weekends', 'custom']);
+const VALID_HABIT_FREQUENCIES = new Set<HabitFrequency>([
+  'daily',
+  'weekdays',
+  'weekends',
+  'custom',
+]);
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
 const ICON_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -194,7 +196,9 @@ export async function getHabitsAndLogsAction(expectedUserId?: string): Promise<{
       readLogs((start, end) =>
         supabase
           .from('habit_logs')
-          .select('id, habit_id, date, completed, value, created_at, updated_at', { count: 'exact' })
+          .select('id, habit_id, date, completed, value, created_at, updated_at', {
+            count: 'exact',
+          })
           .eq('user_id', user.id)
           .gte('date', cutoffDateStr)
           .order('date', { ascending: false })
@@ -206,11 +210,7 @@ export async function getHabitsAndLogsAction(expectedUserId?: string): Promise<{
         .select('date, content, created_at, updated_at')
         .eq('user_id', user.id)
         .gt('date', plannerCutoffDateStr),
-      supabase
-        .from('profiles')
-        .select('last_seen_at, updated_at')
-        .eq('id', user.id)
-        .maybeSingle(),
+      supabase.from('profiles').select('last_seen_at, updated_at').eq('id', user.id).maybeSingle(),
     ]);
 
     if (habitsRes.error) throw habitsRes.error;
@@ -230,7 +230,10 @@ export async function getHabitsAndLogsAction(expectedUserId?: string): Promise<{
       if (Number.isFinite(t) && t > latestMs) latestMs = t;
     };
 
-    const profileRow = profileRes.data as { last_seen_at?: string | null; updated_at?: string | null } | null;
+    const profileRow = profileRes.data as {
+      last_seen_at?: string | null;
+      updated_at?: string | null;
+    } | null;
     trackTime(profileRow?.last_seen_at);
     trackTime(profileRow?.updated_at);
     habitsData.forEach((h) => {
@@ -312,7 +315,9 @@ export async function getHabitsAndLogsAction(expectedUserId?: string): Promise<{
   }
 }
 
-export async function recordAccountVisitAction(expectedUserId?: string): Promise<{ success: boolean }> {
+export async function recordAccountVisitAction(
+  expectedUserId?: string
+): Promise<{ success: boolean }> {
   try {
     const { supabase, user } = await requireExpectedAccount(expectedUserId);
     const { error } = await supabase
@@ -365,7 +370,9 @@ export async function saveHabitAction(
     }
     if (
       habit.target_value !== undefined &&
-      (!Number.isFinite(habit.target_value) || habit.target_value <= 0 || habit.target_value > 1_000_000)
+      (!Number.isFinite(habit.target_value) ||
+        habit.target_value <= 0 ||
+        habit.target_value > 1_000_000)
     ) {
       return { success: false, error: 'Invalid target value.' };
     }
@@ -435,7 +442,8 @@ export async function saveHabitAction(
       icon: cleanIcon,
       type: habit.type,
       target_value: cleanTargetValue,
-      target_unit: typeof habit.target_unit === 'string' ? habit.target_unit.trim().slice(0, 50) : '',
+      target_unit:
+        typeof habit.target_unit === 'string' ? habit.target_unit.trim().slice(0, 50) : '',
       frequency: habit.frequency,
       custom_days: cleanCustomDays,
       archived: Boolean(habit.archived),
@@ -445,11 +453,7 @@ export async function saveHabitAction(
     };
 
     const { error } = existingHabit
-      ? await supabase
-          .from('habits')
-          .update(habitPayload)
-          .eq('id', habit.id)
-          .eq('user_id', user.id)
+      ? await supabase.from('habits').update(habitPayload).eq('id', habit.id).eq('user_id', user.id)
       : await supabase.from('habits').insert(habitPayload);
 
     if (error) throw error;
@@ -672,7 +676,9 @@ export async function saveProjectAction(
   try {
     const { supabase, user } = await requireExpectedAccount(expectedUserId);
 
-    const title = String(project?.title ?? '').trim().slice(0, 200);
+    const title = String(project?.title ?? '')
+      .trim()
+      .slice(0, 200);
     const groupId = project?.group_id ?? null;
     if (!isValidUuid(project?.id)) return { success: false, error: 'Invalid project id.' };
     if (!title) return { success: false, error: 'Project title is required.' };
@@ -741,7 +747,9 @@ export async function saveProjectGroupAction(
   try {
     const { supabase, user } = await requireExpectedAccount(expectedUserId);
 
-    const name = String(group?.name ?? '').trim().slice(0, 100);
+    const name = String(group?.name ?? '')
+      .trim()
+      .slice(0, 100);
     if (!isValidUuid(group?.id)) return { success: false, error: 'Invalid id.' };
     if (!name) return { success: false, error: 'Name is required.' };
     if (group.kind !== 'org' && group.kind !== 'person') {

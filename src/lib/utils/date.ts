@@ -1,4 +1,13 @@
-import { format, parseISO, subDays, addDays, subMonths, addMonths, startOfWeek, getDay } from 'date-fns';
+import {
+  format,
+  parseISO,
+  subDays,
+  addDays,
+  subMonths,
+  addMonths,
+  startOfWeek,
+  getDay,
+} from 'date-fns';
 import type { Habit } from '../types';
 
 export const PLANNER_RETENTION_MONTHS = 3;
@@ -147,4 +156,3 @@ export function isHabitDueOnDate(
       return true;
   }
 }
-

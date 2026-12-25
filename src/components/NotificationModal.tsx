@@ -143,9 +143,7 @@ function NotificationModalDialog({ isOpen, onClose }: NotificationModalProps) {
             <div className="flex items-center justify-between gap-4 rounded-[8px] border border-subtle bg-main/60 p-3.5">
               <div>
                 <div className="text-sm font-medium text-main">Reminder status</div>
-                <p className="text-xs text-sub">
-                  Notify once per day if habits are still pending.
-                </p>
+                <p className="text-xs text-sub">Notify once per day if habits are still pending.</p>
               </div>
               <button
                 type="button"

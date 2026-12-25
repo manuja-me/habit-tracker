@@ -50,9 +50,7 @@ function mapAuthUser(
 
   const appMeta = (authUser.app_metadata ?? {}) as Record<string, unknown>;
   const provider =
-    typeof appMeta.provider === 'string' && appMeta.provider.trim()
-      ? appMeta.provider
-      : 'email';
+    typeof appMeta.provider === 'string' && appMeta.provider.trim() ? appMeta.provider : 'email';
 
   return {
     id: authUser.id,
@@ -68,8 +66,7 @@ async function getAppOrigin(): Promise<string | null> {
   if (configured) {
     try {
       const parsed = new URL(configured);
-      const isLocal =
-        parsed.protocol === 'http:' && LOOPBACK_HOST_RE.test(parsed.host);
+      const isLocal = parsed.protocol === 'http:' && LOOPBACK_HOST_RE.test(parsed.host);
       if ((isLocal || parsed.protocol === 'https:') && !parsed.username && !parsed.password) {
         return parsed.origin;
       }
@@ -159,7 +156,12 @@ export async function signInWithPasswordAction(
 ): Promise<{ success: boolean; error?: string; user?: AppUser }> {
   try {
     const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
-    if (!isValidEmail(cleanEmail) || typeof password !== 'string' || password.length === 0 || password.length > 128) {
+    if (
+      !isValidEmail(cleanEmail) ||
+      typeof password !== 'string' ||
+      password.length === 0 ||
+      password.length > 128
+    ) {
       return { success: false, error: 'Invalid email or password.' };
     }
 

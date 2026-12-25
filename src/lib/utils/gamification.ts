@@ -7,14 +7,8 @@ import { isDaySuccessful, calculateHabitStats } from './streaks';
    1. PRESTIGE TIERS & LEVEL FORMULA
    ========================================================================== */
 
-export type PrestigeTierId = 
-  | 'novice' 
-  | 'consistent' 
-  | 'vanguard' 
-  | 'ironclad' 
-  | 'master' 
-  | 'titan' 
-  | 'pantheon';
+export type PrestigeTierId =
+  'novice' | 'consistent' | 'vanguard' | 'ironclad' | 'master' | 'titan' | 'pantheon';
 
 export interface PrestigeTier {
   id: PrestigeTierId;
@@ -27,13 +21,69 @@ export interface PrestigeTier {
 }
 
 export const PRESTIGE_TIERS: PrestigeTier[] = [
-  { id: 'novice', name: 'Novice', minLevel: 1, maxLevel: 4, color: '#94A3B8', badge: '⚪', title: 'The Initiate' },
-  { id: 'consistent', name: 'Consistent', minLevel: 5, maxLevel: 9, color: '#38BDF8', badge: '🔷', title: 'The Resolute' },
-  { id: 'vanguard', name: 'Vanguard', minLevel: 10, maxLevel: 19, color: '#22C55E', badge: '🛡️', title: 'The Frontline' },
-  { id: 'ironclad', name: 'Ironclad', minLevel: 20, maxLevel: 34, color: '#EAB308', badge: '⚡', title: 'The Unyielding' },
-  { id: 'master', name: 'Master', minLevel: 35, maxLevel: 49, color: '#F97316', badge: '⚔️', title: 'The Sovereign' },
-  { id: 'titan', name: 'Titan', minLevel: 50, maxLevel: 74, color: '#FF3B30', badge: '🔥', title: 'The Colossus' },
-  { id: 'pantheon', name: 'Pantheon', minLevel: 75, maxLevel: Infinity, color: '#A855F7', badge: '👑', title: 'The Immortal' },
+  {
+    id: 'novice',
+    name: 'Novice',
+    minLevel: 1,
+    maxLevel: 4,
+    color: '#94A3B8',
+    badge: '⚪',
+    title: 'The Initiate',
+  },
+  {
+    id: 'consistent',
+    name: 'Consistent',
+    minLevel: 5,
+    maxLevel: 9,
+    color: '#38BDF8',
+    badge: '🔷',
+    title: 'The Resolute',
+  },
+  {
+    id: 'vanguard',
+    name: 'Vanguard',
+    minLevel: 10,
+    maxLevel: 19,
+    color: '#22C55E',
+    badge: '🛡️',
+    title: 'The Frontline',
+  },
+  {
+    id: 'ironclad',
+    name: 'Ironclad',
+    minLevel: 20,
+    maxLevel: 34,
+    color: '#EAB308',
+    badge: '⚡',
+    title: 'The Unyielding',
+  },
+  {
+    id: 'master',
+    name: 'Master',
+    minLevel: 35,
+    maxLevel: 49,
+    color: '#F97316',
+    badge: '⚔️',
+    title: 'The Sovereign',
+  },
+  {
+    id: 'titan',
+    name: 'Titan',
+    minLevel: 50,
+    maxLevel: 74,
+    color: '#FF3B30',
+    badge: '🔥',
+    title: 'The Colossus',
+  },
+  {
+    id: 'pantheon',
+    name: 'Pantheon',
+    minLevel: 75,
+    maxLevel: Infinity,
+    color: '#A855F7',
+    badge: '👑',
+    title: 'The Immortal',
+  },
 ];
 
 /**
@@ -74,7 +124,10 @@ export function calculateLevelFromXp(totalXp: number): {
   const baseForNext = getXpRequiredForLevel(level + 1);
   const currentLevelXp = safeXp - baseForCurrent;
   const nextLevelXp = Math.max(1, baseForNext - baseForCurrent);
-  const progressPercent = Math.min(100, Math.max(0, Math.floor((currentLevelXp / nextLevelXp) * 100)));
+  const progressPercent = Math.min(
+    100,
+    Math.max(0, Math.floor((currentLevelXp / nextLevelXp) * 100))
+  );
   const tier = getTierForLevel(level);
 
   return {
@@ -160,17 +213,17 @@ export function generateDailyQuests(
   // Action habits are habits that require an active check-in ('do' habits or 'number' habits)
   const actionHabits = dueHabits.filter((h) => h.nature !== 'dont');
   const completedActionHabits = actionHabits.filter((h) => isDaySuccessful(h, dateStr, logs));
-  const hasFirstStep = actionHabits.length > 0 
-    ? completedActionHabits.length >= 1 
-    : cleanDontCount >= 1;
+  const hasFirstStep =
+    actionHabits.length > 0 ? completedActionHabits.length >= 1 : cleanDontCount >= 1;
 
   // Quest 1: Early Vanguard (First check-in)
   quests.push({
     id: `quest-${dateStr}-vanguard`,
     title: 'First Step',
-    description: actionHabits.length > 0 
-      ? 'Complete at least 1 habit scheduled for today' 
-      : 'Maintain your clean streak today',
+    description:
+      actionHabits.length > 0
+        ? 'Complete at least 1 habit scheduled for today'
+        : 'Maintain your clean streak today',
     xpReward: 20,
     completed: hasFirstStep,
     currentProgress: hasFirstStep ? 1 : 0,
@@ -603,9 +656,9 @@ export interface DisciplineRating {
   grade: DisciplineGrade;
   gradeColor: string;
   consistency: number; // 0 - 400
-  momentum: number;    // 0 - 300
-  resilience: number;  // 0 - 150
-  balance: number;     // 0 - 150
+  momentum: number; // 0 - 300
+  resilience: number; // 0 - 150
+  balance: number; // 0 - 150
 }
 
 export function calculateDisciplineRating({

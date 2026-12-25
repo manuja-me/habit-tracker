@@ -124,9 +124,7 @@ export function LoadingScreen({
 
         <div className="w-full space-y-2.5">
           <div className="flex items-baseline justify-between gap-3">
-            <span className="text-sm font-medium text-main truncate">
-              {displayMessage}
-            </span>
+            <span className="text-sm font-medium text-main truncate">{displayMessage}</span>
             <span className="text-xs font-mono tabular-nums text-muted shrink-0">
               {roundedPct}%
             </span>
@@ -140,9 +138,7 @@ export function LoadingScreen({
             label={displayMessage}
           />
 
-          <p className="text-xs text-muted text-left">
-            {displaySubtitle}
-          </p>
+          <p className="text-xs text-muted text-left">{displaySubtitle}</p>
         </div>
       </div>
     </main>

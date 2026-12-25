@@ -113,7 +113,11 @@ function LoginForm() {
           loading={isGoogleLoading}
         />
 
-        <div className="flex items-center gap-3" role="separator" aria-label="Or sign in with email">
+        <div
+          className="flex items-center gap-3"
+          role="separator"
+          aria-label="Or sign in with email"
+        >
           <div className="h-px flex-1 bg-border-subtle" />
           <span className="text-xs text-muted whitespace-nowrap">or with email</span>
           <div className="h-px flex-1 bg-border-subtle" />
@@ -158,14 +162,8 @@ function LoginForm() {
             </Link>
           </div>
 
-          <button
-            type="submit"
-            disabled={isBusy}
-            className="btn-primary w-full min-h-[44px]"
-          >
-            {isSubmitting && (
-              <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-            )}
+          <button type="submit" disabled={isBusy} className="btn-primary w-full min-h-[44px]">
+            {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
             <span>{isSubmitting ? 'Signing in...' : 'Sign in'}</span>
           </button>
         </form>

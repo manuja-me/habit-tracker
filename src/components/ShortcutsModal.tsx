@@ -37,10 +37,7 @@ export function ShortcutsModal({ isOpen, onClose }: ShortcutsModalProps) {
     >
       <dl className="divide-y divide-[var(--border-subtle)] border-y border-subtle">
         {SHORTCUTS.map((shortcut) => (
-          <div
-            key={shortcut.desc}
-            className="flex items-center justify-between gap-4 py-2.5"
-          >
+          <div key={shortcut.desc} className="flex items-center justify-between gap-4 py-2.5">
             <dt className="text-sm text-sub">{shortcut.desc}</dt>
             <dd className="flex shrink-0 items-center gap-1">
               {shortcut.keys.map((keyLabel, idx) => (
