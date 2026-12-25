@@ -498,9 +498,10 @@ test('planTwoPassHabitImport clears replacement_habit_id in Pass 1 and links onl
   assert.ok(passTwoLinks[0].serializedDescriptionPassTwo.includes(`[REPLACE:${HABIT_DO_ID}]`));
 });
 
-test('actions.ts preserves 370-day dashboard sync window and enforces RLS/auth in exportFullHistoryAction and bulkImportDataAction', () => {
+test('actions.ts preserves bounded dashboard sync window and enforces RLS/auth in exportFullHistoryAction and bulkImportDataAction', () => {
   const dashboardSync = extractExportedFunction(actionsSource, 'getHabitsAndLogsAction');
-  assert.ok(dashboardSync.includes('cutoffDate.getDate() - 370'));
+  assert.ok(dashboardSync.includes('MAX_HISTORY_DAYS'));
+  assert.ok(dashboardSync.includes('RECENT_LOG_WINDOW_DAYS'));
   assert.ok(dashboardSync.includes(".eq('archived', false)"));
 
   const exportFull = extractExportedFunction(actionsSource, 'exportFullHistoryAction');
@@ -508,6 +509,8 @@ test('actions.ts preserves 370-day dashboard sync window and enforces RLS/auth i
   assert.ok(exportFull.includes(".eq('user_id', user.id)"));
   assert.ok(exportFull.includes('readLogs('));
   assert.equal(exportFull.includes(".eq('archived', false)"), false);
+  assert.equal(exportFull.includes('MAX_HISTORY_DAYS'), false);
+  assert.equal(exportFull.includes('RECENT_LOG_WINDOW_DAYS'), false);
   assert.equal(exportFull.includes('370'), false);
 
   const bulkImport = extractExportedFunction(actionsSource, 'bulkImportDataAction');
