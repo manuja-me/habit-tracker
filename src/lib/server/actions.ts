@@ -27,11 +27,23 @@ import type {
   ProjectTask,
 } from '../types';
 import { getPlannerCutoffDateString, isPlannerNoteExpired } from '../utils/date';
-import { serializeHabitDescription } from '../utils/habit-serialization';
+import { parseHabitDescription, serializeHabitDescription } from '../utils/habit-serialization';
 import {
+  isValidCalendarDate,
+  planTwoPassHabitImport,
+  MAX_IMPORT_DAY_NOTES,
+  MAX_IMPORT_HABITS,
+  MAX_IMPORT_LOG_ROWS,
+  type ImportDuplicateMode,
+} from '../utils/export-import';
+import {
+  buildFullLogKeysetFilter,
   fetchActiveHabitLogs,
   parseIsoTimestamp,
+  readLogs,
   type DbLogRecord,
+  type FullLogCursor,
+  type LogPage,
   type LogsSyncMode,
 } from './log-sync';
 
@@ -867,4 +879,475 @@ export async function deleteProjectAction(
     'Invalid project id.',
     'Failed to delete project'
   );
+}
+
+export async function exportFullHistoryAction(expectedUserId?: string): Promise<{
+  success: boolean;
+  isConfigured: boolean;
+  habits?: Habit[];
+  logs?: HabitLog[];
+  dayNotes?: Record<string, string>;
+  error?: string;
+}> {
+  try {
+    const { supabase, user } = await requireExpectedAccount(expectedUserId);
+    const now = new Date();
+    const plannerCutoffDateStr = getPlannerCutoffDateString(now);
+
+    const [habitsRes, logsRes, notesRes] = await Promise.all([
+      supabase
+        .from('habits')
+        .select('*')
+        .eq('user_id', user.id)
+        .order('sort_order', { ascending: true }),
+      readLogs<FullLogCursor>(
+        (cursor, pageSize) => {
+          let query = supabase
+            .from('habit_logs')
+            .select('id, habit_id, date, completed, value, created_at, updated_at')
+            .eq('user_id', user.id);
+
+          if (cursor) {
+            query = query.or(buildFullLogKeysetFilter(cursor));
+          }
+
+          return query
+            .order('date', { ascending: false })
+            .order('id', { ascending: true })
+            .limit(pageSize) as unknown as PromiseLike<LogPage>;
+        },
+        (lastRow) => ({ date: lastRow.date, id: lastRow.id })
+      ),
+      supabase
+        .from('day_notes')
+        .select('date, content, created_at, updated_at')
+        .eq('user_id', user.id)
+        .gt('date', plannerCutoffDateStr),
+    ]);
+
+    if (habitsRes.error) throw habitsRes.error;
+    if (logsRes.error) throw logsRes.error;
+    if (notesRes.error) throw notesRes.error;
+
+    const habitsData = (habitsRes.data as DbHabitRecord[]) || [];
+    const validHabitIdSet = new Set(habitsData.map((h) => h.id));
+    const logsData = ((logsRes.data as DbLogRecord[]) || []).filter((l) =>
+      validHabitIdSet.has(l.habit_id)
+    );
+
+    const formattedHabits: Habit[] = habitsData.map((h) => {
+      const { cleanDescription, isDont, weaningConfig, replacement_habit_id } =
+        parseHabitDescription(h.description);
+
+      return {
+        id: h.id,
+        title: h.title,
+        description: cleanDescription,
+        category: h.category,
+        color: h.color,
+        icon: h.icon,
+        type: h.type,
+        nature: (isDont ? 'dont' : 'do') as Habit['nature'],
+        weaning: weaningConfig || (isDont ? { enabled: true, protocol: 'exponential' } : undefined),
+        replacement_habit_id: h.replacement_habit_id || replacement_habit_id || undefined,
+        target_value: Number(h.target_value) || 1,
+        target_unit: h.target_unit || '',
+        frequency: h.frequency,
+        custom_days: h.custom_days || [],
+        archived: Boolean(h.archived),
+        order: h.sort_order || 0,
+        created_at: h.created_at,
+        updated_at: h.updated_at || undefined,
+      };
+    });
+
+    const formattedLogs: HabitLog[] = logsData.map((l) => ({
+      id: l.id,
+      habit_id: l.habit_id,
+      date: l.date,
+      completed: Boolean(l.completed),
+      value: Number(l.value) || 0,
+      created_at: l.created_at,
+      updated_at: l.updated_at,
+    }));
+
+    const dayNotesMap: Record<string, string> = {};
+    ((notesRes.data as DbDayNoteRecord[]) || []).forEach((dn) => {
+      if (
+        dn.date &&
+        typeof dn.content === 'string' &&
+        dn.content.trim() !== '' &&
+        !isPlannerNoteExpired(dn.date, dn.created_at, now)
+      ) {
+        dayNotesMap[dn.date] = dn.content;
+      }
+    });
+
+    return {
+      success: true,
+      isConfigured: true,
+      habits: formattedHabits,
+      logs: formattedLogs,
+      dayNotes: dayNotesMap,
+    };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      isConfigured: Boolean(getPublicSupabaseConfig()),
+      error: getErrorMessage(err, 'Failed to export habit history'),
+    };
+  }
+}
+
+export interface BulkImportPayload {
+  habits: Habit[];
+  logs: HabitLog[];
+  dayNotes?: Record<string, string>;
+  duplicateMode: ImportDuplicateMode;
+}
+
+export interface BulkImportResult {
+  success: boolean;
+  habitsCreated: number;
+  habitsUpdated: number;
+  logsImported: number;
+  logsSkipped: number;
+  dayNotesImported: number;
+  batchErrors: string[];
+  error?: string;
+}
+
+function validateImportHabit(habit: Habit): string | null {
+  if (!habit || !isValidUuid(habit.id)) return 'Invalid habit ID.';
+  if (!habit.title || typeof habit.title !== 'string' || !habit.title.trim()) {
+    return 'Habit title is required.';
+  }
+  if (!VALID_HABIT_CATEGORIES.has(habit.category)) return 'Invalid habit category.';
+  if (typeof habit.color !== 'string' || !HEX_COLOR_RE.test(habit.color.trim())) {
+    return 'Invalid habit color.';
+  }
+  if (typeof habit.icon !== 'string' || !ICON_NAME_RE.test(habit.icon.trim())) {
+    return 'Invalid habit icon.';
+  }
+  if (habit.type !== 'boolean' && habit.type !== 'number') return 'Invalid habit type.';
+  if (habit.nature !== undefined && habit.nature !== 'do' && habit.nature !== 'dont') {
+    return 'Invalid habit nature.';
+  }
+  if (!VALID_HABIT_FREQUENCIES.has(habit.frequency)) return 'Invalid habit frequency.';
+  if (
+    habit.custom_days !== undefined &&
+    (!Array.isArray(habit.custom_days) ||
+      habit.custom_days.length > 7 ||
+      habit.custom_days.some((d) => !Number.isInteger(d) || d < 0 || d > 6))
+  ) {
+    return 'Invalid custom days.';
+  }
+  if (
+    habit.target_value !== undefined &&
+    (!Number.isFinite(habit.target_value) ||
+      habit.target_value <= 0 ||
+      habit.target_value > 1_000_000)
+  ) {
+    return 'Invalid target value.';
+  }
+  if (
+    habit.order !== undefined &&
+    (!Number.isFinite(habit.order) || habit.order < 0 || habit.order > 100_000)
+  ) {
+    return 'Invalid habit order.';
+  }
+  if (habit.description !== undefined && typeof habit.description !== 'string') {
+    return 'Invalid habit description.';
+  }
+  if (habit.replacement_habit_id !== undefined && habit.replacement_habit_id !== '') {
+    const repId = String(habit.replacement_habit_id).trim();
+    if (!isValidUuid(repId)) return 'Invalid replacement habit ID.';
+    if (repId === habit.id) return 'A habit cannot replace itself.';
+  }
+  return null;
+}
+
+export async function bulkImportDataAction(
+  payload: BulkImportPayload,
+  expectedUserId?: string
+): Promise<BulkImportResult> {
+  const emptyResult: BulkImportResult = {
+    success: false,
+    habitsCreated: 0,
+    habitsUpdated: 0,
+    logsImported: 0,
+    logsSkipped: 0,
+    dayNotesImported: 0,
+    batchErrors: [],
+  };
+
+  try {
+    const { supabase, user } = await requireExpectedAccount(expectedUserId);
+
+    if (!payload || typeof payload !== 'object') {
+      return { ...emptyResult, error: 'Invalid import payload.' };
+    }
+    const { habits, logs, dayNotes, duplicateMode } = payload;
+    if (duplicateMode !== 'skip' && duplicateMode !== 'overwrite') {
+      return { ...emptyResult, error: 'Invalid duplicate handling mode.' };
+    }
+    if (!Array.isArray(habits) || habits.length > MAX_IMPORT_HABITS) {
+      return {
+        ...emptyResult,
+        error: `Import supports up to ${MAX_IMPORT_HABITS} habits per operation.`,
+      };
+    }
+    if (!Array.isArray(logs) || logs.length > MAX_IMPORT_LOG_ROWS) {
+      return {
+        ...emptyResult,
+        error: `Import supports up to ${MAX_IMPORT_LOG_ROWS.toLocaleString()} log rows per operation.`,
+      };
+    }
+
+    const noteEntries =
+      dayNotes && typeof dayNotes === 'object' && !Array.isArray(dayNotes)
+        ? Object.entries(dayNotes)
+        : [];
+    if (noteEntries.length > MAX_IMPORT_DAY_NOTES) {
+      return {
+        ...emptyResult,
+        error: `Import supports up to ${MAX_IMPORT_DAY_NOTES} day notes per operation.`,
+      };
+    }
+
+    const batchErrors: string[] = [];
+    const validatedHabits: Habit[] = [];
+    for (const habit of habits) {
+      const validationErr = validateImportHabit(habit);
+      if (validationErr) {
+        batchErrors.push(`Skipped habit "${habit?.title || 'unknown'}": ${validationErr}`);
+        continue;
+      }
+      validatedHabits.push(habit);
+    }
+
+    // Fetch existing habits owned by this user (never delete existing habits)
+    const { data: existingRows, error: existingErr } = await supabase
+      .from('habits')
+      .select('id')
+      .eq('user_id', user.id);
+    if (existingErr) throw existingErr;
+
+    const existingIdSet = new Set<string>(
+      ((existingRows as Array<{ id: string }>) || []).map((r) => r.id)
+    );
+    const ownedHabitIds = new Set<string>(existingIdSet);
+
+    const { passOneHabits, passTwoLinks } = planTwoPassHabitImport(validatedHabits, existingIdSet);
+
+    const nowIso = new Date().toISOString();
+    const toInsert = passOneHabits.filter((h) => !existingIdSet.has(h.id));
+    const toUpdate = passOneHabits.filter((h) => existingIdSet.has(h.id));
+
+    let habitsCreated = 0;
+    let habitsUpdated = 0;
+
+    // Pass 1a: Batch insert new habits with replacement_habit_id = null
+    const HABIT_BATCH_SIZE = 50;
+    for (let i = 0; i < toInsert.length; i += HABIT_BATCH_SIZE) {
+      const chunk = toInsert.slice(i, i + HABIT_BATCH_SIZE);
+      const rows = chunk.map((h) => ({
+        id: h.id,
+        user_id: user.id,
+        title: h.title.trim().slice(0, 200),
+        description: h.serializedDescriptionPassOne.slice(0, 5000),
+        category: h.category,
+        color: h.color.trim(),
+        icon: h.icon.trim(),
+        type: h.type,
+        target_value: h.target_value ?? 1,
+        target_unit: typeof h.target_unit === 'string' ? h.target_unit.trim().slice(0, 50) : '',
+        frequency: h.frequency,
+        custom_days: h.custom_days ? [...new Set(h.custom_days)] : [],
+        archived: Boolean(h.archived),
+        sort_order: h.order === undefined ? 0 : Math.trunc(h.order),
+        replacement_habit_id: null,
+        created_at:
+          typeof h.created_at === 'string' && !Number.isNaN(Date.parse(h.created_at))
+            ? h.created_at
+            : nowIso,
+        updated_at: nowIso,
+      }));
+
+      const { error } = await supabase.from('habits').insert(rows);
+      if (error) {
+        batchErrors.push(
+          `Habit insert batch ${Math.floor(i / HABIT_BATCH_SIZE) + 1} failed (${chunk.length} habits).`
+        );
+      } else {
+        habitsCreated += chunk.length;
+        for (const h of chunk) ownedHabitIds.add(h.id);
+      }
+    }
+
+    // Pass 1b: Update existing matched habits (metadata restore from JSON) with replacement_habit_id = null
+    for (const h of toUpdate) {
+      const { error } = await supabase
+        .from('habits')
+        .update({
+          title: h.title.trim().slice(0, 200),
+          description: h.serializedDescriptionPassOne.slice(0, 5000),
+          category: h.category,
+          color: h.color.trim(),
+          icon: h.icon.trim(),
+          type: h.type,
+          target_value: h.target_value ?? 1,
+          target_unit: typeof h.target_unit === 'string' ? h.target_unit.trim().slice(0, 50) : '',
+          frequency: h.frequency,
+          custom_days: h.custom_days ? [...new Set(h.custom_days)] : [],
+          archived: Boolean(h.archived),
+          sort_order: h.order === undefined ? 0 : Math.trunc(h.order),
+          replacement_habit_id: null,
+          updated_at: nowIso,
+        })
+        .eq('id', h.id)
+        .eq('user_id', user.id);
+      if (error) {
+        batchErrors.push(`Failed to update existing habit "${h.title.slice(0, 60)}".`);
+      } else {
+        habitsUpdated += 1;
+      }
+    }
+
+    // Pass 2: Link replacement_habit_id for quit habits once all parent habits exist in DB
+    for (const link of passTwoLinks) {
+      if (!ownedHabitIds.has(link.habitId) || !ownedHabitIds.has(link.replacementHabitId)) {
+        continue;
+      }
+      const { error } = await supabase
+        .from('habits')
+        .update({
+          replacement_habit_id: link.replacementHabitId,
+          description: link.serializedDescriptionPassTwo.slice(0, 5000),
+          updated_at: nowIso,
+        })
+        .eq('id', link.habitId)
+        .eq('user_id', user.id);
+      if (error) {
+        batchErrors.push('Failed to link a replacement habit reference.');
+      }
+    }
+
+    // Batch upsert habit_logs (onConflict: 'habit_id,date')
+    const dedupedValidLogs = new Map<
+      string,
+      {
+        habit_id: string;
+        user_id: string;
+        date: string;
+        completed: boolean;
+        value: number;
+        updated_at: string;
+      }
+    >();
+    let invalidLogsSkipped = 0;
+
+    for (const log of logs) {
+      if (
+        !log ||
+        !isValidUuid(log.habit_id) ||
+        !ownedHabitIds.has(log.habit_id) ||
+        !isValidCalendarDate(log.date) ||
+        !Number.isFinite(log.value) ||
+        log.value < 0 ||
+        log.value > 1_000_000
+      ) {
+        invalidLogsSkipped++;
+        continue;
+      }
+      dedupedValidLogs.set(`${log.habit_id}_${log.date}`, {
+        habit_id: log.habit_id,
+        user_id: user.id,
+        date: log.date,
+        completed: Boolean(log.completed),
+        value: log.value,
+        updated_at: nowIso,
+      });
+    }
+
+    const logRows = [...dedupedValidLogs.values()];
+    const LOG_BATCH_SIZE = 500;
+    let logsImported = 0;
+    let logsSkipped = invalidLogsSkipped;
+
+    for (let i = 0; i < logRows.length; i += LOG_BATCH_SIZE) {
+      const chunk = logRows.slice(i, i + LOG_BATCH_SIZE);
+      const { data, error } = await supabase
+        .from('habit_logs')
+        .upsert(chunk, {
+          onConflict: 'habit_id,date',
+          ignoreDuplicates: duplicateMode === 'skip',
+        })
+        .select('id');
+
+      if (error) {
+        batchErrors.push(
+          `Log batch ${Math.floor(i / LOG_BATCH_SIZE) + 1} failed (${chunk.length} rows).`
+        );
+      } else {
+        const writtenCount = Array.isArray(data) ? data.length : chunk.length;
+        logsImported += writtenCount;
+        if (duplicateMode === 'skip') {
+          logsSkipped += Math.max(0, chunk.length - writtenCount);
+        }
+      }
+    }
+
+    // Upsert active day notes
+    let dayNotesImported = 0;
+    const validNoteRows: Array<{
+      user_id: string;
+      date: string;
+      content: string;
+      updated_at: string;
+    }> = [];
+    for (const [dateStr, content] of noteEntries) {
+      if (
+        isValidCalendarDate(dateStr) &&
+        typeof content === 'string' &&
+        content.trim() !== '' &&
+        !isPlannerNoteExpired(dateStr)
+      ) {
+        validNoteRows.push({
+          user_id: user.id,
+          date: dateStr,
+          content: content.slice(0, 50_000),
+          updated_at: nowIso,
+        });
+      }
+    }
+
+    const NOTE_BATCH_SIZE = 50;
+    for (let i = 0; i < validNoteRows.length; i += NOTE_BATCH_SIZE) {
+      const chunk = validNoteRows.slice(i, i + NOTE_BATCH_SIZE);
+      const { error } = await supabase
+        .from('day_notes')
+        .upsert(chunk, { onConflict: 'user_id,date' });
+      if (error) {
+        batchErrors.push(`Day notes batch ${Math.floor(i / NOTE_BATCH_SIZE) + 1} failed.`);
+      } else {
+        dayNotesImported += chunk.length;
+      }
+    }
+
+    return {
+      success: true,
+      habitsCreated,
+      habitsUpdated,
+      logsImported,
+      logsSkipped,
+      dayNotesImported,
+      batchErrors,
+    };
+  } catch (err: unknown) {
+    return {
+      ...emptyResult,
+      error: getErrorMessage(err, 'Failed to import habit data'),
+    };
+  }
 }

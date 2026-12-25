@@ -1354,6 +1354,65 @@ export function useHabitStore(initialSnapshot?: HabitStoreState) {
     [hasSession, sessionId]
   );
 
+  const applyImportedData = (payload: {
+    habits: Habit[];
+    logs: HabitLog[];
+    dayNotes?: Record<string, string>;
+    duplicateMode: 'skip' | 'overwrite';
+  }) => {
+    if (!hasSession()) {
+      return {
+        habitsCreated: 0,
+        habitsUpdated: 0,
+        logsImported: 0,
+        logsSkipped: 0,
+        dayNotesImported: 0,
+      };
+    }
+
+    const habitMap = new Map(globalHabits.map((h) => [h.id, h]));
+    let habitsCreated = 0;
+    let habitsUpdated = 0;
+    for (const habit of payload.habits) {
+      if (habitMap.has(habit.id)) {
+        habitsUpdated++;
+      } else {
+        habitsCreated++;
+      }
+      habitMap.set(habit.id, habit);
+    }
+    globalHabits = [...habitMap.values()];
+
+    const nextLogs = { ...globalLogs };
+    let logsImported = 0;
+    let logsSkipped = 0;
+    for (const log of payload.logs) {
+      const key = `${log.habit_id}_${log.date}`;
+      if (nextLogs[key] && payload.duplicateMode === 'skip') {
+        logsSkipped++;
+        continue;
+      }
+      nextLogs[key] = log;
+      logsImported++;
+    }
+    globalLogs = nextLogs;
+
+    let dayNotesImported = 0;
+    if (payload.dayNotes && Object.keys(payload.dayNotes).length > 0) {
+      const nextNotes = { ...globalDayNotes };
+      for (const [dateStr, content] of Object.entries(payload.dayNotes)) {
+        if (content.trim() && !isPlannerNoteExpired(dateStr)) {
+          nextNotes[dateStr] = content;
+          dayNotesImported++;
+        }
+      }
+      globalDayNotes = persistDayNotes(nextNotes, sessionId);
+    }
+
+    persistHabitsAndLogs();
+    return { habitsCreated, habitsUpdated, logsImported, logsSkipped, dayNotesImported };
+  };
+
   return {
     habits: store.activeHabits,
     archivedHabits: store.archivedHabits,
@@ -1380,6 +1439,7 @@ export function useHabitStore(initialSnapshot?: HabitStoreState) {
     syncWithCloud,
     loadHistoricalLogs,
     saveDayNote,
+    applyImportedData,
     setCurrentUser,
   };
 }

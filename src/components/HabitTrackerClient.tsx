@@ -100,6 +100,10 @@ const SettingsModal = dynamic(() => import('./SettingsModal').then((m) => m.Sett
   ssr: false,
 });
 
+const ImportDataModal = dynamic(() => import('./ImportDataModal').then((m) => m.ImportDataModal), {
+  ssr: false,
+});
+
 const ShortcutsModal = dynamic(() => import('./ShortcutsModal').then((m) => m.ShortcutsModal), {
   ssr: false,
 });
@@ -179,6 +183,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
   const [isHabitModalOpen, setIsHabitModalOpen] = useState(false);
   const [editingHabit, setEditingHabit] = useState<Habit | null>(null);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [isShortcutsModalOpen, setIsShortcutsModalOpen] = useState(false);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [isNotificationModalOpen, setIsNotificationModalOpen] = useState(false);
@@ -492,6 +497,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
 
   const hasOpenModal =
     isSettingsModalOpen ||
+    isImportModalOpen ||
     isHabitModalOpen ||
     isShortcutsModalOpen ||
     isShareModalOpen ||
@@ -661,10 +667,16 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
           onToggleSingleKeyShortcuts={handleToggleSingleKeyShortcuts}
           onOpenShareModal={() => setIsShareModalOpen(true)}
           onOpenNotificationModal={() => setIsNotificationModalOpen(true)}
+          onOpenImportModal={() => setIsImportModalOpen(true)}
           onTriggerAbsenceCheck={handleTriggerAudit}
           onSignOut={handleSignOut}
           onProfileUpdated={handleProfileUpdated}
         />
+      )}
+
+      {/* Import Habit Data Modal */}
+      {isImportModalOpen && (
+        <ImportDataModal isOpen={isImportModalOpen} onClose={() => setIsImportModalOpen(false)} />
       )}
 
       {/* Habit Create / Edit Modal */}
