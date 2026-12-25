@@ -84,8 +84,8 @@ registerHooks({
     if (specifier === 'next/server') {
       return nextResolve('next/server.js', context);
     }
-    if (specifier === '@/lib/supabase/config') {
-      return nextResolve(new URL('../src/lib/supabase/config.ts', import.meta.url).href, context);
+    if (specifier.startsWith('@/')) {
+      return nextResolve(new URL(`../src/${specifier.slice(2)}.ts`, import.meta.url).href, context);
     }
     try {
       return nextResolve(specifier, context);
@@ -283,7 +283,10 @@ test('proxy skips supabase.auth.getUser() for Server Action next-action requests
     // 3. Authenticated GET /login must still call getUser() and redirect to /
     proxyGetUserCalls = 0;
     proxyAuthUser = { id: USER_ID };
-    const authLoginGet = new NextRequest('http://127.0.0.1:3000/login', { method: 'GET' });
+    const authLoginGet = new NextRequest('http://127.0.0.1:3000/login', {
+      method: 'GET',
+      headers: { cookie: 'sb-test-auth-token=session-token' },
+    });
     const authLoginRes = await proxy(authLoginGet);
     assert.equal(proxyGetUserCalls, 1, 'proxy must call getUser() on GET /login');
     assert.equal(authLoginRes.status, 307);
@@ -297,7 +300,7 @@ test('proxy skips supabase.auth.getUser() for Server Action next-action requests
 });
 
 test('root page is a Server Component and LoadingScreen uses CSS animation instead of setInterval', () => {
-  const pageSource = readFileSync(new URL('../src/app/page.tsx', import.meta.url), 'utf8');
+  const pageSource = readFileSync(new URL('../src/app/(app)/page.tsx', import.meta.url), 'utf8');
   const loadingSource = readFileSync(
     new URL('../src/components/LoadingScreen.tsx', import.meta.url),
     'utf8'

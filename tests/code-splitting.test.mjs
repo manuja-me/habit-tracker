@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-const pageSource = readFileSync(new URL('../src/app/page.tsx', import.meta.url), 'utf8');
+const pageSource = readFileSync(new URL('../src/app/(app)/page.tsx', import.meta.url), 'utf8');
 const clientShellSource = readFileSync(
   new URL('../src/components/HabitTrackerClient.tsx', import.meta.url),
   'utf8'
@@ -46,7 +46,7 @@ test('src/components/HabitTrackerClient.tsx dynamically loads deferred views and
 
   for (const name of DEFERRED_PAGE_COMPONENTS) {
     const pageStaticImport = new RegExp(
-      `^import\\s+(?!type\\b)[^;\\n]*from\\s+['"]\\.\\.\\/components\\/${name}['"]`,
+      `^import\\s+(?!type\\b)[^;\\n]*from\\s+['"](?:@|\\.\\.(?:\\/\\.\\.)?)\\/components\\/${name}['"]`,
       'm'
     );
     assert.equal(

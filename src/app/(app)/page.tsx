@@ -1,7 +1,7 @@
 import { redirect } from 'next/navigation';
-import { loadInitialHabitData } from '../lib/server/habit-data';
-import { HabitTrackerClient } from '../components/HabitTrackerClient';
-import type { ActiveTab } from '../components/ViewTabs';
+import { loadInitialHabitData } from '@/lib/server/habit-data';
+import { HabitTrackerClient } from '@/components/HabitTrackerClient';
+import type { ActiveTab } from '@/components/ViewTabs';
 
 const VALID_TABS: readonly ActiveTab[] = [
   'today',
@@ -42,8 +42,6 @@ export default async function HabitTrackerPage({
         dayNotes: data.dayNotes,
         lastActiveAt: data.lastActiveAt,
         isConfigured: data.isConfigured,
-        syncedAt: data.syncedAt,
-        windowStartDate: data.windowStartDate,
         initialTab,
         initialDate: data.initialDate,
       }}
