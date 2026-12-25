@@ -10,6 +10,9 @@ const STATIC_ICON_PATHS = [
 ] as const;
 
 const nextConfig: NextConfig = {
+  experimental: {
+    optimizePackageImports: ['lucide-react', 'date-fns'],
+  },
   async headers() {
     return [
       {
