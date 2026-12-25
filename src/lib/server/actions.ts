@@ -191,7 +191,6 @@ export async function getHabitsAndLogsAction(expectedUserId?: string): Promise<{
         .from('habits')
         .select('*')
         .eq('user_id', user.id)
-        .eq('archived', false)
         .order('sort_order', { ascending: true }),
       readLogs((start, end) =>
         supabase

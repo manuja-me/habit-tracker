@@ -38,6 +38,7 @@ export interface StoreUser {
 export interface HabitStoreState {
   habits: Habit[];
   activeHabits: Habit[];
+  archivedHabits: Habit[];
   logs: Record<string, HabitLog>;
   dayNotes: Record<string, string>;
   currentUser: StoreUser | null;
@@ -66,6 +67,7 @@ let listeners: Array<() => void> = [];
 const INITIAL_STATE: HabitStoreState = {
   habits: [],
   activeHabits: [],
+  archivedHabits: [],
   logs: {},
   dayNotes: {},
   currentUser: null,
@@ -83,6 +85,7 @@ function updateStoreSnapshot() {
   storeSnapshot = {
     habits: globalHabits,
     activeHabits: globalHabits.filter((h) => !h.archived).sort((a, b) => a.order - b.order),
+    archivedHabits: globalHabits.filter((h) => h.archived).sort((a, b) => a.order - b.order),
     logs: globalLogs,
     dayNotes: globalDayNotes,
     currentUser: globalCurrentUser,
@@ -540,6 +543,14 @@ export function useHabitStore() {
     persistHabitsAndLogs();
   };
 
+  const archiveHabit = async (habitId: string) => {
+    await updateHabit(habitId, { archived: true });
+  };
+
+  const restoreHabit = async (habitId: string) => {
+    await updateHabit(habitId, { archived: false });
+  };
+
   const deleteHabit = async (habitId: string) => {
     if (!hasSession()) return;
     globalHabits = globalHabits.filter((habit) => habit.id !== habitId);
@@ -586,6 +597,7 @@ export function useHabitStore() {
 
   return {
     habits: store.activeHabits,
+    archivedHabits: store.archivedHabits,
     allHabits: store.habits,
     logs: store.logs,
     dayNotes: store.dayNotes,
@@ -599,6 +611,8 @@ export function useHabitStore() {
     toggleHabit,
     addHabit,
     updateHabit,
+    archiveHabit,
+    restoreHabit,
     deleteHabit,
     reorderHabits,
     syncWithCloud,

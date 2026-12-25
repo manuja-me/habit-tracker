@@ -69,6 +69,7 @@ export default function HabitTrackerPage() {
     toggleHabit,
     addHabit,
     updateHabit,
+    archiveHabit,
     deleteHabit,
     reorderHabits,
     syncWithCloud,
@@ -487,6 +488,7 @@ export default function HabitTrackerPage() {
                 safeFocusedIndex={safeFocusedIndex}
                 onToggleHabit={toggleHabit}
                 onEditHabit={handleEditHabit}
+                onArchiveHabit={archiveHabit}
                 onDeleteHabit={deleteHabit}
                 onReorderHabits={reorderHabits}
                 onOpenAddModal={handleOpenAddModal}
@@ -558,6 +560,7 @@ export default function HabitTrackerPage() {
         isOpen={isHabitModalOpen}
         onClose={() => setIsHabitModalOpen(false)}
         onSave={handleSaveHabit}
+        onArchive={archiveHabit}
         editingHabit={editingHabit}
         initialNature={modalInitialNature}
         availableHabits={habits}

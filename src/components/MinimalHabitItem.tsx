@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import {
+  Archive,
   Check,
   Flame,
   Edit3,
@@ -41,6 +42,7 @@ interface MinimalHabitItemProps {
   isDraggable?: boolean;
   onToggle: (habitId: string, dateStr: string, completed?: boolean, value?: number) => void;
   onEdit: (habit: Habit) => void;
+  onArchive?: (habitId: string) => void;
   onDelete: (habitId: string) => void;
   onDragStart?: (e: React.DragEvent<HTMLDivElement>) => void;
   onDragOver?: (e: React.DragEvent<HTMLDivElement>) => void;
@@ -59,6 +61,7 @@ export function MinimalHabitItem({
   isDraggable = true,
   onToggle,
   onEdit,
+  onArchive,
   onDelete,
   onDragStart,
   onDragOver,
@@ -275,7 +278,7 @@ export function MinimalHabitItem({
           </div>
         </div>
 
-        {/* Right: Always-reachable Edit & Delete Actions */}
+        {/* Right: Always-reachable Edit, Archive & Delete Actions */}
         <div className="flex items-center gap-0.5 flex-shrink-0">
           {isConfirmingDelete ? (
             <div className="flex items-center gap-1.5 rounded-[8px] border border-[var(--destructive)]/40 bg-destructive-soft px-2 py-1">
@@ -306,6 +309,17 @@ export function MinimalHabitItem({
               >
                 <Edit3 className="w-4 h-4" aria-hidden="true" />
               </button>
+              {onArchive && (
+                <button
+                  type="button"
+                  onClick={() => onArchive(habit.id)}
+                  aria-label={`Archive ${habit.title}`}
+                  title={`Archive ${habit.title}`}
+                  className="w-10 h-10 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-[8px] text-muted hover:text-main hover:bg-subtle transition-colors"
+                >
+                  <Archive className="w-4 h-4" aria-hidden="true" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setIsConfirmingDelete(true)}

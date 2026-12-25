@@ -9,6 +9,7 @@ let writes = 0;
 let activeUserId = '11111111-1111-4111-8111-111111111111';
 let note = '';
 let rejectNote = true;
+const savedHabits = [];
 const storage = new Map();
 
 globalThis.window = globalThis;
@@ -38,6 +39,15 @@ globalThis.writeTestNote = async (date, value, expectedUser) => {
   note = value;
   return { success: true };
 };
+globalThis.saveTestHabit = async (habit, expectedUser) => {
+  assert.equal(expectedUser, activeUserId);
+  savedHabits.push(habit);
+  return { success: true };
+};
+globalThis.saveTestLog = async (_log, expectedUser) => {
+  assert.equal(expectedUser, activeUserId);
+  return { success: true };
+};
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -49,7 +59,7 @@ registerHooks({
     }
     if (specifier === './server/actions') {
       return {
-        url: 'data:text/javascript,export const getHabitsAndLogsAction = globalThis.getTestHabits; export const saveHabitAction = () => {}, deleteHabitAction = () => {}, saveHabitLogAction = () => {}, reorderHabitsAction = () => {}, saveDayNoteAction = globalThis.writeTestNote;',
+        url: 'data:text/javascript,export const getHabitsAndLogsAction = globalThis.getTestHabits; export const saveHabitAction = globalThis.saveTestHabit, deleteHabitAction = async () => ({ success: true }), saveHabitLogAction = globalThis.saveTestLog, reorderHabitsAction = async () => ({ success: true }), saveDayNoteAction = globalThis.writeTestNote;',
         shortCircuit: true,
       };
     }
@@ -209,4 +219,59 @@ test('clearLocalUserData purges user-scoped vault keys when synced and preserves
   for (const key of vaultKeys) {
     assert.equal(storage.has(key), true, `expected ${key} to be preserved in local-only mode`);
   }
+});
+
+test('archiveHabit moves a habit from habits to archivedHabits without deleting logs, and restoreHabit returns it', async () => {
+  clearLocalUserData();
+  storage.clear();
+  savedHabits.length = 0;
+  activeUserId = '44444444-4444-4444-8444-444444444444';
+  const user = {
+    id: activeUserId,
+    username: 'Archiver',
+    email: 'archiver@example.com',
+    avatarUrl: null,
+    provider: 'email',
+  };
+
+  setCurrentUser(user);
+  const created = await useHabitStore().addHabit({
+    title: 'Morning pages',
+    description: 'Write 3 pages',
+    category: 'mindfulness',
+    color: '#A83B24',
+    icon: 'Flame',
+    type: 'boolean',
+    nature: 'do',
+    target_value: 1,
+    frequency: 'daily',
+  });
+  assert.ok(created);
+
+  const today = getTodayDateString();
+  await useHabitStore().toggleHabit(created.id, today, true, 1);
+  const logKey = `${created.id}_${today}`;
+  assert.equal(useHabitStore().habits.length, 1);
+  assert.equal(useHabitStore().archivedHabits.length, 0);
+  assert.equal(useHabitStore().logs[logKey]?.completed, true);
+
+  await useHabitStore().archiveHabit(created.id);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(useHabitStore().habits.length, 0);
+  assert.equal(useHabitStore().archivedHabits.length, 1);
+  assert.equal(useHabitStore().archivedHabits[0].id, created.id);
+  assert.equal(useHabitStore().archivedHabits[0].archived, true);
+  assert.equal(useHabitStore().logs[logKey]?.completed, true);
+  assert.equal(savedHabits.at(-1)?.archived, true);
+
+  await useHabitStore().restoreHabit(created.id);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(useHabitStore().habits.length, 1);
+  assert.equal(useHabitStore().habits[0].id, created.id);
+  assert.equal(useHabitStore().habits[0].archived, false);
+  assert.equal(useHabitStore().archivedHabits.length, 0);
+  assert.equal(useHabitStore().logs[logKey]?.completed, true);
+  assert.equal(savedHabits.at(-1)?.archived, false);
 });
