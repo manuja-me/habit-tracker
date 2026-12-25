@@ -21,6 +21,7 @@ import {
   getHistoryLoadedStorageKey,
   getDayNotesStorageKey,
   getDayNotesMetaStorageKey,
+  persistLocalData,
   schedulePersistLocalData,
   flushScheduledPersistLocalData,
   cancelScheduledPersistLocalData,
@@ -40,6 +41,17 @@ export interface StoreUser {
   provider?: string;
 }
 
+export interface InitialHabitStoreData {
+  user: StoreUser;
+  habits: Habit[];
+  logs: Record<string, HabitLog>;
+  dayNotes: Record<string, string>;
+  lastActiveAt: string | null;
+  isConfigured: boolean;
+  syncedAt?: string;
+  windowStartDate?: string;
+}
+
 export interface HabitStoreState {
   habits: Habit[];
   activeHabits: Habit[];
@@ -56,8 +68,29 @@ export interface HabitStoreState {
   isCloudReady: boolean;
 }
 
+const INITIAL_HABITS: Habit[] = [];
+const INITIAL_ACTIVE_HABITS: Habit[] = [];
+
+export function createHabitStoreSnapshot(data: InitialHabitStoreData): HabitStoreState {
+  return {
+    habits: data.habits,
+    activeHabits: data.habits.filter((h) => !h.archived).sort((a, b) => a.order - b.order),
+    logs: data.logs,
+    dayNotes: data.dayNotes,
+    currentUser: data.user,
+    lastAccountActiveAt: data.lastActiveAt,
+    isLoading: false,
+    isInitialSyncDone: true,
+    isSyncing: false,
+    isHistoryLoaded: false,
+    isLoadingHistory: false,
+    syncError: null,
+    isCloudReady: data.isConfigured,
+  };
+}
+
 // Global in-memory state
-let globalHabits: Habit[] = [];
+let globalHabits: Habit[] = INITIAL_HABITS;
 let globalLogs: Record<string, HabitLog> = {};
 let globalDayNotes: Record<string, string> = {};
 let globalCurrentUser: StoreUser | null = null;
@@ -189,8 +222,8 @@ function mergeServerLogs(
 }
 
 const INITIAL_STATE: HabitStoreState = {
-  habits: [],
-  activeHabits: [],
+  habits: INITIAL_HABITS,
+  activeHabits: INITIAL_ACTIVE_HABITS,
   logs: {},
   dayNotes: {},
   currentUser: null,
@@ -205,16 +238,60 @@ const INITIAL_STATE: HabitStoreState = {
 };
 
 let storeSnapshot: HabitStoreState = INITIAL_STATE;
+let cachedHabitsSource: Habit[] = INITIAL_HABITS;
+let cachedActiveHabits: Habit[] = INITIAL_ACTIVE_HABITS;
+
+function getActiveHabits(habits: Habit[]): Habit[] {
+  if (habits === cachedHabitsSource) {
+    return cachedActiveHabits;
+  }
+  cachedHabitsSource = habits;
+  cachedActiveHabits = habits.filter((h) => !h.archived).sort((a, b) => a.order - b.order);
+  return cachedActiveHabits;
+}
+
+function isSameStoreUser(a: StoreUser | null, b: StoreUser | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.id === b.id &&
+    a.username === b.username &&
+    a.email === b.email &&
+    a.avatarUrl === b.avatarUrl &&
+    a.provider === b.provider
+  );
+}
 
 function updateStoreSnapshot() {
+  const nextActiveHabits = getActiveHabits(globalHabits);
+  const nextIsLoading = !isStorageLoaded;
+
+  if (
+    storeSnapshot.habits === globalHabits &&
+    storeSnapshot.activeHabits === nextActiveHabits &&
+    storeSnapshot.logs === globalLogs &&
+    storeSnapshot.dayNotes === globalDayNotes &&
+    storeSnapshot.currentUser === globalCurrentUser &&
+    storeSnapshot.lastAccountActiveAt === globalLastAccountActiveAt &&
+    storeSnapshot.isLoading === nextIsLoading &&
+    storeSnapshot.isInitialSyncDone === isInitialSyncDone &&
+    storeSnapshot.isSyncing === globalIsSyncing &&
+    storeSnapshot.isHistoryLoaded === globalIsHistoryLoaded &&
+    storeSnapshot.isLoadingHistory === globalIsLoadingHistory &&
+    storeSnapshot.syncError === globalSyncError &&
+    storeSnapshot.isCloudReady === globalIsCloudReady
+  ) {
+    return;
+  }
+
   storeSnapshot = {
     habits: globalHabits,
-    activeHabits: globalHabits.filter((h) => !h.archived).sort((a, b) => a.order - b.order),
+    activeHabits: nextActiveHabits,
     logs: globalLogs,
     dayNotes: globalDayNotes,
     currentUser: globalCurrentUser,
     lastAccountActiveAt: globalLastAccountActiveAt,
-    isLoading: !isStorageLoaded,
+    isLoading: nextIsLoading,
     isInitialSyncDone,
     isSyncing: globalIsSyncing,
     isHistoryLoaded: globalIsHistoryLoaded,
@@ -523,7 +600,9 @@ export function clearLocalUserData() {
 
 export function setCurrentUser(user: StoreUser | null) {
   if (globalCurrentUser?.id !== user?.id) clearLocalUserData();
-  globalCurrentUser = user;
+  if (!isSameStoreUser(globalCurrentUser, user)) {
+    globalCurrentUser = user;
+  }
   if (user && typeof window !== 'undefined') {
     try {
       localStorage.setItem(LAST_USER_KEY, user.id);
@@ -558,6 +637,165 @@ export function loadLocalDataFromStorage(userId?: string): {
   rehydratePendingWrites(uid);
   updateStoreSnapshot();
   return { habits, logs, dayNotes };
+}
+
+/**
+ * Synchronously seeds the client-side store from SSR initialData before the
+ * first client render. Does not read localStorage so the initial client DOM
+ * matches the server-rendered HTML without hydration mismatches.
+ */
+export function hydrateHabitStore(data: InitialHabitStoreData): void {
+  if (typeof window === 'undefined') return;
+  if (globalCurrentUser?.id && globalCurrentUser.id !== data.user.id) {
+    sessionGeneration++;
+    activeSyncPromise = null;
+    activeHistoryPromise = null;
+    activeWritePromise = null;
+    pendingWrites.clear();
+  }
+  globalCurrentUser = data.user;
+  globalHabits = data.habits;
+  globalLogs = data.logs;
+  globalDayNotes = data.dayNotes;
+  globalLastAccountActiveAt = data.lastActiveAt;
+  globalLogsWatermark = normalizeValidWatermark(data.syncedAt);
+  globalWindowStartDate = data.windowStartDate ?? null;
+  globalIsHistoryLoaded = false;
+  globalIsLoadingHistory = false;
+  globalIsCloudReady = data.isConfigured;
+  globalIsSyncing = false;
+  globalSyncError = null;
+  isStorageLoaded = true;
+  isInitialSyncDone = true;
+  lastSuccessfulSyncTime = Date.now();
+  storeSnapshot = {
+    habits: globalHabits,
+    activeHabits: getActiveHabits(globalHabits),
+    logs: globalLogs,
+    dayNotes: globalDayNotes,
+    currentUser: globalCurrentUser,
+    lastAccountActiveAt: globalLastAccountActiveAt,
+    isLoading: false,
+    isInitialSyncDone: true,
+    isSyncing: false,
+    isHistoryLoaded: globalIsHistoryLoaded,
+    isLoadingHistory: globalIsLoadingHistory,
+    syncError: null,
+    isCloudReady: globalIsCloudReady,
+  };
+}
+
+/**
+ * Reconciles hydrated SSR state with localStorage after mount.
+ * If unsynced offline mutations exist under `zenith_pending_keys_<userId>`,
+ * preserves those local edits, rehydrates pendingWrites, and flushes them
+ * before accepting server state. Otherwise persists fresh SSR data locally
+ * without firing a redundant getHabitsAndLogsAction call.
+ */
+export function reconcileHydratedLocalData(userId: string): boolean {
+  if (typeof window === 'undefined' || !userId || globalCurrentUser?.id !== userId) {
+    return false;
+  }
+
+  let pendingKeys: string[] = [];
+  try {
+    const raw = localStorage.getItem(`zenith_pending_keys_${userId}`);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        pendingKeys = parsed.filter((k): k is string => typeof k === 'string' && k.length > 0);
+      }
+    }
+  } catch {
+    pendingKeys = [];
+  }
+
+  if (pendingKeys.length > 0) {
+    const localData = loadLocalData(userId);
+    let mergedHabits = [...globalHabits];
+    const mergedLogs = { ...globalLogs };
+    const mergedNotes = { ...globalDayNotes };
+
+    for (const key of pendingKeys) {
+      if (key.startsWith('log:')) {
+        const logKey = key.slice(4);
+        if (localData.logs[logKey]) {
+          mergedLogs[logKey] = localData.logs[logKey];
+        }
+      } else if (key.startsWith('habit:')) {
+        const habitId = key.slice(6);
+        const localHabit = localData.habits.find((h) => h.id === habitId);
+        if (localHabit) {
+          const idx = mergedHabits.findIndex((h) => h.id === habitId);
+          if (idx >= 0) mergedHabits[idx] = localHabit;
+          else mergedHabits.push(localHabit);
+        } else {
+          mergedHabits = mergedHabits.filter((h) => h.id !== habitId);
+          for (const lk of Object.keys(mergedLogs)) {
+            if (mergedLogs[lk]?.habit_id === habitId) delete mergedLogs[lk];
+          }
+        }
+      } else if (key.startsWith('note:')) {
+        const dateStr = key.slice(5);
+        const localContent = localData.dayNotes[dateStr];
+        if (localContent && localContent.trim()) {
+          mergedNotes[dateStr] = localContent;
+        } else {
+          delete mergedNotes[dateStr];
+        }
+      } else if (key === 'order') {
+        const localOrder = new Map(localData.habits.map((h) => [h.id, h.order]));
+        mergedHabits = mergedHabits.map((h) => {
+          const ord = localOrder.get(h.id);
+          return ord === undefined ? h : { ...h, order: ord };
+        });
+      }
+    }
+
+    globalHabits = mergedHabits;
+    globalLogs = mergedLogs;
+    globalDayNotes = mergedNotes;
+    rehydratePendingWrites(userId);
+    updateStoreSnapshot();
+    void executeCloudSync(true);
+    return true;
+  }
+
+  try {
+    localStorage.setItem(LAST_USER_KEY, userId);
+    if (globalIsCloudReady) {
+      const cachedHistoryLoaded =
+        localStorage.getItem(getHistoryLoadedStorageKey(userId)) === 'true';
+      if (cachedHistoryLoaded && globalWindowStartDate) {
+        const localData = loadLocalData(userId);
+        const activeHabitIds = new Set(globalHabits.map((h) => h.id));
+        let restoredOlder = false;
+        const mergedLogs: Record<string, HabitLog> = { ...globalLogs };
+        for (const [key, log] of Object.entries(localData.logs)) {
+          if (
+            activeHabitIds.has(log.habit_id) &&
+            log.date < globalWindowStartDate &&
+            !(key in mergedLogs)
+          ) {
+            mergedLogs[key] = log;
+            restoredOlder = true;
+          }
+        }
+        globalIsHistoryLoaded = true;
+        if (restoredOlder) {
+          globalLogs = mergedLogs;
+        }
+        updateStoreSnapshot();
+      }
+      localStorage.setItem(`${INITIALIZED_KEY}_${userId}`, 'true');
+      if (globalLogsWatermark) {
+        localStorage.setItem(getLogsWatermarkStorageKey(userId), globalLogsWatermark);
+      }
+      persistLocalData(globalHabits, globalLogs, userId);
+      globalDayNotes = persistDayNotes(globalDayNotes, userId);
+    }
+  } catch {}
+  return false;
 }
 
 let activeSyncPromise: Promise<void> | null = null;
@@ -660,7 +898,9 @@ async function executeCloudSync(isBackground = false): Promise<void> {
       globalIsCloudReady = res.isConfigured;
       globalSyncError = null;
       globalLastAccountActiveAt = res.lastActiveAt ?? null;
-      globalCurrentUser = res.user;
+      if (!isSameStoreUser(globalCurrentUser, res.user)) {
+        globalCurrentUser = res.user;
+      }
       lastSuccessfulSyncTime = Date.now();
       if (!res.isConfigured) return;
 
@@ -699,8 +939,8 @@ async function executeCloudSync(isBackground = false): Promise<void> {
 
       if (notesChanged) globalDayNotes = persistDayNotes(serverNotes, user.id);
       if (habitsChanged || logsChanged) {
-        globalHabits = serverHabits;
-        globalLogs = mergedLogs.logs;
+        if (habitsChanged) globalHabits = serverHabits;
+        if (logsChanged) globalLogs = mergedLogs.logs;
         schedulePersistLocalData(globalHabits, globalLogs, user.id);
       }
       if (habitsChanged || notesChanged) {
@@ -785,8 +1025,12 @@ function getServerSnapshot() {
   return INITIAL_STATE;
 }
 
-export function useHabitStore() {
-  const store = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+export function useHabitStore(initialSnapshot?: HabitStoreState) {
+  const store = useSyncExternalStore(
+    subscribe,
+    getSnapshot,
+    initialSnapshot ? () => initialSnapshot : getServerSnapshot
+  );
 
   useEffect(() => {
     initGlobalSyncCoordinator();
@@ -802,111 +1046,127 @@ export function useHabitStore() {
 
   const sessionId = store.currentUser?.id;
   const generation = sessionGeneration;
-  const hasSession = () => generation === sessionGeneration && sessionId && isUnlocked();
+  const hasSession = useCallback(
+    () => generation === sessionGeneration && Boolean(sessionId) && isUnlocked(),
+    [generation, sessionId]
+  );
 
-  function persistHabitsAndLogs() {
+  const persistHabitsAndLogs = useCallback(() => {
     schedulePersistLocalData(globalHabits, globalLogs, sessionId);
     updateStoreSnapshot();
     broadcastLocalUpdate();
-  }
+  }, [sessionId]);
 
-  const toggleHabit = async (
-    habitId: string,
-    dateStr: string,
-    completed?: boolean,
-    value?: number
-  ) => {
-    const habit = globalHabits.find((h) => h.id === habitId);
-    if (!hasSession() || !habit) return;
-    const key = `${habitId}_${dateStr}`;
-    const currentLog = globalLogs[key];
-    const newCompleted = completed ?? !currentLog?.completed;
-    const now = new Date().toISOString();
-    const updatedLog: HabitLog = {
-      id: currentLog?.id || generateId(),
-      habit_id: habitId,
-      date: dateStr,
-      completed: newCompleted,
-      value: value ?? (newCompleted ? habit.target_value || 1 : 0),
-      created_at: currentLog?.created_at || now,
-      updated_at: now,
-    };
+  const toggleHabit = useCallback(
+    async (habitId: string, dateStr: string, completed?: boolean, value?: number) => {
+      const habit = globalHabits.find((h) => h.id === habitId);
+      if (!hasSession() || !habit) return;
+      const key = `${habitId}_${dateStr}`;
+      const currentLog = globalLogs[key];
+      const newCompleted = completed ?? !currentLog?.completed;
+      const now = new Date().toISOString();
+      const updatedLog: HabitLog = {
+        id: currentLog?.id || generateId(),
+        habit_id: habitId,
+        date: dateStr,
+        completed: newCompleted,
+        value: value ?? (newCompleted ? habit.target_value || 1 : 0),
+        created_at: currentLog?.created_at || now,
+        updated_at: now,
+      };
 
-    globalLogs = { ...globalLogs, [key]: updatedLog };
-    queueCloudWrite(`log:${key}`, () => saveHabitLogAction(updatedLog, sessionId));
-    schedulePersistLocalData(globalHabits, globalLogs, sessionId);
-    updateStoreSnapshot();
-    broadcastLogDelta({ [key]: updatedLog });
-  };
+      globalLogs = { ...globalLogs, [key]: updatedLog };
+      queueCloudWrite(`log:${key}`, () => saveHabitLogAction(updatedLog, sessionId));
+      schedulePersistLocalData(globalHabits, globalLogs, sessionId);
+      updateStoreSnapshot();
+      broadcastLogDelta({ [key]: updatedLog });
+    },
+    [hasSession, sessionId]
+  );
 
-  const addHabit = async (habitData: Omit<Habit, 'id' | 'created_at' | 'order' | 'archived'>) => {
-    if (!hasSession()) return;
-    const newHabit: Habit = {
-      ...habitData,
-      id: generateId(),
-      archived: false,
-      order: globalHabits.reduce((max, habit) => Math.max(max, habit.order), -1) + 1,
-      created_at: new Date().toISOString(),
-    };
-    globalHabits = [...globalHabits, newHabit];
-    queueCloudWrite(`habit:${newHabit.id}`, () => saveHabitAction(newHabit, sessionId));
-    persistHabitsAndLogs();
-    return newHabit;
-  };
+  const addHabit = useCallback(
+    async (habitData: Omit<Habit, 'id' | 'created_at' | 'order' | 'archived'>) => {
+      if (!hasSession()) return;
+      const newHabit: Habit = {
+        ...habitData,
+        id: generateId(),
+        archived: false,
+        order: globalHabits.reduce((max, habit) => Math.max(max, habit.order), -1) + 1,
+        created_at: new Date().toISOString(),
+      };
+      globalHabits = [...globalHabits, newHabit];
+      queueCloudWrite(`habit:${newHabit.id}`, () => saveHabitAction(newHabit, sessionId));
+      persistHabitsAndLogs();
+      return newHabit;
+    },
+    [hasSession, persistHabitsAndLogs, sessionId]
+  );
 
-  const updateHabit = async (habitId: string, updates: Partial<Habit>) => {
-    if (!hasSession()) return;
-    const original = globalHabits.find((habit) => habit.id === habitId);
-    if (!original) return;
-    const updated = { ...original, ...updates, updated_at: new Date().toISOString() };
-    globalHabits = globalHabits.map((habit) => (habit.id === habitId ? updated : habit));
-    queueCloudWrite(`habit:${habitId}`, () => saveHabitAction(updated, sessionId));
-    persistHabitsAndLogs();
-  };
+  const updateHabit = useCallback(
+    async (habitId: string, updates: Partial<Habit>) => {
+      if (!hasSession()) return;
+      const original = globalHabits.find((habit) => habit.id === habitId);
+      if (!original) return;
+      const updated = { ...original, ...updates, updated_at: new Date().toISOString() };
+      globalHabits = globalHabits.map((habit) => (habit.id === habitId ? updated : habit));
+      queueCloudWrite(`habit:${habitId}`, () => saveHabitAction(updated, sessionId));
+      persistHabitsAndLogs();
+    },
+    [hasSession, persistHabitsAndLogs, sessionId]
+  );
 
-  const deleteHabit = async (habitId: string) => {
-    if (!hasSession()) return;
-    globalHabits = globalHabits.filter((habit) => habit.id !== habitId);
-    globalLogs = Object.fromEntries(
-      Object.entries(globalLogs).filter(([, log]) => log.habit_id !== habitId)
-    );
-    for (const key of pendingWrites.keys()) {
-      if (key.startsWith(`log:${habitId}_`)) {
-        pendingWrites.delete(key);
-        if (sessionId) removePendingKey(sessionId, key);
+  const deleteHabit = useCallback(
+    async (habitId: string) => {
+      if (!hasSession()) return;
+      globalHabits = globalHabits.filter((habit) => habit.id !== habitId);
+      globalLogs = Object.fromEntries(
+        Object.entries(globalLogs).filter(([, log]) => log.habit_id !== habitId)
+      );
+      for (const key of pendingWrites.keys()) {
+        if (key.startsWith(`log:${habitId}_`)) {
+          pendingWrites.delete(key);
+          if (sessionId) removePendingKey(sessionId, key);
+        }
       }
-    }
-    queueCloudWrite(`habit:${habitId}`, () => deleteHabitAction(habitId, sessionId));
-    persistHabitsAndLogs();
-  };
+      queueCloudWrite(`habit:${habitId}`, () => deleteHabitAction(habitId, sessionId));
+      persistHabitsAndLogs();
+    },
+    [hasSession, persistHabitsAndLogs, sessionId]
+  );
 
-  const reorderHabits = async (orderedHabits: Habit[]) => {
-    if (!hasSession()) return;
-    const order = new Map(orderedHabits.map((habit, index) => [habit.id, index]));
-    globalHabits = globalHabits.map((habit) => {
-      const index = order.get(habit.id);
-      return index === undefined ? habit : { ...habit, order: index };
-    });
-    const changed = globalHabits.filter((habit) => order.has(habit.id));
-    queueCloudWrite('order', () => reorderHabitsAction(changed, sessionId));
-    persistHabitsAndLogs();
-  };
+  const reorderHabits = useCallback(
+    async (orderedHabits: Habit[]) => {
+      if (!hasSession()) return;
+      const order = new Map(orderedHabits.map((habit, index) => [habit.id, index]));
+      globalHabits = globalHabits.map((habit) => {
+        const index = order.get(habit.id);
+        return index === undefined ? habit : { ...habit, order: index };
+      });
+      const changed = globalHabits.filter((habit) => order.has(habit.id));
+      queueCloudWrite('order', () => reorderHabitsAction(changed, sessionId));
+      persistHabitsAndLogs();
+    },
+    [hasSession, persistHabitsAndLogs, sessionId]
+  );
 
-  const saveDayNote = (dateStr: string, content: string) => {
-    if (!hasSession()) return;
-    const nextNotes = { ...globalDayNotes };
-    if (!content.trim() || isPlannerNoteExpired(dateStr)) {
-      delete nextNotes[dateStr];
-    } else {
-      nextNotes[dateStr] = content;
-    }
-    globalDayNotes = persistDayNotes(nextNotes, sessionId);
-    queueCloudWrite(`note:${dateStr}`, () =>
-      saveDayNoteAction(dateStr, nextNotes[dateStr] || '', sessionId)
-    );
-    updateStoreSnapshot();
-    broadcastLocalUpdate();
-  };
+  const saveDayNote = useCallback(
+    (dateStr: string, content: string) => {
+      if (!hasSession()) return;
+      const nextNotes = { ...globalDayNotes };
+      if (!content.trim() || isPlannerNoteExpired(dateStr)) {
+        delete nextNotes[dateStr];
+      } else {
+        nextNotes[dateStr] = content;
+      }
+      globalDayNotes = persistDayNotes(nextNotes, sessionId);
+      queueCloudWrite(`note:${dateStr}`, () =>
+        saveDayNoteAction(dateStr, nextNotes[dateStr] || '', sessionId)
+      );
+      updateStoreSnapshot();
+      broadcastLocalUpdate();
+    },
+    [hasSession, sessionId]
+  );
 
   return {
     habits: store.activeHabits,
