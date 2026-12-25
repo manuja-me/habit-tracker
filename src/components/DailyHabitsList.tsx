@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useCallback, useMemo, useRef } from 'react';
 import { Plus } from 'lucide-react';
 import { Habit, HabitLog } from '../lib/types';
 import { calculateHabitStats } from '../lib/utils/streaks';
+import { calculateWeaningStatusMap } from '../lib/utils/tapering';
 import { MinimalHabitItem } from './MinimalHabitItem';
 
 interface DailyHabitsListProps {
@@ -56,30 +57,59 @@ export function DailyHabitsList({
   onReorderHabits,
   onOpenAddModal,
 }: DailyHabitsListProps) {
-  const [draggedHabitId, setDraggedHabitId] = useState<string | null>(null);
+  const draggedHabitIdRef = useRef<string | null>(null);
 
-  const handleDragStart = (habitId: string) => {
-    setDraggedHabitId(habitId);
-  };
+  const weaningStatusMap = useMemo(
+    () => calculateWeaningStatusMap(dontHabits, logs),
+    [dontHabits, logs]
+  );
 
-  const handleDragOver = (e: React.DragEvent) => {
+  const habitIndexMap = useMemo(() => {
+    const map = new Map<string, number>();
+    displayedDailyHabits.forEach((h, index) => {
+      map.set(h.id, index);
+    });
+    return map;
+  }, [displayedDailyHabits]);
+
+  const habitsById = useMemo(() => {
+    const map = new Map<string, Habit>();
+    habits.forEach((h) => {
+      map.set(h.id, h);
+    });
+    return map;
+  }, [habits]);
+
+  const handleDragStart = useCallback((habitId: string) => {
+    draggedHabitIdRef.current = habitId;
+  }, []);
+
+  const handleDragOver = useCallback((e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
-  };
+  }, []);
 
-  const handleDrop = (targetHabitId: string) => {
-    if (!draggedHabitId || draggedHabitId === targetHabitId) return;
+  const handleDrop = useCallback(
+    (targetHabitId: string) => {
+      const draggedHabitId = draggedHabitIdRef.current;
+      if (!draggedHabitId || draggedHabitId === targetHabitId) return;
 
-    const updated = [...habits];
-    const fromIndex = updated.findIndex((h) => h.id === draggedHabitId);
-    const toIndex = updated.findIndex((h) => h.id === targetHabitId);
+      const updated = [...habits];
+      const fromIndex = updated.findIndex((h) => h.id === draggedHabitId);
+      const toIndex = updated.findIndex((h) => h.id === targetHabitId);
 
-    if (fromIndex !== -1 && toIndex !== -1) {
-      const [movedItem] = updated.splice(fromIndex, 1);
-      updated.splice(toIndex, 0, movedItem);
-      onReorderHabits(updated);
-    }
-    setDraggedHabitId(null);
-  };
+      if (fromIndex !== -1 && toIndex !== -1) {
+        const [movedItem] = updated.splice(fromIndex, 1);
+        updated.splice(toIndex, 0, movedItem);
+        onReorderHabits(updated);
+      }
+      draggedHabitIdRef.current = null;
+    },
+    [habits, onReorderHabits]
+  );
+
+  const handleDragEnd = useCallback(() => {
+    draggedHabitIdRef.current = null;
+  }, []);
 
   const isFirstRun = habits.length === 0;
   const isFilteredEmpty = !isFirstRun && filterCategory !== 'all';
@@ -130,25 +160,34 @@ export function DailyHabitsList({
         className="divide-y divide-[var(--border-subtle)] border-t border-b border-main bg-card"
       >
         {sectionHabits.map((habit) => {
-          const globalIdx = displayedDailyHabits.findIndex((h) => h.id === habit.id);
+          const globalIdx = habitIndexMap.get(habit.id);
+          const replacementHabit =
+            habit.nature === 'dont' && habit.replacement_habit_id
+              ? (habitsById.get(habit.replacement_habit_id) ?? null)
+              : null;
+          const isReplacementCompleted = replacementHabit
+            ? Boolean(logs[`${replacementHabit.id}_${selectedDate}`]?.completed)
+            : false;
+
           return (
             <MinimalHabitItem
               key={habit.id}
               habit={habit}
               log={logs[`${habit.id}_${selectedDate}`]}
-              allLogs={logs}
-              allHabits={habits}
               stats={statsMap[habit.id] || EMPTY_STATS}
+              weaningStatus={weaningStatusMap[habit.id]}
+              replacementHabit={replacementHabit}
+              isReplacementCompleted={isReplacementCompleted}
               dateStr={selectedDate}
               isFocused={globalIdx === safeFocusedIndex}
               isDraggable={true}
               onToggle={onToggleHabit}
               onEdit={onEditHabit}
               onDelete={onDeleteHabit}
-              onDragStart={() => handleDragStart(habit.id)}
+              onDragStart={handleDragStart}
               onDragOver={handleDragOver}
-              onDrop={() => handleDrop(habit.id)}
-              onDragEnd={() => setDraggedHabitId(null)}
+              onDrop={handleDrop}
+              onDragEnd={handleDragEnd}
             />
           );
         })}

@@ -21,7 +21,7 @@ import {
   getToggledLog,
   isHabitChecked,
 } from '../lib/utils/habit-input';
-import { calculateWeaningStatus } from '../lib/utils/tapering';
+import { calculateWeaningStatus, type WeaningStatus } from '../lib/utils/tapering';
 import { Progress } from './ui/progress';
 import { UrgeSurferModal } from './UrgeSurferModal';
 
@@ -30,10 +30,16 @@ function HabitIconDisplay({ iconName, className }: { iconName: string; className
   return <Icon className={className} aria-hidden="true" />;
 }
 
-interface MinimalHabitItemProps {
+const EMPTY_LOGS: Record<string, HabitLog> = {};
+const EMPTY_HABITS: Habit[] = [];
+
+export interface MinimalHabitItemProps {
   habit: Habit;
   log?: HabitLog;
   stats: HabitStats;
+  weaningStatus?: WeaningStatus;
+  replacementHabit?: Habit | null;
+  isReplacementCompleted?: boolean;
   allLogs?: Record<string, HabitLog>;
   allHabits?: Habit[];
   dateStr: string;
@@ -42,18 +48,21 @@ interface MinimalHabitItemProps {
   onToggle: (habitId: string, dateStr: string, completed?: boolean, value?: number) => void;
   onEdit: (habit: Habit) => void;
   onDelete: (habitId: string) => void;
-  onDragStart?: (e: React.DragEvent<HTMLDivElement>) => void;
+  onDragStart?: (habitId: string, e: React.DragEvent<HTMLDivElement>) => void;
   onDragOver?: (e: React.DragEvent<HTMLDivElement>) => void;
-  onDrop?: (e: React.DragEvent<HTMLDivElement>) => void;
+  onDrop?: (habitId: string, e: React.DragEvent<HTMLDivElement>) => void;
   onDragEnd?: () => void;
 }
 
-export function MinimalHabitItem({
+export const MinimalHabitItem = React.memo(function MinimalHabitItem({
   habit,
   log,
   stats,
-  allLogs = {},
-  allHabits = [],
+  weaningStatus: weaningStatusProp,
+  replacementHabit: replacementHabitProp,
+  isReplacementCompleted: isReplacementCompletedProp,
+  allLogs = EMPTY_LOGS,
+  allHabits = EMPTY_HABITS,
   dateStr,
   isFocused,
   isDraggable = true,
@@ -74,15 +83,21 @@ export function MinimalHabitItem({
   const isSlippedUp = isDont && !isCompleted;
 
   const replacementHabit =
-    isDont && habit.replacement_habit_id
-      ? allHabits.find((h) => h.id === habit.replacement_habit_id)
-      : null;
+    replacementHabitProp !== undefined
+      ? replacementHabitProp
+      : isDont && habit.replacement_habit_id
+        ? (allHabits.find((h) => h.id === habit.replacement_habit_id) ?? null)
+        : null;
 
-  const isReplacementCompleted = replacementHabit
-    ? Boolean(allLogs[`${replacementHabit.id}_${dateStr}`]?.completed)
-    : false;
+  const isReplacementCompleted =
+    isReplacementCompletedProp !== undefined
+      ? isReplacementCompletedProp
+      : replacementHabit
+        ? Boolean(allLogs[`${replacementHabit.id}_${dateStr}`]?.completed)
+        : false;
 
-  const weaningStatus = calculateWeaningStatus(habit, allLogs);
+  const weaningStatus =
+    weaningStatusProp ?? (isDont ? calculateWeaningStatus(habit, allLogs) : undefined);
   const currentValue = log?.value ?? (isDont ? 0 : isCompleted ? habit.target_value : 0);
 
   const handleToggleClick = (e: React.MouseEvent) => {
@@ -140,15 +155,17 @@ export function MinimalHabitItem({
         ? 100
         : 0;
 
-  const daysRemaining = Math.max(0, weaningStatus.targetDaysClean - weaningStatus.daysClean);
+  const daysRemaining = weaningStatus
+    ? Math.max(0, weaningStatus.targetDaysClean - weaningStatus.daysClean)
+    : 0;
 
   return (
     <div
       role="listitem"
       draggable={isDraggable}
-      onDragStart={onDragStart}
+      onDragStart={onDragStart ? (e) => onDragStart(habit.id, e) : undefined}
       onDragOver={onDragOver}
-      onDrop={onDrop}
+      onDrop={onDrop ? (e) => onDrop(habit.id, e) : undefined}
       onDragEnd={onDragEnd}
       className={`group relative px-2.5 sm:px-3.5 py-2.5 sm:py-3 transition-colors ${
         isFocused
@@ -401,7 +418,7 @@ export function MinimalHabitItem({
       {/* Quit Habit Controls: Tapering Status, Urge Surfer, Replacement Link */}
       {isDont && (
         <div className="mt-2.5 pl-[50px] sm:pl-[108px] space-y-2.5">
-          {weaningStatus.enabled && (
+          {weaningStatus?.enabled && (
             <div className="space-y-1.5">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="font-mono tabular-nums text-sub">
@@ -485,11 +502,14 @@ export function MinimalHabitItem({
           replacementHabit={replacementHabit}
           isReplacementCompleted={isReplacementCompleted}
           onCompleteReplacement={(repId) => {
-            const repl = allHabits.find((h) => h.id === repId);
+            const repl =
+              replacementHabit && replacementHabit.id === repId
+                ? replacementHabit
+                : allHabits.find((h) => h.id === repId);
             onToggle(repId, dateStr, true, repl?.target_value ?? 1);
           }}
         />
       )}
     </div>
   );
-}
+});
