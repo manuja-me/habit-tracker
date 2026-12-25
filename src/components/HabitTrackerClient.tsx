@@ -289,7 +289,6 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     batch: Array<{ habitId: string; dateStr: string; completed: boolean; value: number }>
   ) => {
     void saveHabitLogsBatch(batch);
-    recordCurrentVisit(currentUser?.id, true);
   };
 
   // Schedule idle historical log hydration after boot when any active habit is older than 60 days
@@ -683,9 +682,10 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
       )}
 
       {/* 24-Hour Absence Audit Modal */}
-      {isAbsenceModalOpen && absenceInfo && (
+      {isAbsenceModalOpen && absenceInfo && currentUser?.id && (
         <AbsenceCatchUpModal
           isOpen={isAbsenceModalOpen}
+          userId={currentUser.id}
           absence={absenceInfo}
           habits={habits}
           logs={logs}
