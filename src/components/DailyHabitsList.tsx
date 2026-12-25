@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { Habit, HabitLog } from '../lib/types';
+import { MoveDirection, reorderHabitInSection } from '../lib/utils/habit-reorder';
 import { calculateHabitStats } from '../lib/utils/streaks';
 import { MinimalHabitItem } from './MinimalHabitItem';
 
@@ -57,6 +58,62 @@ export function DailyHabitsList({
   onOpenAddModal,
 }: DailyHabitsListProps) {
   const [draggedHabitId, setDraggedHabitId] = useState<string | null>(null);
+  const [liveAnnouncement, setLiveAnnouncement] = useState('');
+  const [pendingFocus, setPendingFocus] = useState<{
+    habitId: string;
+    direction: MoveDirection;
+    nonce: number;
+  } | null>(null);
+  const listContainerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!pendingFocus) return;
+
+    const container = listContainerRef.current;
+    if (!container) return;
+
+    const buttons = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('button[data-reorder-habit-id]')
+    );
+    const findButton = (direction: MoveDirection) =>
+      buttons.find(
+        (btn) =>
+          btn.dataset.reorderHabitId === pendingFocus.habitId &&
+          btn.dataset.reorderDirection === direction
+      );
+
+    const preferred = findButton(pendingFocus.direction);
+    if (preferred && !preferred.disabled) {
+      preferred.focus();
+      return;
+    }
+
+    const fallbackDirection: MoveDirection = pendingFocus.direction === 'up' ? 'down' : 'up';
+    const fallback = findButton(fallbackDirection);
+    if (fallback && !fallback.disabled) {
+      fallback.focus();
+    }
+  }, [pendingFocus]);
+
+  const handleMoveHabit = (
+    sectionHabits: Habit[],
+    sectionHeading: string,
+    habit: Habit,
+    direction: MoveDirection
+  ) => {
+    const result = reorderHabitInSection(habits, sectionHabits, habit.id, direction);
+    if (!result.moved) return;
+
+    setPendingFocus((prev) => ({
+      habitId: habit.id,
+      direction,
+      nonce: (prev?.nonce ?? 0) + 1,
+    }));
+    setLiveAnnouncement(
+      `Moved ${habit.title} to position ${result.newSectionIndex + 1} of ${result.sectionTotal} in ${sectionHeading}.`
+    );
+    onReorderHabits(result.habits);
+  };
 
   const handleDragStart = (habitId: string) => {
     setDraggedHabitId(habitId);
@@ -129,8 +186,10 @@ export function DailyHabitsList({
         role="list"
         className="divide-y divide-[var(--border-subtle)] border-t border-b border-main bg-card"
       >
-        {sectionHabits.map((habit) => {
+        {sectionHabits.map((habit, sectionIdx) => {
           const globalIdx = displayedDailyHabits.findIndex((h) => h.id === habit.id);
+          const canMoveUp = sectionIdx > 0;
+          const canMoveDown = sectionIdx < sectionHabits.length - 1;
           return (
             <MinimalHabitItem
               key={habit.id}
@@ -142,6 +201,10 @@ export function DailyHabitsList({
               dateStr={selectedDate}
               isFocused={globalIdx === safeFocusedIndex}
               isDraggable={true}
+              canMoveUp={canMoveUp}
+              canMoveDown={canMoveDown}
+              onMoveUp={() => handleMoveHabit(sectionHabits, heading, habit, 'up')}
+              onMoveDown={() => handleMoveHabit(sectionHabits, heading, habit, 'down')}
               onToggle={onToggleHabit}
               onEdit={onEditHabit}
               onDelete={onDeleteHabit}
@@ -157,7 +220,11 @@ export function DailyHabitsList({
   );
 
   return (
-    <div className="xl:col-span-7 space-y-5">
+    <div ref={listContainerRef} className="xl:col-span-7 space-y-5">
+      <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+        {liveAnnouncement}
+      </div>
+
       {/* Filter Controls & Count */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-subtle pb-1">
         <div role="group" aria-label="Filter habits" className="flex items-center gap-1">
