@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useSyncExternalStore } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { Award, X } from 'lucide-react';
 import {
@@ -24,17 +25,7 @@ import { useGamificationFeedback } from '../lib/hooks/useGamificationFeedback';
 import { Header } from './Header';
 import { ViewTabs, ActiveTab } from './ViewTabs';
 import { DailyHabitsList } from './DailyHabitsList';
-import { WeeklyGrid } from './WeeklyGrid';
-import { MinimalHeatmap } from './MinimalHeatmap';
-import { AnalyticsView } from './AnalyticsView';
-import { DailyPlanner } from './DailyPlanner';
-import { ProjectsView } from './ProjectsView';
-import { HabitModal, HabitFormData } from './HabitModal';
-import { SettingsModal } from './SettingsModal';
-import { ShortcutsModal } from './ShortcutsModal';
-import { ShareStreakModal } from './ShareStreakModal';
-import { NotificationModal } from './NotificationModal';
-import { AbsenceCatchUpModal } from './AbsenceCatchUpModal';
+import type { HabitFormData } from './HabitModal';
 import { LoadingScreen } from './LoadingScreen';
 import { AppFooter } from './AppFooter';
 import {
@@ -45,6 +36,100 @@ import {
   LAST_VISIT_STORAGE_KEY,
   LAST_ACKNOWLEDGED_ABSENCE_KEY,
 } from '../lib/utils/presence';
+
+function ViewLoadingFallback({ label, compact = false }: { label: string; compact?: boolean }) {
+  return (
+    <div
+      role="status"
+      aria-label={label}
+      className={compact ? 'w-full' : 'w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6'}
+    >
+      <div
+        className={`rounded-[12px] border border-subtle bg-card p-5 space-y-4 ${
+          compact ? 'min-h-[320px]' : 'min-h-[380px]'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-4">
+          <div className="h-5 w-36 rounded-[6px] bg-subtle animate-pulse" />
+          <div className="h-5 w-20 rounded-[6px] bg-subtle animate-pulse" />
+        </div>
+        <div className="space-y-2.5 pt-2">
+          <div className="h-10 w-full rounded-[8px] bg-subtle/70 animate-pulse" />
+          <div className="h-10 w-full rounded-[8px] bg-subtle/60 animate-pulse" />
+          <div className="h-10 w-4/5 rounded-[8px] bg-subtle/50 animate-pulse" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const WeeklyGrid = dynamic(() => import('./WeeklyGrid').then((m) => m.WeeklyGrid), {
+  ssr: false,
+  loading: () => <ViewLoadingFallback label="Loading weekly view" />,
+});
+
+const MinimalHeatmap = dynamic(() => import('./MinimalHeatmap').then((m) => m.MinimalHeatmap), {
+  ssr: false,
+  loading: () => <ViewLoadingFallback label="Loading heatmap view" />,
+});
+
+const AnalyticsView = dynamic(() => import('./AnalyticsView').then((m) => m.AnalyticsView), {
+  ssr: false,
+  loading: () => <ViewLoadingFallback label="Loading analytics view" />,
+});
+
+const DailyPlanner = dynamic(() => import('./DailyPlanner').then((m) => m.DailyPlanner), {
+  ssr: false,
+  loading: () => <ViewLoadingFallback label="Loading daily planner" compact />,
+});
+
+const ProjectsView = dynamic(() => import('./ProjectsView').then((m) => m.ProjectsView), {
+  ssr: false,
+  loading: () => <ViewLoadingFallback label="Loading projects view" />,
+});
+
+const HabitModal = dynamic(() => import('./HabitModal').then((m) => m.HabitModal), {
+  ssr: false,
+});
+
+const SettingsModal = dynamic(() => import('./SettingsModal').then((m) => m.SettingsModal), {
+  ssr: false,
+});
+
+const ShortcutsModal = dynamic(() => import('./ShortcutsModal').then((m) => m.ShortcutsModal), {
+  ssr: false,
+});
+
+const ShareStreakModal = dynamic(
+  () => import('./ShareStreakModal').then((m) => m.ShareStreakModal),
+  { ssr: false }
+);
+
+const NotificationModal = dynamic(
+  () => import('./NotificationModal').then((m) => m.NotificationModal),
+  { ssr: false }
+);
+
+const AbsenceCatchUpModal = dynamic(
+  () => import('./AbsenceCatchUpModal').then((m) => m.AbsenceCatchUpModal),
+  { ssr: false }
+);
+
+const DESKTOP_SIDEBAR_QUERY = '(min-width: 1280px)';
+
+function subscribeDesktopSidebar(callback: () => void) {
+  const mql = window.matchMedia(DESKTOP_SIDEBAR_QUERY);
+  mql.addEventListener('change', callback);
+  return () => mql.removeEventListener('change', callback);
+}
+
+function getDesktopSidebarSnapshot() {
+  return window.matchMedia(DESKTOP_SIDEBAR_QUERY).matches;
+}
+
+function getDesktopSidebarServerSnapshot() {
+  return false;
+}
 
 export interface HabitTrackerInitialData extends InitialHabitStoreData {
   initialTab: ActiveTab;
@@ -73,11 +158,13 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     currentUser,
     lastAccountActiveAt,
     isInitialSyncDone,
+    isHistoryLoaded,
     toggleHabit,
     addHabit,
     updateHabit,
     deleteHabit,
     reorderHabits,
+    loadHistoricalLogs,
   } = useHabitStore(initialSnapshot);
 
   const [selectedDate, setSelectedDate] = useState<string>(initialData.initialDate);
@@ -95,6 +182,11 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
 
   const [focusedIndex, setFocusedIndex] = useState<number>(0);
   const [modalInitialNature, setModalInitialNature] = useState<'do' | 'dont'>('do');
+  const isDesktopViewport = useSyncExternalStore(
+    subscribeDesktopSidebar,
+    getDesktopSidebarSnapshot,
+    getDesktopSidebarServerSnapshot
+  );
 
   // Reconcile offline localStorage edits and client-local date after mount
   useEffect(() => {
@@ -200,6 +292,32 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     });
     recordCurrentVisit(currentUser?.id, true);
   };
+
+  // Schedule idle historical log hydration after boot when any active habit is older than 60 days
+  useEffect(() => {
+    if (!isUnlocked || !isInitialSyncDone || isHistoryLoaded || habits.length === 0) return;
+    const sixtyDaysAgoMs = Date.now() - 60 * 24 * 60 * 60 * 1000;
+    const hasOlderHabit = habits.some((h) => {
+      const createdMs = Date.parse(h.created_at);
+      return Number.isFinite(createdMs) && createdMs < sixtyDaysAgoMs;
+    });
+    if (!hasOlderHabit) return;
+
+    if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+      const idleId = window.requestIdleCallback(
+        () => {
+          void loadHistoricalLogs();
+        },
+        { timeout: 3000 }
+      );
+      return () => window.cancelIdleCallback(idleId);
+    }
+
+    const timer = window.setTimeout(() => {
+      void loadHistoricalLogs();
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [isUnlocked, isInitialSyncDone, isHistoryLoaded, habits, loadHistoricalLogs]);
 
   // Redirect if session signs out in another tab or expires
   useEffect(() => {
@@ -444,11 +562,13 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
                 aria-label="Daily planner"
                 className="hidden xl:block xl:col-span-5 sticky top-4 max-h-[calc(100dvh-2rem)] overflow-y-auto border-l border-subtle pl-6 pr-1"
               >
-                <DailyPlanner
-                  selectedDate={selectedDate}
-                  onSelectDate={setSelectedDate}
-                  initialSnapshot={initialSnapshot}
-                />
+                {isDesktopViewport && (
+                  <DailyPlanner
+                    selectedDate={selectedDate}
+                    onSelectDate={setSelectedDate}
+                    initialSnapshot={initialSnapshot}
+                  />
+                )}
               </aside>
             </div>
           </div>
@@ -497,50 +617,60 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
       </div>
 
       {/* Main Single Settings Modal */}
-      <SettingsModal
-        isOpen={isSettingsModalOpen}
-        onClose={() => setIsSettingsModalOpen(false)}
-        onOpenShortcutsModal={() => setIsShortcutsModalOpen(true)}
-        onOpenShareModal={() => setIsShareModalOpen(true)}
-        onOpenNotificationModal={() => setIsNotificationModalOpen(true)}
-        onTriggerAbsenceCheck={handleTriggerAudit}
-        onSignOut={handleSignOut}
-        onProfileUpdated={handleProfileUpdated}
-      />
+      {isSettingsModalOpen && (
+        <SettingsModal
+          isOpen={isSettingsModalOpen}
+          onClose={() => setIsSettingsModalOpen(false)}
+          onOpenShortcutsModal={() => setIsShortcutsModalOpen(true)}
+          onOpenShareModal={() => setIsShareModalOpen(true)}
+          onOpenNotificationModal={() => setIsNotificationModalOpen(true)}
+          onTriggerAbsenceCheck={handleTriggerAudit}
+          onSignOut={handleSignOut}
+          onProfileUpdated={handleProfileUpdated}
+        />
+      )}
 
       {/* Habit Create / Edit Modal */}
-      <HabitModal
-        isOpen={isHabitModalOpen}
-        onClose={() => setIsHabitModalOpen(false)}
-        onSave={handleSaveHabit}
-        editingHabit={editingHabit}
-        initialNature={modalInitialNature}
-        availableHabits={habits}
-      />
+      {isHabitModalOpen && (
+        <HabitModal
+          isOpen={isHabitModalOpen}
+          onClose={() => setIsHabitModalOpen(false)}
+          onSave={handleSaveHabit}
+          editingHabit={editingHabit}
+          initialNature={modalInitialNature}
+          availableHabits={habits}
+        />
+      )}
 
       {/* Keyboard Shortcuts Modal */}
-      <ShortcutsModal
-        isOpen={isShortcutsModalOpen}
-        onClose={() => setIsShortcutsModalOpen(false)}
-      />
+      {isShortcutsModalOpen && (
+        <ShortcutsModal
+          isOpen={isShortcutsModalOpen}
+          onClose={() => setIsShortcutsModalOpen(false)}
+        />
+      )}
 
       {/* Share Streak & Stats Modal */}
-      <ShareStreakModal
-        isOpen={isShareModalOpen}
-        onClose={() => setIsShareModalOpen(false)}
-        habits={habits}
-        logs={logs}
-        profile={gamificationProfile}
-      />
+      {isShareModalOpen && (
+        <ShareStreakModal
+          isOpen={isShareModalOpen}
+          onClose={() => setIsShareModalOpen(false)}
+          habits={habits}
+          logs={logs}
+          profile={gamificationProfile}
+        />
+      )}
 
       {/* Daily Reminder Notification Modal */}
-      <NotificationModal
-        isOpen={isNotificationModalOpen}
-        onClose={() => setIsNotificationModalOpen(false)}
-      />
+      {isNotificationModalOpen && (
+        <NotificationModal
+          isOpen={isNotificationModalOpen}
+          onClose={() => setIsNotificationModalOpen(false)}
+        />
+      )}
 
       {/* 24-Hour Absence Audit Modal */}
-      {absenceInfo && (
+      {isAbsenceModalOpen && absenceInfo && (
         <AbsenceCatchUpModal
           isOpen={isAbsenceModalOpen}
           absence={absenceInfo}

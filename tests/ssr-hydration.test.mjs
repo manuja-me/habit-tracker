@@ -71,7 +71,7 @@ registerHooks({
     }
     if (specifier === './server/actions') {
       return {
-        url: 'data:text/javascript,export const getHabitsAndLogsAction = (...a) => globalThis.__ssrTestHooks.getHabitsAndLogsAction(...a); export const saveHabitAction = async () => ({ success: true }), deleteHabitAction = async () => ({ success: true }), saveHabitLogAction = (...a) => globalThis.__ssrTestHooks.saveHabitLogAction(...a), reorderHabitsAction = async () => ({ success: true }), saveDayNoteAction = (...a) => globalThis.__ssrTestHooks.saveDayNoteAction(...a);',
+        url: 'data:text/javascript,export const getHabitsAndLogsAction = (...a) => globalThis.__ssrTestHooks.getHabitsAndLogsAction(...a); export const getHistoricalHabitLogsAction = async () => ({ success: true, isConfigured: true, logs: {} }); export const saveHabitAction = async () => ({ success: true }), deleteHabitAction = async () => ({ success: true }), saveHabitLogAction = (...a) => globalThis.__ssrTestHooks.saveHabitLogAction(...a), reorderHabitsAction = async () => ({ success: true }), saveDayNoteAction = (...a) => globalThis.__ssrTestHooks.saveDayNoteAction(...a);',
         shortCircuit: true,
       };
     }

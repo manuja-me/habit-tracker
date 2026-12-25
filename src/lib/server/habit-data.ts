@@ -70,9 +70,13 @@ export interface DbDayNoteRecord {
   updated_at?: string | null;
 }
 
+export const RECENT_LOG_WINDOW_DAYS = 60;
+export const MAX_HISTORY_DAYS = 370;
+export const WATERMARK_OVERLAP_MS = 5_000;
+export const MAX_FUTURE_WATERMARK_SKEW_MS = 5 * 60 * 1000;
+
 export type LogPage = {
   data: DbLogRecord[] | null;
-  count: number | null;
   error: { code: string; message: string } | null;
 };
 
@@ -83,6 +87,8 @@ export interface InitialHabitDataResult {
   logs: Record<string, HabitLog>;
   dayNotes: Record<string, string>;
   lastActiveAt: string | null;
+  syncedAt?: string;
+  windowStartDate?: string;
   initialDate: string;
 }
 
@@ -140,8 +146,45 @@ export async function readLogs(readPage: (start: number, end: number) => Promise
     if (page.error) return { data: null, error: page.error };
     if (!page.data?.length) return { data: rows, error: null };
     rows.push(...page.data);
-    if (page.count !== null && rows.length >= page.count) return { data: rows, error: null };
+    if (page.data.length < pageSize) return { data: rows, error: null };
   }
+}
+
+export function formatCutoffDate(now: Date, daysAgo: number): string {
+  const cutoff = new Date(now);
+  cutoff.setDate(cutoff.getDate() - daysAgo);
+  return cutoff.toISOString().split('T')[0];
+}
+
+export function resolveWatermarkIso(
+  sinceUpdatedAt: string | null | undefined,
+  now: Date
+): string | null {
+  if (!sinceUpdatedAt || typeof sinceUpdatedAt !== 'string') return null;
+  const parsedMs = Date.parse(sinceUpdatedAt);
+  if (!Number.isFinite(parsedMs)) return null;
+  const nowMs = now.getTime();
+  const oldestAllowedMs = nowMs - MAX_HISTORY_DAYS * 24 * 60 * 60 * 1000;
+  if (parsedMs < oldestAllowedMs || parsedMs > nowMs + MAX_FUTURE_WATERMARK_SKEW_MS) {
+    return null;
+  }
+  return new Date(Math.max(0, parsedMs - WATERMARK_OVERLAP_MS)).toISOString();
+}
+
+export function mapDbLogsToRecord(logsData: DbLogRecord[]): Record<string, HabitLog> {
+  const mappedLogs: Record<string, HabitLog> = {};
+  logsData.forEach((l) => {
+    mappedLogs[`${l.habit_id}_${l.date}`] = {
+      id: l.id,
+      habit_id: l.habit_id,
+      date: l.date,
+      completed: Boolean(l.completed),
+      value: Number(l.value) || 0,
+      created_at: l.created_at,
+      updated_at: l.updated_at,
+    };
+  });
+  return mappedLogs;
 }
 
 export async function purgeExpiredDayNotes(
@@ -179,12 +222,14 @@ export function buildHabitDashboardPayload({
   logs: Record<string, HabitLog>;
   dayNotes: Record<string, string>;
   lastActiveAt: string | null;
+  syncedAt: string;
 } {
   const habitsData = habitsRows || [];
   const validHabitIdSet = new Set(habitsData.map((h) => h.id));
   const logsData = (logsRows || []).filter((l) => validHabitIdSet.has(l.habit_id));
 
   let latestMs = 0;
+  let latestLogMs = 0;
   const trackTime = (iso?: string | null) => {
     if (!iso) return;
     const t = Date.parse(iso);
@@ -200,6 +245,8 @@ export function buildHabitDashboardPayload({
   logsData.forEach((l) => {
     trackTime(l.updated_at);
     trackTime(l.created_at);
+    const updatedMs = Date.parse(l.updated_at);
+    if (Number.isFinite(updatedMs) && updatedMs > latestLogMs) latestLogMs = updatedMs;
   });
 
   const dayNotesMap: Record<string, string> = {};
@@ -242,24 +289,15 @@ export function buildHabitDashboardPayload({
     };
   });
 
-  const mappedLogs: Record<string, HabitLog> = {};
-  logsData.forEach((l) => {
-    mappedLogs[`${l.habit_id}_${l.date}`] = {
-      id: l.id,
-      habit_id: l.habit_id,
-      date: l.date,
-      completed: Boolean(l.completed),
-      value: Number(l.value) || 0,
-      created_at: l.created_at,
-      updated_at: l.updated_at,
-    };
-  });
+  const mappedLogs = mapDbLogsToRecord(logsData);
+  const syncedAt = new Date(Math.max(now.getTime(), latestLogMs)).toISOString();
 
   return {
     habits: formattedHabits,
     logs: mappedLogs,
     dayNotes: dayNotesMap,
     lastActiveAt: latestMs > 0 ? new Date(latestMs).toISOString() : null,
+    syncedAt,
   };
 }
 
@@ -296,9 +334,7 @@ export async function loadInitialHabitData(): Promise<InitialHabitDataResult> {
   }
 
   const now = new Date();
-  const cutoffDate = new Date(now);
-  cutoffDate.setDate(cutoffDate.getDate() - 370);
-  const cutoffDateStr = cutoffDate.toISOString().split('T')[0];
+  const windowStartDateStr = formatCutoffDate(now, RECENT_LOG_WINDOW_DAYS);
   const plannerCutoffDateStr = getPlannerCutoffDateString(now);
 
   void purgeExpiredDayNotes(supabase, authUser.id, now).catch(() => {});
@@ -313,11 +349,9 @@ export async function loadInitialHabitData(): Promise<InitialHabitDataResult> {
     readLogs((start, end) =>
       supabase
         .from('habit_logs')
-        .select('id, habit_id, date, completed, value, created_at, updated_at', {
-          count: 'exact',
-        })
+        .select('id, habit_id, date, completed, value, created_at, updated_at')
         .eq('user_id', authUser.id)
-        .gte('date', cutoffDateStr)
+        .gte('date', windowStartDateStr)
         .order('date', { ascending: false })
         .order('id')
         .range(start, end)
@@ -377,6 +411,7 @@ export async function loadInitialHabitData(): Promise<InitialHabitDataResult> {
     isConfigured: true,
     user: userSummary,
     ...payload,
+    windowStartDate: windowStartDateStr,
     initialDate,
   };
 }
