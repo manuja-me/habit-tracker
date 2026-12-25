@@ -43,9 +43,7 @@ export function checkInactivity(
   const cloudMs = cloudLastActiveIso ? Date.parse(cloudLastActiveIso) : 0;
 
   const effectiveVisit =
-    cloudMs > (Number.isFinite(localMs) ? localMs : 0)
-      ? cloudLastActiveIso!
-      : localVisit;
+    cloudMs > (Number.isFinite(localMs) ? localMs : 0) ? cloudLastActiveIso! : localVisit;
 
   if (cloudMs > (Number.isFinite(localMs) ? localMs : 0) && cloudLastActiveIso) {
     try {

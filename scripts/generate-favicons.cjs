@@ -51,7 +51,7 @@ function createIco(pngBuffers) {
     offset += img.buffer.length;
   }
 
-  return Buffer.concat([header, ...entries, ...pngBuffers.map(img => img.buffer)]);
+  return Buffer.concat([header, ...entries, ...pngBuffers.map((img) => img.buffer)]);
 }
 
 async function run() {
@@ -99,7 +99,7 @@ async function run() {
   console.log('All favicons and app icons generated successfully!');
 }
 
-run().catch(err => {
+run().catch((err) => {
   console.error('Failed to generate favicons:', err);
   process.exit(1);
 });

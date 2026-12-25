@@ -3,7 +3,12 @@
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { Award, X } from 'lucide-react';
-import { useHabitStore, clearLocalUserData, loadLocalDataFromStorage, setCurrentUser } from '../lib/store';
+import {
+  useHabitStore,
+  clearLocalUserData,
+  loadLocalDataFromStorage,
+  setCurrentUser,
+} from '../lib/store';
 import { Habit } from '../lib/types';
 import { calculateHabitStats, isDaySuccessful } from '../lib/utils/streaks';
 import { getTodayDateString, isHabitDueOnDate } from '../lib/utils/date';
@@ -29,12 +34,12 @@ import { NotificationModal } from '../components/NotificationModal';
 import { AbsenceCatchUpModal } from '../components/AbsenceCatchUpModal';
 import { LoadingScreen } from '../components/LoadingScreen';
 import { AppFooter } from '../components/AppFooter';
-import { 
-  checkInactivity, 
-  recordCurrentVisit, 
+import {
+  checkInactivity,
+  recordCurrentVisit,
   AbsenceDetectionResult,
   LAST_VISIT_STORAGE_KEY,
-  LAST_ACKNOWLEDGED_ABSENCE_KEY
+  LAST_ACKNOWLEDGED_ABSENCE_KEY,
 } from '../lib/utils/presence';
 
 const VALID_TABS: readonly ActiveTab[] = [
@@ -165,9 +170,12 @@ export default function HabitTrackerPage() {
   // Periodic heartbeat & unload listener to keep visit timestamp updated
   useEffect(() => {
     if (!isUnlocked) return;
-    const interval = setInterval(() => {
-      recordCurrentVisit(currentUser?.id);
-    }, 10 * 60 * 1000);
+    const interval = setInterval(
+      () => {
+        recordCurrentVisit(currentUser?.id);
+      },
+      10 * 60 * 1000
+    );
 
     const handleUnload = () => {
       recordCurrentVisit(currentUser?.id);
@@ -224,7 +232,9 @@ export default function HabitTrackerPage() {
     };
 
     void bootstrap();
-    return () => { isMounted = false; };
+    return () => {
+      isMounted = false;
+    };
   }, [router, syncWithCloud]);
 
   // Redirect if session signs out in another tab or expires
@@ -414,7 +424,13 @@ export default function HabitTrackerPage() {
   if (!isUnlocked || !isVaultReady) {
     return (
       <LoadingScreen
-        message={isUnlocked === false ? 'Redirecting to sign in' : isUnlocked === null ? 'Checking your session' : 'Loading your habits'}
+        message={
+          isUnlocked === false
+            ? 'Redirecting to sign in'
+            : isUnlocked === null
+              ? 'Checking your session'
+              : 'Loading your habits'
+        }
         statusText="Preparing your workspace"
         isReady={isUnlocked === true && isInitialSyncDone}
         onComplete={handleVaultReady}
@@ -422,8 +438,7 @@ export default function HabitTrackerPage() {
     );
   }
 
-  const showLevelUpToast =
-    levelUpToast !== null && dismissedToastLevel !== levelUpToast.level;
+  const showLevelUpToast = levelUpToast !== null && dismissedToastLevel !== levelUpToast.level;
 
   return (
     <div className="min-h-[100dvh] flex flex-col bg-main text-main font-sans">
@@ -451,10 +466,7 @@ export default function HabitTrackerPage() {
       />
 
       {/* Navigation Tabs */}
-      <ViewTabs
-        activeTab={activeTab}
-        onTabChange={setActiveTab}
-      />
+      <ViewTabs activeTab={activeTab} onTabChange={setActiveTab} />
 
       {/* Main View Content */}
       <main id="main-content" tabIndex={-1} className="w-full flex-1 pb-24 md:pb-10">
@@ -485,10 +497,7 @@ export default function HabitTrackerPage() {
                 aria-label="Daily planner"
                 className="hidden xl:block xl:col-span-5 sticky top-4 max-h-[calc(100dvh-2rem)] overflow-y-auto border-l border-subtle pl-6 pr-1"
               >
-                <DailyPlanner
-                  selectedDate={selectedDate}
-                  onSelectDate={setSelectedDate}
-                />
+                <DailyPlanner selectedDate={selectedDate} onSelectDate={setSelectedDate} />
               </aside>
             </div>
           </div>
@@ -497,10 +506,7 @@ export default function HabitTrackerPage() {
         {activeTab === 'planner' && (
           <div className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6">
             <div className="pt-2 border-t border-subtle md:border-t-0 md:pt-0">
-              <DailyPlanner
-                selectedDate={selectedDate}
-                onSelectDate={setSelectedDate}
-              />
+              <DailyPlanner selectedDate={selectedDate} onSelectDate={setSelectedDate} />
             </div>
           </div>
         )}
@@ -523,9 +529,7 @@ export default function HabitTrackerPage() {
           />
         )}
 
-        {activeTab === 'heatmap' && (
-          <MinimalHeatmap habits={habits} logs={logs} />
-        )}
+        {activeTab === 'heatmap' && <MinimalHeatmap habits={habits} logs={logs} />}
 
         {activeTab === 'analytics' && (
           <AnalyticsView habits={habits} logs={logs} profile={gamificationProfile} />
@@ -603,9 +607,7 @@ export default function HabitTrackerPage() {
             <Award className="w-5 h-5" aria-hidden="true" />
           </div>
           <div className="min-w-0 flex-1">
-            <div className="text-xs font-medium text-positive">
-              Level reached
-            </div>
+            <div className="text-xs font-medium text-positive">Level reached</div>
             <div className="text-sm font-medium text-main tabular-nums truncate">
               Level {levelUpToast.level}, {levelUpToast.tierName}
             </div>

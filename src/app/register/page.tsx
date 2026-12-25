@@ -148,7 +148,11 @@ export default function RegisterPage() {
           loading={isGoogleLoading}
         />
 
-        <div className="flex items-center gap-3" role="separator" aria-label="Or create an account with email">
+        <div
+          className="flex items-center gap-3"
+          role="separator"
+          aria-label="Or create an account with email"
+        >
           <div className="h-px flex-1 bg-border-subtle" />
           <span className="text-xs text-muted whitespace-nowrap">or with email</span>
           <div className="h-px flex-1 bg-border-subtle" />
@@ -213,14 +217,8 @@ export default function RegisterPage() {
             disabled={isBusy}
           />
 
-          <button
-            type="submit"
-            disabled={isBusy}
-            className="btn-primary w-full min-h-[44px]"
-          >
-            {isSubmitting && (
-              <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-            )}
+          <button type="submit" disabled={isBusy} className="btn-primary w-full min-h-[44px]">
+            {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
             <span>{isSubmitting ? 'Creating account...' : 'Create account'}</span>
           </button>
         </form>

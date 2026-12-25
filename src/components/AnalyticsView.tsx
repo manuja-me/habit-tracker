@@ -2,12 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { format, getDay, subDays } from 'date-fns';
-import {
-  Award,
-  Check,
-  Flame,
-  Lock,
-} from 'lucide-react';
+import { Award, Check, Flame, Lock } from 'lucide-react';
 import { Habit, HabitLog } from '../lib/types';
 import { getTodayDateString, isHabitDueOnDate } from '../lib/utils/date';
 import {
@@ -166,7 +161,8 @@ export function AnalyticsView({ habits, logs, profile: propProfile }: AnalyticsV
             No habit data yet
           </h2>
           <p className="text-sm text-sub mt-2 max-w-md mx-auto leading-relaxed">
-            Add at least one habit from the Today view and check it off. Consistency, streaks, and milestones are calculated strictly from your recorded logs.
+            Add at least one habit from the Today view and check it off. Consistency, streaks, and
+            milestones are calculated strictly from your recorded logs.
           </p>
         </div>
       </section>
@@ -213,9 +209,7 @@ export function AnalyticsView({ habits, logs, profile: propProfile }: AnalyticsV
               <span className="font-serif text-4xl font-medium tracking-[-0.02em] text-main tabular-nums">
                 {bestStreak}
               </span>
-              <span className="text-sm text-sub">
-                {bestStreak === 1 ? 'day' : 'days'}
-              </span>
+              <span className="text-sm text-sub">{bestStreak === 1 ? 'day' : 'days'}</span>
             </div>
           </div>
 
@@ -225,9 +219,7 @@ export function AnalyticsView({ habits, logs, profile: propProfile }: AnalyticsV
               <span className="font-serif text-4xl font-medium tracking-[-0.02em] text-main tabular-nums">
                 {totalCheckIns.toLocaleString()}
               </span>
-              <span className="text-sm text-sub">
-                {hasDontHabits ? 'total' : 'logged'}
-              </span>
+              <span className="text-sm text-sub">{hasDontHabits ? 'total' : 'logged'}</span>
             </div>
             {hasDontHabits && (
               <div className="mt-1 text-xs font-mono tabular-nums text-muted">
@@ -239,12 +231,8 @@ export function AnalyticsView({ habits, logs, profile: propProfile }: AnalyticsV
 
         <div className="pt-5 border-t border-subtle space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1">
-            <h3 className="text-sm font-medium text-main">
-              Completion rate by weekday (90 days)
-            </h3>
-            <span className="text-xs text-muted">
-              Terracotta marks today
-            </span>
+            <h3 className="text-sm font-medium text-main">Completion rate by weekday (90 days)</h3>
+            <span className="text-xs text-muted">Terracotta marks today</span>
           </div>
 
           <div
@@ -259,9 +247,7 @@ export function AnalyticsView({ habits, logs, profile: propProfile }: AnalyticsV
                 aria-label={`${item.day}${item.isToday ? ' (today)' : ''}: ${item.rate}% (${item.doneCount} of ${item.dueCount})`}
                 className="flex flex-col items-center gap-2"
               >
-                <span className="text-xs font-mono tabular-nums text-sub">
-                  {item.rate}%
-                </span>
+                <span className="text-xs font-mono tabular-nums text-sub">{item.rate}%</span>
                 <div className="relative w-full max-w-[36px] h-28 rounded-[6px] bg-subtle overflow-hidden flex items-end">
                   <div
                     className="w-full rounded-[6px] transition-transform duration-200 ease-out origin-bottom"
@@ -279,9 +265,7 @@ export function AnalyticsView({ habits, logs, profile: propProfile }: AnalyticsV
                   >
                     {item.day}
                   </span>
-                  {item.isToday && (
-                    <span className="block text-[10px] text-accent">Today</span>
-                  )}
+                  {item.isToday && <span className="block text-[10px] text-accent">Today</span>}
                 </div>
               </div>
             ))}
@@ -315,10 +299,7 @@ export function AnalyticsView({ habits, logs, profile: propProfile }: AnalyticsV
               {activeStreaks.map(({ habit, stats }) => {
                 const IconComp = getHabitIcon(habit.icon);
                 return (
-                  <li
-                    key={habit.id}
-                    className="py-3.5 flex items-center justify-between gap-3"
-                  >
+                  <li key={habit.id} className="py-3.5 flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span
                         className={`w-7 h-7 rounded-[6px] flex items-center justify-center flex-shrink-0 ${
@@ -331,9 +312,7 @@ export function AnalyticsView({ habits, logs, profile: propProfile }: AnalyticsV
                         <IconComp className="w-3.5 h-3.5" />
                       </span>
                       <div className="min-w-0">
-                        <div className="text-sm font-medium text-main truncate">
-                          {habit.title}
-                        </div>
+                        <div className="text-sm font-medium text-main truncate">{habit.title}</div>
                         <div className="text-xs text-muted font-mono tabular-nums">
                           Best: {stats.longestStreak} {stats.longestStreak === 1 ? 'day' : 'days'}
                         </div>
@@ -355,7 +334,8 @@ export function AnalyticsView({ habits, logs, profile: propProfile }: AnalyticsV
           <div className="mt-auto pt-4 border-t border-subtle space-y-2">
             <div className="flex items-baseline justify-between text-xs">
               <span className="text-sub">
-                Discipline index: <span className="text-main font-medium">Grade {profile.discipline.grade}</span>
+                Discipline index:{' '}
+                <span className="text-main font-medium">Grade {profile.discipline.grade}</span>
               </span>
               <span className="font-mono tabular-nums text-muted">
                 {profile.discipline.totalScore} / 1,000 pts
@@ -382,9 +362,7 @@ export function AnalyticsView({ habits, logs, profile: propProfile }: AnalyticsV
             >
               By habit
             </h2>
-            <span className="text-xs font-mono tabular-nums text-muted">
-              30-day rate
-            </span>
+            <span className="text-xs font-mono tabular-nums text-muted">30-day rate</span>
           </div>
 
           <ul className="divide-y divide-subtle">
@@ -406,20 +384,14 @@ export function AnalyticsView({ habits, logs, profile: propProfile }: AnalyticsV
                       >
                         <IconComp className="w-3.5 h-3.5" />
                       </span>
-                      <span className="text-sm font-medium text-main truncate">
-                        {habit.title}
-                      </span>
+                      <span className="text-sm font-medium text-main truncate">{habit.title}</span>
                     </div>
 
                     <div className="flex items-center gap-3 text-xs font-mono tabular-nums flex-shrink-0">
                       <span className="text-muted">
                         {stats.totalCompletions} {habit.nature === 'dont' ? 'clean' : 'logged'}
                       </span>
-                      <span
-                        className={`font-medium ${
-                          isHigh ? 'text-positive' : 'text-accent'
-                        }`}
-                      >
+                      <span className={`font-medium ${isHigh ? 'text-positive' : 'text-accent'}`}>
                         {stats.completionRate30Days}%
                       </span>
                     </div>
@@ -452,7 +424,8 @@ export function AnalyticsView({ habits, logs, profile: propProfile }: AnalyticsV
               Milestones
             </h2>
             <p className="text-xs text-sub mt-1 font-mono tabular-nums">
-              {profile.currentLevelXp.toLocaleString()} / {profile.nextLevelXp.toLocaleString()} XP toward level {profile.level + 1}
+              {profile.currentLevelXp.toLocaleString()} / {profile.nextLevelXp.toLocaleString()} XP
+              toward level {profile.level + 1}
             </p>
           </div>
           <span className="text-xs font-mono tabular-nums text-muted">
@@ -488,9 +461,7 @@ export function AnalyticsView({ habits, logs, profile: propProfile }: AnalyticsV
                 }`}
               >
                 {CATEGORY_LABELS[cat]}{' '}
-                <span className="font-mono tabular-nums opacity-80">
-                  ({categoryCounts[cat]})
-                </span>
+                <span className="font-mono tabular-nums opacity-80">({categoryCounts[cat]})</span>
               </button>
             );
           })}
@@ -508,9 +479,7 @@ export function AnalyticsView({ habits, logs, profile: propProfile }: AnalyticsV
                 <div className="sm:col-span-6 flex items-start gap-3 min-w-0">
                   <span
                     className={`w-8 h-8 rounded-[8px] flex items-center justify-center flex-shrink-0 ${
-                      ach.unlocked
-                        ? 'bg-positive-soft text-positive'
-                        : 'bg-subtle text-muted'
+                      ach.unlocked ? 'bg-positive-soft text-positive' : 'bg-subtle text-muted'
                     }`}
                     aria-hidden="true"
                   >
@@ -522,16 +491,10 @@ export function AnalyticsView({ habits, logs, profile: propProfile }: AnalyticsV
                   </span>
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-medium text-main">
-                        {ach.title}
-                      </span>
-                      <span className="text-xs text-muted">
-                        {ach.subtitle}
-                      </span>
+                      <span className="text-sm font-medium text-main">{ach.title}</span>
+                      <span className="text-xs text-muted">{ach.subtitle}</span>
                     </div>
-                    <p className="text-xs text-sub mt-0.5 leading-snug">
-                      {ach.description}
-                    </p>
+                    <p className="text-xs text-sub mt-0.5 leading-snug">{ach.description}</p>
                   </div>
                 </div>
 

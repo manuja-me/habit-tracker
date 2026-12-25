@@ -41,7 +41,9 @@ function DayNoteRow({
   const month = format(dateObj, 'MMM');
   const fullLabel = format(dateObj, 'EEEE, MMMM d, yyyy');
   const noteId = `planner-note-${dateStr}`;
-  const pendingRef = useRef<{ timer: ReturnType<typeof setTimeout>; save: () => void } | null>(null);
+  const pendingRef = useRef<{ timer: ReturnType<typeof setTimeout>; save: () => void } | null>(
+    null
+  );
   const onPendingChangeRef = useRef(onPendingChange);
   const currentUserIdRef = useRef(userId);
 
@@ -141,8 +143,8 @@ function DayNoteRow({
         isToday
           ? 'bg-accent-soft/40 shadow-[inset_3px_0_0_var(--accent)]'
           : isSelected
-          ? 'bg-subtle/45 shadow-[inset_3px_0_0_var(--border-strong)]'
-          : 'bg-card hover:bg-subtle/25'
+            ? 'bg-subtle/45 shadow-[inset_3px_0_0_var(--border-strong)]'
+            : 'bg-card hover:bg-subtle/25'
       }`}
     >
       {/* Left Day Selector Button */}
@@ -155,23 +157,19 @@ function DayNoteRow({
           isToday
             ? 'bg-accent text-[var(--accent-fg)]'
             : isSelected
-            ? 'bg-subtle text-main'
-            : 'text-sub hover:bg-subtle/70 hover:text-main'
+              ? 'bg-subtle text-main'
+              : 'text-sub hover:bg-subtle/70 hover:text-main'
         }`}
       >
         <div className="flex sm:flex-col items-baseline sm:items-center gap-2 sm:gap-0.5">
           <span className="font-serif text-xl sm:text-2xl font-medium leading-none tabular-nums">
             {dayNum}
           </span>
-          <span className="font-mono text-xs leading-none">
-            {dayShort}
-          </span>
+          <span className="font-mono text-xs leading-none">{dayShort}</span>
         </div>
 
         <div className="flex items-center gap-1.5 sm:mt-1">
-          <span className="font-mono text-[11px] opacity-85">
-            {month}
-          </span>
+          <span className="font-mono text-[11px] opacity-85">{month}</span>
           {isToday && (
             <span className="rounded-[4px] bg-black/15 px-1.5 py-0.5 font-mono text-[10px] font-medium">
               Today
@@ -184,9 +182,11 @@ function DayNoteRow({
       <div className="flex-1 p-3 flex flex-col justify-center min-h-[76px]">
         {showLinkView ? (
           <div className="flex items-start gap-1.5 w-full">
-            <div className={`flex-1 min-w-0 min-h-[44px] rounded-[6px] px-1.5 py-1 text-sm font-sans text-main leading-relaxed whitespace-pre-wrap break-words border border-transparent ${
-              isExpired ? 'text-muted opacity-75' : ''
-            }`}>
+            <div
+              className={`flex-1 min-w-0 min-h-[44px] rounded-[6px] px-1.5 py-1 text-sm font-sans text-main leading-relaxed whitespace-pre-wrap break-words border border-transparent ${
+                isExpired ? 'text-muted opacity-75' : ''
+              }`}
+            >
               {parseTextWithLinks(value).map((seg, idx) =>
                 seg.type === 'link' ? (
                   <a
@@ -252,20 +252,9 @@ interface DailyPlannerProps {
   className?: string;
 }
 
-export function DailyPlanner({
-  selectedDate,
-  onSelectDate,
-  className = '',
-}: DailyPlannerProps) {
-  const {
-    dayNotes,
-    currentUser,
-    saveDayNote,
-    syncWithCloud,
-    isSyncing,
-    syncError,
-    isCloudReady,
-  } = useHabitStore();
+export function DailyPlanner({ selectedDate, onSelectDate, className = '' }: DailyPlannerProps) {
+  const { dayNotes, currentUser, saveDayNote, syncWithCloud, isSyncing, syncError, isCloudReady } =
+    useHabitStore();
   const todayStr = getTodayDateString();
   const [prevSelectedDate, setPrevSelectedDate] = useState(selectedDate);
   const [anchorDate, setAnchorDate] = useState<string>(selectedDate || todayStr);

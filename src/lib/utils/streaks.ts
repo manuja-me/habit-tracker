@@ -52,7 +52,10 @@ export function calculateHabitStats(habit: Habit, logs: Record<string, HabitLog>
 
   let daysSinceCreation = 0;
   try {
-    daysSinceCreation = Math.min(365, Math.max(0, differenceInCalendarDays(now, parseISO(createdDateStr))));
+    daysSinceCreation = Math.min(
+      365,
+      Math.max(0, differenceInCalendarDays(now, parseISO(createdDateStr)))
+    );
   } catch {
     daysSinceCreation = 0;
   }
@@ -103,9 +106,12 @@ export function calculateHabitStats(habit: Habit, logs: Record<string, HabitLog>
     longestStreak = currentStreak;
   }
 
-  const completionRate30Days = dueDaysCount30 > 0
-    ? Math.round((completedDaysCount30 / dueDaysCount30) * 100)
-    : (isCompletedToday ? 100 : 0);
+  const completionRate30Days =
+    dueDaysCount30 > 0
+      ? Math.round((completedDaysCount30 / dueDaysCount30) * 100)
+      : isCompletedToday
+        ? 100
+        : 0;
 
   return {
     currentStreak,
@@ -133,7 +139,9 @@ export function generateHeatmapData(
   const heatmap: HeatmapDay[] = [];
   const today = new Date();
   const todayStr = format(today, 'yyyy-MM-dd');
-  const createdMap = new Map(activeHabits.map((h) => [h.id, getHabitCreatedDateString(h, todayStr)]));
+  const createdMap = new Map(
+    activeHabits.map((h) => [h.id, getHabitCreatedDateString(h, todayStr)])
+  );
 
   for (let i = daysCount - 1; i >= 0; i--) {
     const date = subDays(today, i);
@@ -176,4 +184,3 @@ export function generateHeatmapData(
 
   return heatmap;
 }
-

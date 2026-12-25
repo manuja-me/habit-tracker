@@ -53,10 +53,7 @@ export default function ResetPasswordPage() {
 
   if (updated) {
     return (
-      <AuthCard
-        title="Password updated"
-        description="Your account password has been changed."
-      >
+      <AuthCard title="Password updated" description="Your account password has been changed.">
         <div className="space-y-4">
           <AuthAlert variant="success">
             Your new password is saved. You can continue to your habit ledger now.
@@ -122,14 +119,8 @@ export default function ResetPasswordPage() {
           disabled={isSubmitting}
         />
 
-        <button
-          type="submit"
-          disabled={isSubmitting}
-          className="btn-primary w-full min-h-[44px]"
-        >
-          {isSubmitting && (
-            <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-          )}
+        <button type="submit" disabled={isSubmitting} className="btn-primary w-full min-h-[44px]">
+          {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
           <span>{isSubmitting ? 'Updating password...' : 'Update password'}</span>
         </button>
       </form>

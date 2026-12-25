@@ -97,19 +97,17 @@ function HabitModalDialog({
   const [category, setCategory] = useState<HabitCategory>(
     editingHabit?.category || (defaultNat === 'dont' ? 'health' : 'productivity')
   );
-  const [color, setColor] = useState(
-    editingHabit?.color || COLOR_PALETTES[0].hex
-  );
+  const [color, setColor] = useState(editingHabit?.color || COLOR_PALETTES[0].hex);
   const [icon, setIcon] = useState(
     editingHabit?.icon || (defaultNat === 'dont' ? 'ShieldOff' : 'Flame')
   );
   const [type, setType] = useState<HabitType>(editingHabit?.type || 'boolean');
-  const [targetValue, setTargetValue] = useState<string>(
-    String(editingHabit?.target_value ?? 1)
-  );
+  const [targetValue, setTargetValue] = useState<string>(String(editingHabit?.target_value ?? 1));
   const [targetUnit, setTargetUnit] = useState(editingHabit?.target_unit || '');
   const [frequency, setFrequency] = useState<HabitFrequency>(editingHabit?.frequency || 'daily');
-  const [customDays, setCustomDays] = useState<number[]>(editingHabit?.custom_days || [1, 2, 3, 4, 5]);
+  const [customDays, setCustomDays] = useState<number[]>(
+    editingHabit?.custom_days || [1, 2, 3, 4, 5]
+  );
 
   const [titleError, setTitleError] = useState<string | null>(null);
   const [targetError, setTargetError] = useState<string | null>(null);
@@ -152,7 +150,8 @@ function HabitModalDialog({
               protocol: weaningProtocol,
             }
           : undefined,
-      replacement_habit_id: nature === 'dont' && replacementHabitId ? replacementHabitId : undefined,
+      replacement_habit_id:
+        nature === 'dont' && replacementHabitId ? replacementHabitId : undefined,
       title: title.trim(),
       description: description.trim(),
       category,
@@ -192,18 +191,10 @@ function HabitModalDialog({
       }
       footer={
         <>
-          <button
-            type="button"
-            onClick={onClose}
-            className="btn-secondary min-h-[44px]"
-          >
+          <button type="button" onClick={onClose} className="btn-secondary min-h-[44px]">
             Cancel
           </button>
-          <button
-            type="submit"
-            form={FORM_ID}
-            className="btn-primary min-h-[44px]"
-          >
+          <button type="submit" form={FORM_ID} className="btn-primary min-h-[44px]">
             {editingHabit ? 'Save changes' : 'Create habit'}
           </button>
         </>
@@ -271,7 +262,9 @@ function HabitModalDialog({
           <div>
             <label htmlFor="habit-title" className="mb-1.5 block text-xs font-medium text-sub">
               {nature === 'do' ? 'Habit name' : 'Habit to quit'}
-              <span className="ml-1 text-destructive" aria-hidden="true">*</span>
+              <span className="ml-1 text-destructive" aria-hidden="true">
+                *
+              </span>
             </label>
             <input
               id="habit-title"
@@ -285,21 +278,26 @@ function HabitModalDialog({
                 if (titleError && e.target.value.trim()) setTitleError(null);
               }}
               placeholder={
-                nature === 'do'
-                  ? 'Read 20 pages, morning walk'
-                  : 'Late-night phone, sugary drinks'
+                nature === 'do' ? 'Read 20 pages, morning walk' : 'Late-night phone, sugary drinks'
               }
               className="input-editorial"
             />
             {titleError ? (
-              <p id="habit-title-error" role="alert" className="mt-1.5 text-xs font-medium text-destructive">
+              <p
+                id="habit-title-error"
+                role="alert"
+                className="mt-1.5 text-xs font-medium text-destructive"
+              >
                 {titleError}
               </p>
             ) : null}
           </div>
 
           <div>
-            <label htmlFor="habit-description" className="mb-1.5 block text-xs font-medium text-sub">
+            <label
+              htmlFor="habit-description"
+              className="mb-1.5 block text-xs font-medium text-sub"
+            >
               Notes (optional)
             </label>
             <textarea
@@ -350,7 +348,10 @@ function HabitModalDialog({
             </fieldset>
 
             <div>
-              <label htmlFor="habit-replacement" className="mb-1.5 block text-xs font-medium text-sub">
+              <label
+                htmlFor="habit-replacement"
+                className="mb-1.5 block text-xs font-medium text-sub"
+              >
                 Replacement habit (optional)
               </label>
               <p className="mb-2 text-xs text-muted">
@@ -496,7 +497,10 @@ function HabitModalDialog({
           {type === 'number' ? (
             <div className="grid grid-cols-1 gap-3 rounded-[8px] border border-subtle bg-main/60 p-3.5 sm:grid-cols-2">
               <div>
-                <label htmlFor="habit-target-value" className="mb-1.5 block text-xs font-medium text-sub">
+                <label
+                  htmlFor="habit-target-value"
+                  className="mb-1.5 block text-xs font-medium text-sub"
+                >
                   {nature === 'dont' ? 'Daily limit' : 'Target value'}
                 </label>
                 {(() => {
@@ -548,13 +552,20 @@ function HabitModalDialog({
                   );
                 })()}
                 {targetError ? (
-                  <p id="habit-target-error" role="alert" className="mt-1.5 text-xs font-medium text-destructive">
+                  <p
+                    id="habit-target-error"
+                    role="alert"
+                    className="mt-1.5 text-xs font-medium text-destructive"
+                  >
                     {targetError}
                   </p>
                 ) : null}
               </div>
               <div>
-                <label htmlFor="habit-target-unit" className="mb-1.5 block text-xs font-medium text-sub">
+                <label
+                  htmlFor="habit-target-unit"
+                  className="mb-1.5 block text-xs font-medium text-sub"
+                >
                   Unit (optional)
                 </label>
                 <input

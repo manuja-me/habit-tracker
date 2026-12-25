@@ -30,19 +30,12 @@ const {
   getPlannerCutoffDateString,
   isPlannerNoteExpired,
 } = await import('../src/lib/utils/date.ts');
-const {
-  isDaySuccessful,
-  calculateHabitStats,
-  generateHeatmapData,
-} = await import('../src/lib/utils/streaks.ts');
+const { isDaySuccessful, calculateHabitStats, generateHeatmapData } =
+  await import('../src/lib/utils/streaks.ts');
 const { calculateWeaningStatus } = await import('../src/lib/utils/tapering.ts');
 const { calculateGamificationProfile } = await import('../src/lib/utils/gamification.ts');
-const {
-  getHabitsStorageKey,
-  getLogsStorageKey,
-  getDayNotesStorageKey,
-  pruneExpiredDayNotes,
-} = await import('../src/lib/utils/storage.ts');
+const { getHabitsStorageKey, getLogsStorageKey, getDayNotesStorageKey, pruneExpiredDayNotes } =
+  await import('../src/lib/utils/storage.ts');
 
 function makeHabit(overrides = {}) {
   return {
@@ -84,20 +77,56 @@ test('Streaks: calculateHabitStats single-pass matches active streak, longest st
   const doHabit = makeHabit({ id: 'h-do', created_at: d4 });
   // Completed d4, d3, missed d2, completed d1, not yet completed today (d0)
   const logs = {
-    [`h-do_${d4}`]: { id: '1', habit_id: 'h-do', date: d4, completed: true, value: 1, created_at: d4, updated_at: d4 },
-    [`h-do_${d3}`]: { id: '2', habit_id: 'h-do', date: d3, completed: true, value: 1, created_at: d3, updated_at: d3 },
-    [`h-do_${d1}`]: { id: '3', habit_id: 'h-do', date: d1, completed: true, value: 1, created_at: d1, updated_at: d1 },
+    [`h-do_${d4}`]: {
+      id: '1',
+      habit_id: 'h-do',
+      date: d4,
+      completed: true,
+      value: 1,
+      created_at: d4,
+      updated_at: d4,
+    },
+    [`h-do_${d3}`]: {
+      id: '2',
+      habit_id: 'h-do',
+      date: d3,
+      completed: true,
+      value: 1,
+      created_at: d3,
+      updated_at: d3,
+    },
+    [`h-do_${d1}`]: {
+      id: '3',
+      habit_id: 'h-do',
+      date: d1,
+      completed: true,
+      value: 1,
+      created_at: d1,
+      updated_at: d1,
+    },
   };
 
   const statsPendingToday = calculateHabitStats(doHabit, logs);
   assert.equal(statsPendingToday.isCompletedToday, false);
-  assert.equal(statsPendingToday.currentStreak, 1, 'Pending today should preserve yesterday streak of 1');
+  assert.equal(
+    statsPendingToday.currentStreak,
+    1,
+    'Pending today should preserve yesterday streak of 1'
+  );
   assert.equal(statsPendingToday.longestStreak, 2, 'Longest streak should be 2 (d4..d3)');
   assert.equal(statsPendingToday.totalCompletions, 3);
   assert.equal(statsPendingToday.completionRate30Days, 60); // 3 of 5 days
 
   // Complete today (d0) -> currentStreak becomes 2
-  logs[`h-do_${d0}`] = { id: '4', habit_id: 'h-do', date: d0, completed: true, value: 1, created_at: d0, updated_at: d0 };
+  logs[`h-do_${d0}`] = {
+    id: '4',
+    habit_id: 'h-do',
+    date: d0,
+    completed: true,
+    value: 1,
+    created_at: d0,
+    updated_at: d0,
+  };
   const statsDoneToday = calculateHabitStats(doHabit, logs);
   assert.equal(statsDoneToday.isCompletedToday, true);
   assert.equal(statsDoneToday.currentStreak, 2);
@@ -107,7 +136,15 @@ test('Streaks: calculateHabitStats single-pass matches active streak, longest st
   // 'dont' (quit) habit: clean by default unless logged with completed: false
   const dontHabit = makeHabit({ id: 'h-dont', nature: 'dont', created_at: d3 });
   const dontLogs = {
-    [`h-dont_${d2}`]: { id: '5', habit_id: 'h-dont', date: d2, completed: false, value: 1, created_at: d2, updated_at: d2 },
+    [`h-dont_${d2}`]: {
+      id: '5',
+      habit_id: 'h-dont',
+      date: d2,
+      completed: false,
+      value: 1,
+      created_at: d2,
+      updated_at: d2,
+    },
   };
   assert.equal(isDaySuccessful(dontHabit, d3, dontLogs), true);
   assert.equal(isDaySuccessful(dontHabit, d2, dontLogs), false);
@@ -136,7 +173,15 @@ test('Tapering: calculateWeaningStatus computes clean days and stage progression
   assert.equal(statusNoSlips.targetDaysClean, 7); // exponential: [1, 2, 4, 7, ...]
 
   const logsWithSlip = {
-    [`h-wean_${d3}`]: { id: 's1', habit_id: 'h-wean', date: d3, completed: false, value: 1, created_at: d3, updated_at: d3 },
+    [`h-wean_${d3}`]: {
+      id: 's1',
+      habit_id: 'h-wean',
+      date: d3,
+      completed: false,
+      value: 1,
+      created_at: d3,
+      updated_at: d3,
+    },
   };
   const statusAfterSlip = calculateWeaningStatus(habit, logsWithSlip);
   assert.equal(statusAfterSlip.daysClean, 3);
@@ -149,8 +194,24 @@ test('Gamification: calculateGamificationProfile produces identical results with
   const d1 = format(subDays(now, 1), 'yyyy-MM-dd');
   const habit = makeHabit({ id: 'h-xp', created_at: d1 });
   const logs = {
-    [`h-xp_${d1}`]: { id: '1', habit_id: 'h-xp', date: d1, completed: true, value: 1, created_at: d1, updated_at: d1 },
-    [`h-xp_${d0}`]: { id: '2', habit_id: 'h-xp', date: d0, completed: true, value: 1, created_at: d0, updated_at: d0 },
+    [`h-xp_${d1}`]: {
+      id: '1',
+      habit_id: 'h-xp',
+      date: d1,
+      completed: true,
+      value: 1,
+      created_at: d1,
+      updated_at: d1,
+    },
+    [`h-xp_${d0}`]: {
+      id: '2',
+      habit_id: 'h-xp',
+      date: d0,
+      completed: true,
+      value: 1,
+      created_at: d0,
+      updated_at: d0,
+    },
   };
 
   const statsMap = { 'h-xp': calculateHabitStats(habit, logs) };

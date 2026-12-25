@@ -64,7 +64,9 @@ function ShareStreakModalDialog({
       lines.push('');
       activeHabits.slice(0, 5).forEach((h) => {
         const s = statsList.find((x) => x.habit.id === h.id)?.stats;
-        lines.push(`- ${h.title}: ${s?.currentStreak || 0}d streak (${s?.completionRate30Days || 0}%)`);
+        lines.push(
+          `- ${h.title}: ${s?.currentStreak || 0}d streak (${s?.completionRate30Days || 0}%)`
+        );
       });
     }
 
@@ -255,11 +257,7 @@ function ShareStreakModalDialog({
       description="Copy your stats as plain text or download an archival paper PNG card."
       footer={
         <>
-          <button
-            type="button"
-            onClick={handleCopyText}
-            className="btn-secondary min-h-[44px]"
-          >
+          <button type="button" onClick={handleCopyText} className="btn-secondary min-h-[44px]">
             {copied ? (
               <Check className="h-4 w-4 text-positive" aria-hidden="true" />
             ) : (
@@ -293,7 +291,9 @@ function ShareStreakModalDialog({
             </span>
             <div className="flex items-center gap-2.5 text-xs text-sub">
               <span className="font-mono tabular-nums">Level {profile.level}</span>
-              <span className="text-muted" aria-hidden="true">|</span>
+              <span className="text-muted" aria-hidden="true">
+                |
+              </span>
               <span className="font-mono tabular-nums">{formatShortDate(todayStr)}</span>
             </div>
           </div>
@@ -304,9 +304,7 @@ function ShareStreakModalDialog({
               <div className="mt-1 font-mono text-lg font-medium text-accent tabular-nums">
                 {activeStreak}d
               </div>
-              <div className="mt-0.5 text-[11px] text-muted tabular-nums">
-                Best {bestStreak}d
-              </div>
+              <div className="mt-0.5 text-[11px] text-muted tabular-nums">Best {bestStreak}d</div>
             </div>
             <div className="rounded-[8px] border border-subtle bg-card p-3">
               <div className="text-xs text-sub">30-day rate</div>
@@ -327,9 +325,7 @@ function ShareStreakModalDialog({
               <div className="mt-1 font-mono text-lg font-medium text-main tabular-nums">
                 {profile.discipline.totalScore}
               </div>
-              <div className="mt-0.5 text-[11px] text-muted">
-                Grade {profile.discipline.grade}
-              </div>
+              <div className="mt-0.5 text-[11px] text-muted">Grade {profile.discipline.grade}</div>
             </div>
           </div>
 
@@ -338,10 +334,7 @@ function ShareStreakModalDialog({
               {activeHabits.slice(0, 5).map((h) => {
                 const s = statsList.find((x) => x.habit.id === h.id)?.stats;
                 return (
-                  <li
-                    key={h.id}
-                    className="flex items-center justify-between gap-3 py-2 text-sm"
-                  >
+                  <li key={h.id} className="flex items-center justify-between gap-3 py-2 text-sm">
                     <span className="flex min-w-0 items-center gap-2 text-main">
                       <span
                         className="h-2.5 w-2.5 shrink-0 rounded-[2px]"

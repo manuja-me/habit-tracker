@@ -20,16 +20,9 @@ import { GithubIcon } from './ui/GithubIcon';
 import { ModalShell } from './ui/ModalShell';
 import { useHabitStore } from '../lib/store';
 import { AccentId, Theme, useTheme } from '../lib/theme';
-import {
-  formatLastVisitReadable,
-  getLastVisitKey,
-} from '../lib/utils/presence';
+import { formatLastVisitReadable, getLastVisitKey } from '../lib/utils/presence';
 import { validateDisplayName, validatePassword } from '../lib/auth/validation';
-import {
-  updatePasswordAction,
-  updateProfileAction,
-  type AppUser,
-} from '../lib/server/auth';
+import { updatePasswordAction, updateProfileAction, type AppUser } from '../lib/server/auth';
 
 export interface SettingsModalProps {
   isOpen: boolean;
@@ -330,7 +323,7 @@ function SettingsModalDialog({
         </section>
 
         {/* Tools & Reminders */}
-        {(onOpenNotificationModal || onOpenShareModal || onOpenShortcutsModal) ? (
+        {onOpenNotificationModal || onOpenShareModal || onOpenShortcutsModal ? (
           <section className="space-y-2 border-t border-subtle pt-5">
             <h3 className="text-xs font-medium text-sub">Tools and reminders</h3>
             <div className="divide-y divide-[var(--border-subtle)] rounded-[8px] border border-subtle bg-main/60">
@@ -381,7 +374,11 @@ function SettingsModalDialog({
                   <div className="min-w-0 flex-1">
                     <div className="text-sm font-medium text-main">Keyboard shortcuts</div>
                     <div className="text-xs text-sub">
-                      Press <kbd className="rounded-[4px] border border-main bg-card px-1.5 py-0.5 font-mono text-[11px] text-main">?</kbd> anytime to open
+                      Press{' '}
+                      <kbd className="rounded-[4px] border border-main bg-card px-1.5 py-0.5 font-mono text-[11px] text-main">
+                        ?
+                      </kbd>{' '}
+                      anytime to open
                     </div>
                   </div>
                 </button>
@@ -502,7 +499,10 @@ function SettingsModalDialog({
                 <div className="text-xs font-medium text-sub">Change password</div>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
-                    <label htmlFor="settings-new-password" className="mb-1.5 block text-xs font-medium text-sub">
+                    <label
+                      htmlFor="settings-new-password"
+                      className="mb-1.5 block text-xs font-medium text-sub"
+                    >
                       New password
                     </label>
                     <input
@@ -519,7 +519,10 @@ function SettingsModalDialog({
                     />
                   </div>
                   <div>
-                    <label htmlFor="settings-confirm-password" className="mb-1.5 block text-xs font-medium text-sub">
+                    <label
+                      htmlFor="settings-confirm-password"
+                      className="mb-1.5 block text-xs font-medium text-sub"
+                    >
                       Confirm password
                     </label>
                     <input

@@ -68,19 +68,13 @@ export function AuthCard({ title, description, children, footer }: AuthCardProps
             <h1 className="font-serif text-[1.75rem] leading-[1.2] tracking-[-0.02em] font-medium text-main">
               {title}
             </h1>
-            {description && (
-              <p className="mt-2 text-sm leading-relaxed text-sub">
-                {description}
-              </p>
-            )}
+            {description && <p className="mt-2 text-sm leading-relaxed text-sub">{description}</p>}
           </header>
 
           <div>{children}</div>
 
           {footer && (
-            <div className="mt-6 pt-5 border-t border-subtle text-sm text-sub">
-              {footer}
-            </div>
+            <div className="mt-6 pt-5 border-t border-subtle text-sm text-sub">{footer}</div>
           )}
         </div>
       </main>
@@ -149,8 +143,7 @@ interface AuthAlertProps {
 
 export function AuthAlert({ variant, children }: AuthAlertProps) {
   const isError = variant === 'error';
-  const Icon =
-    variant === 'error' ? AlertCircle : variant === 'success' ? CheckCircle2 : Info;
+  const Icon = variant === 'error' ? AlertCircle : variant === 'success' ? CheckCircle2 : Info;
 
   const styleClass =
     variant === 'error'

@@ -88,7 +88,10 @@ export function calculateWeaningStatus(
     }
   } else {
     try {
-      daysClean = Math.max(0, differenceInCalendarDays(parseISO(todayStr), parseISO(lastSlipUpDateStr)));
+      daysClean = Math.max(
+        0,
+        differenceInCalendarDays(parseISO(todayStr), parseISO(lastSlipUpDateStr))
+      );
     } catch {
       daysClean = 0;
     }
@@ -122,7 +125,9 @@ export function calculateWeaningStatus(
 
   const baseDate = lastSlipUpDateStr
     ? parseISO(lastSlipUpDateStr)
-    : (createdStr ? parseISO(createdStr) : parseISO(todayStr));
+    : createdStr
+      ? parseISO(createdStr)
+      : parseISO(todayStr);
   const targetDate = format(addDays(baseDate, targetDaysClean), 'yyyy-MM-dd');
 
   let statusMessage = '';

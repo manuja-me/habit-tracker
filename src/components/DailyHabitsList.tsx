@@ -93,28 +93,28 @@ export function DailyHabitsList({
         primary: true,
       }
     : filterCategory === 'completed'
-    ? {
-        title: 'No completed habits',
-        body: 'Nothing scheduled for this date is marked complete yet.',
-        actionLabel: 'Show all habits',
-        onAction: () => onSelectFilterCategory('all'),
-        primary: false,
-      }
-    : filterCategory === 'pending'
-    ? {
-        title: 'Nothing pending',
-        body: 'All habits scheduled for this date are already complete.',
-        actionLabel: 'Show all habits',
-        onAction: () => onSelectFilterCategory('all'),
-        primary: false,
-      }
-    : {
-        title: 'Nothing scheduled for today',
-        body: 'Your existing habits are scheduled for other days of the week.',
-        actionLabel: 'Add habit',
-        onAction: () => onOpenAddModal('do'),
-        primary: false,
-      };
+      ? {
+          title: 'No completed habits',
+          body: 'Nothing scheduled for this date is marked complete yet.',
+          actionLabel: 'Show all habits',
+          onAction: () => onSelectFilterCategory('all'),
+          primary: false,
+        }
+      : filterCategory === 'pending'
+        ? {
+            title: 'Nothing pending',
+            body: 'All habits scheduled for this date are already complete.',
+            actionLabel: 'Show all habits',
+            onAction: () => onSelectFilterCategory('all'),
+            primary: false,
+          }
+        : {
+            title: 'Nothing scheduled for today',
+            body: 'Your existing habits are scheduled for other days of the week.',
+            actionLabel: 'Add habit',
+            onAction: () => onOpenAddModal('do'),
+            primary: false,
+          };
 
   const renderLedgerSection = (sectionHabits: Habit[], heading: string, headingId: string) => (
     <section aria-labelledby={headingId} className="space-y-2">
@@ -122,9 +122,7 @@ export function DailyHabitsList({
         <h2 id={headingId} className="font-serif text-lg font-medium tracking-[-0.01em] text-main">
           {heading}
         </h2>
-        <span className="font-mono text-xs tabular-nums text-muted">
-          {sectionHabits.length}
-        </span>
+        <span className="font-mono text-xs tabular-nums text-muted">{sectionHabits.length}</span>
       </div>
 
       <div
@@ -191,9 +189,7 @@ export function DailyHabitsList({
       {/* Empty States or Editorial Ledger */}
       {displayedDailyHabits.length === 0 ? (
         <div className="border-t border-b border-main bg-card px-6 py-12 text-center">
-          <h2 className="font-serif text-xl font-medium text-main">
-            {emptyState.title}
-          </h2>
+          <h2 className="font-serif text-xl font-medium text-main">{emptyState.title}</h2>
           <p className="mt-2 text-sm text-sub max-w-sm mx-auto leading-relaxed">
             {emptyState.body}
           </p>
@@ -201,22 +197,20 @@ export function DailyHabitsList({
             <button
               type="button"
               onClick={emptyState.onAction}
-              className={emptyState.primary ? 'btn-primary min-h-[44px]' : 'btn-secondary min-h-[44px]'}
+              className={
+                emptyState.primary ? 'btn-primary min-h-[44px]' : 'btn-secondary min-h-[44px]'
+              }
             >
-              {!isFilteredEmpty && (
-                <Plus className="w-4 h-4" aria-hidden="true" />
-              )}
+              {!isFilteredEmpty && <Plus className="w-4 h-4" aria-hidden="true" />}
               <span>{emptyState.actionLabel}</span>
             </button>
           </div>
         </div>
       ) : (
         <div className="space-y-7">
-          {doHabits.length > 0 &&
-            renderLedgerSection(doHabits, 'Build', 'habits-section-build')}
+          {doHabits.length > 0 && renderLedgerSection(doHabits, 'Build', 'habits-section-build')}
 
-          {dontHabits.length > 0 &&
-            renderLedgerSection(dontHabits, 'Quit', 'habits-section-quit')}
+          {dontHabits.length > 0 && renderLedgerSection(dontHabits, 'Quit', 'habits-section-quit')}
         </div>
       )}
     </div>

@@ -137,8 +137,8 @@ export function MinimalHabitItem({
     habit.type === 'number'
       ? Math.min(100, Math.round((currentValue / Math.max(1, habit.target_value || 1)) * 100))
       : isCompleted
-      ? 100
-      : 0;
+        ? 100
+        : 0;
 
   const daysRemaining = Math.max(0, weaningStatus.targetDaysClean - weaningStatus.daysClean);
 
@@ -154,8 +154,8 @@ export function MinimalHabitItem({
         isFocused
           ? 'bg-subtle/55 shadow-[inset_3px_0_0_var(--accent)]'
           : isSlippedUp
-          ? 'bg-destructive-soft/55 hover:bg-destructive-soft/75'
-          : 'hover:bg-subtle/35'
+            ? 'bg-destructive-soft/55 hover:bg-destructive-soft/75'
+            : 'hover:bg-subtle/35'
       }`}
     >
       {/* Main Ledger Row */}
@@ -183,8 +183,8 @@ export function MinimalHabitItem({
                   ? `${habit.title}: slipped today. Mark as clean`
                   : `${habit.title}: clean today. Mark as slipped`
                 : isCompleted
-                ? `Mark ${habit.title} incomplete`
-                : `Mark ${habit.title} complete`
+                  ? `Mark ${habit.title} incomplete`
+                  : `Mark ${habit.title} complete`
             }
             className="flex-shrink-0 w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-[8px] hover:bg-subtle/60 transition-colors touch-manipulation"
           >
@@ -195,8 +195,8 @@ export function MinimalHabitItem({
                     ? 'bg-destructive border-[var(--destructive)] text-[var(--destructive-fg)]'
                     : 'bg-positive border-[var(--positive)] text-[var(--positive-fg)]'
                   : isCompleted
-                  ? 'bg-positive border-[var(--positive)] text-[var(--positive-fg)]'
-                  : 'bg-input border-strong hover:border-accent'
+                    ? 'bg-positive border-[var(--positive)] text-[var(--positive-fg)]'
+                    : 'bg-input border-strong hover:border-accent'
               }`}
             >
               {isDont ? (
@@ -231,8 +231,8 @@ export function MinimalHabitItem({
                       ? 'text-destructive line-through decoration-[var(--destructive)]/60'
                       : 'text-main'
                     : isCompleted
-                    ? 'text-sub line-through decoration-[var(--border-strong)]'
-                    : 'text-main'
+                      ? 'text-sub line-through decoration-[var(--border-strong)]'
+                      : 'text-main'
                 }`}
               >
                 {habit.title}
@@ -325,9 +325,7 @@ export function MinimalHabitItem({
         <div className="mt-2.5 pl-[50px] sm:pl-[108px] space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-baseline gap-1.5 font-mono text-xs tabular-nums">
-              <span className="font-semibold text-main">
-                {currentValue.toLocaleString()}
-              </span>
+              <span className="font-semibold text-main">{currentValue.toLocaleString()}</span>
               <span className="text-sub">
                 / {habit.target_value.toLocaleString()} {habit.target_unit}
                 {isDont ? ' limit' : ''}
@@ -393,8 +391,8 @@ export function MinimalHabitItem({
                   ? 'var(--destructive)'
                   : 'var(--positive)'
                 : isCompleted
-                ? 'var(--positive)'
-                : 'var(--accent)'
+                  ? 'var(--positive)'
+                  : 'var(--accent)'
             }
           />
         </div>

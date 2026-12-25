@@ -36,10 +36,7 @@ function getCellBackground(level: number): string {
 export function MinimalHeatmap({ habits, logs }: MinimalHeatmapProps) {
   const activeHabits = useMemo(() => habits.filter((h) => !h.archived), [habits]);
 
-  const overallHeatmapData = useMemo(
-    () => generateHeatmapData(habits, logs, 364),
-    [habits, logs]
-  );
+  const overallHeatmapData = useMemo(() => generateHeatmapData(habits, logs, 364), [habits, logs]);
 
   const overallWeeks = useMemo(() => {
     const cols: (typeof overallHeatmapData)[] = [];
@@ -112,7 +109,8 @@ export function MinimalHeatmap({ habits, logs }: MinimalHeatmapProps) {
               Consistency heatmap
             </h2>
             <p className="text-xs sm:text-sm text-sub mt-1 font-mono tabular-nums">
-              {totalCheckins.toLocaleString()} completions across {activeDays.toLocaleString()} active {activeDays === 1 ? 'day' : 'days'} (past 52 weeks)
+              {totalCheckins.toLocaleString()} completions across {activeDays.toLocaleString()}{' '}
+              active {activeDays === 1 ? 'day' : 'days'} (past 52 weeks)
             </p>
           </div>
 
@@ -136,11 +134,10 @@ export function MinimalHeatmap({ habits, logs }: MinimalHeatmapProps) {
 
         {activeHabits.length === 0 ? (
           <div className="py-12 px-4 text-center max-w-md mx-auto">
-            <h3 className="font-serif text-xl font-medium text-main">
-              No habits to plot yet
-            </h3>
+            <h3 className="font-serif text-xl font-medium text-main">No habits to plot yet</h3>
             <p className="text-sm text-sub mt-2 leading-relaxed">
-              Your 52-week consistency grid fills in as you log habits. Add a habit from the Today view to begin recording daily history.
+              Your 52-week consistency grid fills in as you log habits. Add a habit from the Today
+              view to begin recording daily history.
             </p>
           </div>
         ) : (
@@ -155,8 +152,7 @@ export function MinimalHeatmap({ habits, logs }: MinimalHeatmapProps) {
                   <div key={wIdx} className="flex flex-col gap-1">
                     {week.map((day) => {
                       const isSelected =
-                        activeDetail?.scopeLabel === 'All habits' &&
-                        activeDetail.date === day.date;
+                        activeDetail?.scopeLabel === 'All habits' && activeDetail.date === day.date;
                       const ariaText =
                         day.total === 0
                           ? `${formatDisplayDate(day.date)}: No habits due`
@@ -212,9 +208,7 @@ export function MinimalHeatmap({ habits, logs }: MinimalHeatmapProps) {
                     <span className="font-serif text-base font-medium text-main">
                       {formatDisplayDate(activeDetail.date)}
                     </span>
-                    <span className="text-xs text-muted">
-                      {activeDetail.scopeLabel}
-                    </span>
+                    <span className="text-xs text-muted">{activeDetail.scopeLabel}</span>
                     <span className="font-mono text-xs tabular-nums text-positive font-medium">
                       {activeDetail.total === 0
                         ? 'No habits due'
@@ -225,8 +219,8 @@ export function MinimalHeatmap({ habits, logs }: MinimalHeatmapProps) {
                     {activeDetail.completedHabits.length > 0
                       ? activeDetail.completedHabits.join(', ')
                       : activeDetail.total === 0
-                      ? 'Nothing scheduled on this date.'
-                      : 'No completions recorded.'}
+                        ? 'Nothing scheduled on this date.'
+                        : 'No completions recorded.'}
                   </div>
                 </>
               ) : (
@@ -274,9 +268,7 @@ export function MinimalHeatmap({ habits, logs }: MinimalHeatmapProps) {
                       >
                         <IconComp className="w-3.5 h-3.5" />
                       </span>
-                      <span className="text-sm font-medium text-main truncate">
-                        {habit.title}
-                      </span>
+                      <span className="text-sm font-medium text-main truncate">{habit.title}</span>
                       <span className="text-xs text-muted px-2 py-0.5 rounded-[4px] bg-subtle flex-shrink-0">
                         {habit.category}
                       </span>
@@ -290,9 +282,7 @@ export function MinimalHeatmap({ habits, logs }: MinimalHeatmapProps) {
                       <span className="text-positive font-medium">
                         {stats.completionRate30Days}% (30d)
                       </span>
-                      <span className="text-muted">
-                        {stats.totalCompletions} logged
-                      </span>
+                      <span className="text-muted">{stats.totalCompletions} logged</span>
                     </div>
                   </div>
 
@@ -312,8 +302,8 @@ export function MinimalHeatmap({ habits, logs }: MinimalHeatmapProps) {
                               day.total === 0
                                 ? `${habit.title}, ${formatDisplayDate(day.date)}: Not scheduled`
                                 : day.count > 0
-                                ? `${habit.title}, ${formatDisplayDate(day.date)}: Completed`
-                                : `${habit.title}, ${formatDisplayDate(day.date)}: Not completed`;
+                                  ? `${habit.title}, ${formatDisplayDate(day.date)}: Completed`
+                                  : `${habit.title}, ${formatDisplayDate(day.date)}: Not completed`;
 
                             return (
                               <button

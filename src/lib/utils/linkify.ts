@@ -1,6 +1,5 @@
 export type TextSegment =
-  | { type: 'text'; value: string }
-  | { type: 'link'; value: string; href: string };
+  { type: 'text'; value: string } | { type: 'link'; value: string; href: string };
 
 const URL_TOKEN_RE = /(https?:\/\/[^\s<>]+|(?<![\w@/.])www\.[^\s<>]+)/gi;
 const TRAILING_PUNCT_RE = /[.,;:!?]$/;

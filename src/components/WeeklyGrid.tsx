@@ -67,9 +67,7 @@ export function WeeklyGrid({
             >
               <IconComponent className="w-3.5 h-3.5" />
             </span>
-            <span className="text-sm font-sans font-medium text-main truncate">
-              {habit.title}
-            </span>
+            <span className="text-sm font-sans font-medium text-main truncate">{habit.title}</span>
           </div>
         </th>
 
@@ -82,10 +80,7 @@ export function WeeklyGrid({
 
           if (!isDue) {
             return (
-              <td
-                key={dStr}
-                className={`py-2 px-1 text-center align-middle ${todayCellClass}`}
-              >
+              <td key={dStr} className={`py-2 px-1 text-center align-middle ${todayCellClass}`}>
                 <span
                   className="inline-flex w-11 h-11 items-center justify-center text-muted text-xs select-none"
                   title="Not scheduled"
@@ -108,10 +103,7 @@ export function WeeklyGrid({
           if (isDont) {
             const isSlippedUp = !isCompleted;
             return (
-              <td
-                key={dStr}
-                className={`py-2 px-1 text-center align-middle ${todayCellClass}`}
-              >
+              <td key={dStr} className={`py-2 px-1 text-center align-middle ${todayCellClass}`}>
                 <button
                   type="button"
                   onClick={toggleDay}
@@ -121,7 +113,9 @@ export function WeeklyGrid({
                       ? `${habit.title} on ${dayLabel}: slipped. Mark as clean`
                       : `${habit.title} on ${dayLabel}: clean. Mark as slipped`
                   }
-                  title={isSlippedUp ? 'Slipped. Click to mark clean' : 'Clean. Click if you slipped'}
+                  title={
+                    isSlippedUp ? 'Slipped. Click to mark clean' : 'Clean. Click if you slipped'
+                  }
                   className={`w-11 h-11 min-w-[44px] min-h-[44px] rounded-[8px] inline-flex items-center justify-center transition-[background-color,border-color,color,transform] duration-150 active:scale-95 touch-manipulation border ${
                     isSlippedUp
                       ? 'bg-destructive text-[var(--destructive-fg)] border-[var(--destructive)]'
@@ -139,10 +133,7 @@ export function WeeklyGrid({
           }
 
           return (
-            <td
-              key={dStr}
-              className={`py-2 px-1 text-center align-middle ${todayCellClass}`}
-            >
+            <td key={dStr} className={`py-2 px-1 text-center align-middle ${todayCellClass}`}>
               <button
                 type="button"
                 onClick={toggleDay}
@@ -226,104 +217,103 @@ export function WeeklyGrid({
 
         {activeHabits.length === 0 ? (
           <div className="py-12 px-4 text-center max-w-md mx-auto">
-            <h3 className="font-serif text-xl font-medium text-main">
-              No active habits yet
-            </h3>
+            <h3 className="font-serif text-xl font-medium text-main">No active habits yet</h3>
             <p className="text-sm text-sub mt-2 leading-relaxed">
-              This grid shows Monday through Sunday check-ins once you have active habits. Add a habit from the Today view to start tracking your week.
+              This grid shows Monday through Sunday check-ins once you have active habits. Add a
+              habit from the Today view to start tracking your week.
             </p>
           </div>
         ) : (
           <>
             <div className="overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0 mt-2">
-            <table className="w-full text-left border-collapse min-w-[540px]">
-              <thead>
-                <tr className="border-b border-main">
-                  <th
-                    scope="col"
-                    className="py-3 pr-3 pl-1 text-xs font-medium text-muted sticky left-0 bg-card z-10 border-r border-subtle align-bottom"
-                  >
-                    Habit
-                  </th>
-                  {weekDays.map((dStr) => {
-                    const isToday = dStr === todayStr;
-                    const isSelected = dStr === selectedDate;
-                    const dayNum = formatShortDate(dStr).split(' ')[1];
-                    const fullLabel = `${formatDayName(dStr)} ${formatShortDate(dStr)}${isToday ? ' (Today)' : ''}`;
+              <table className="w-full text-left border-collapse min-w-[540px]">
+                <thead>
+                  <tr className="border-b border-main">
+                    <th
+                      scope="col"
+                      className="py-3 pr-3 pl-1 text-xs font-medium text-muted sticky left-0 bg-card z-10 border-r border-subtle align-bottom"
+                    >
+                      Habit
+                    </th>
+                    {weekDays.map((dStr) => {
+                      const isToday = dStr === todayStr;
+                      const isSelected = dStr === selectedDate;
+                      const dayNum = formatShortDate(dStr).split(' ')[1];
+                      const fullLabel = `${formatDayName(dStr)} ${formatShortDate(dStr)}${isToday ? ' (Today)' : ''}`;
 
-                    return (
-                      <th
-                        key={dStr}
-                        scope="col"
-                        className={`p-1 text-center align-bottom ${
-                          isToday
-                            ? 'border-t-2 border-t-[var(--accent)] bg-[var(--accent-soft)]'
-                            : 'border-t-2 border-t-transparent'
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => onSelectDate(dStr)}
-                          aria-pressed={isSelected}
-                          aria-label={`Select ${fullLabel}`}
-                          className={`w-full min-h-[44px] px-1.5 py-1.5 rounded-[6px] flex flex-col items-center justify-center gap-0.5 transition-colors touch-manipulation ${
+                      return (
+                        <th
+                          key={dStr}
+                          scope="col"
+                          className={`p-1 text-center align-bottom ${
                             isToday
-                              ? 'text-accent'
-                              : isSelected
-                              ? 'bg-subtle text-main'
-                              : 'text-sub hover:bg-subtle/60 hover:text-main'
+                              ? 'border-t-2 border-t-[var(--accent)] bg-[var(--accent-soft)]'
+                              : 'border-t-2 border-t-transparent'
                           }`}
                         >
-                          <span className="text-[11px] font-medium leading-none">
-                            {formatDayName(dStr)}
-                          </span>
-                          <span className="text-xs font-mono tabular-nums font-medium leading-none">
-                            {dayNum}
-                          </span>
-                          {isToday && (
-                            <span className="text-[10px] font-medium leading-none text-accent mt-0.5">
-                              Today
+                          <button
+                            type="button"
+                            onClick={() => onSelectDate(dStr)}
+                            aria-pressed={isSelected}
+                            aria-label={`Select ${fullLabel}`}
+                            className={`w-full min-h-[44px] px-1.5 py-1.5 rounded-[6px] flex flex-col items-center justify-center gap-0.5 transition-colors touch-manipulation ${
+                              isToday
+                                ? 'text-accent'
+                                : isSelected
+                                  ? 'bg-subtle text-main'
+                                  : 'text-sub hover:bg-subtle/60 hover:text-main'
+                            }`}
+                          >
+                            <span className="text-[11px] font-medium leading-none">
+                              {formatDayName(dStr)}
                             </span>
-                          )}
-                        </button>
+                            <span className="text-xs font-mono tabular-nums font-medium leading-none">
+                              {dayNum}
+                            </span>
+                            {isToday && (
+                              <span className="text-[10px] font-medium leading-none text-accent mt-0.5">
+                                Today
+                              </span>
+                            )}
+                          </button>
+                        </th>
+                      );
+                    })}
+                  </tr>
+                </thead>
+
+                <tbody className="divide-y divide-subtle">
+                  {doHabits.length > 0 && dontHabits.length > 0 && (
+                    <tr className="bg-card">
+                      <th
+                        scope="colgroup"
+                        colSpan={weekDays.length + 1}
+                        className="pt-4 pb-1.5 pl-1 text-left text-xs font-medium text-muted"
+                      >
+                        Daily habits ({doHabits.length})
                       </th>
-                    );
-                  })}
-                </tr>
-              </thead>
+                    </tr>
+                  )}
+                  {doHabits.map(renderHabitRow)}
 
-              <tbody className="divide-y divide-subtle">
-                {doHabits.length > 0 && dontHabits.length > 0 && (
-                  <tr className="bg-card">
-                    <th
-                      scope="colgroup"
-                      colSpan={weekDays.length + 1}
-                      className="pt-4 pb-1.5 pl-1 text-left text-xs font-medium text-muted"
-                    >
-                      Daily habits ({doHabits.length})
-                    </th>
-                  </tr>
-                )}
-                {doHabits.map(renderHabitRow)}
-
-                {dontHabits.length > 0 && (
-                  <tr className="bg-card">
-                    <th
-                      scope="colgroup"
-                      colSpan={weekDays.length + 1}
-                      className="pt-5 pb-1.5 pl-1 text-left text-xs font-medium text-destructive"
-                    >
-                      Habits to break ({dontHabits.length})
-                    </th>
-                  </tr>
-                )}
-                {dontHabits.map(renderHabitRow)}
-              </tbody>
-            </table>
-          </div>
-          <p className="mt-3 text-xs text-muted">
-            Scheduled days shown from each habit&apos;s start date.
-          </p>
+                  {dontHabits.length > 0 && (
+                    <tr className="bg-card">
+                      <th
+                        scope="colgroup"
+                        colSpan={weekDays.length + 1}
+                        className="pt-5 pb-1.5 pl-1 text-left text-xs font-medium text-destructive"
+                      >
+                        Habits to break ({dontHabits.length})
+                      </th>
+                    </tr>
+                  )}
+                  {dontHabits.map(renderHabitRow)}
+                </tbody>
+              </table>
+            </div>
+            <p className="mt-3 text-xs text-muted">
+              Scheduled days shown from each habit&apos;s start date.
+            </p>
           </>
         )}
       </div>

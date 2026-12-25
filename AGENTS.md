@@ -7,3 +7,36 @@ This version has breaking changes — APIs, conventions, and file structure may 
 This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
 
 <!-- END:nextjs-agent-rules -->
+
+## Local Checks and Pre-Commit Hooks
+
+This repository uses [Lefthook](https://github.com/evilmartians/lefthook), ESLint, and Prettier to enforce code quality and formatting before commit and in CI.
+
+### Install Git Hooks
+
+```bash
+npm ci
+npx lefthook install
+```
+
+### Run Pre-Commit Hooks
+
+```bash
+npx lefthook run pre-commit
+```
+
+### Lint, Format, and Test Commands (CI Parity)
+
+Run these commands from the repository root before opening a pull request:
+
+```bash
+npm run lint
+npm run format:check
+npm test
+```
+
+To auto-format files locally:
+
+```bash
+npm run format
+```

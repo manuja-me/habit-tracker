@@ -55,7 +55,7 @@ function AbsenceCatchUpModalDialog({
   const handleToggleDontSlip = (habitId: string, dateStr: string) => {
     const key = `${habitId}_${dateStr}`;
     // Quit habits default to clean (completed: true). Toggling marks a slip (false).
-    const currentCompleted = pendingCompletions[key] ?? (logs[key]?.completed ?? true);
+    const currentCompleted = pendingCompletions[key] ?? logs[key]?.completed ?? true;
     setPendingCompletions((prev) => ({
       ...prev,
       [key]: !currentCompleted,
@@ -96,8 +96,7 @@ function AbsenceCatchUpModalDialog({
     onClose();
   };
 
-  const hasContent =
-    (dontHabits.length > 0 || doHabits.length > 0) && missedDates.length > 0;
+  const hasContent = (dontHabits.length > 0 || doHabits.length > 0) && missedDates.length > 0;
 
   return (
     <ModalShell
@@ -151,7 +150,7 @@ function AbsenceCatchUpModalDialog({
                     <div className="flex flex-wrap items-center gap-1.5">
                       {missedDates.map((dStr) => {
                         const key = `${habit.id}_${dStr}`;
-                        const isCompleted = pendingCompletions[key] ?? (logs[key]?.completed ?? true);
+                        const isCompleted = pendingCompletions[key] ?? logs[key]?.completed ?? true;
                         const isSlipped = !isCompleted;
                         const shortLabel = formatShortDate(dStr);
                         const dayNumber = shortLabel.split(' ')[1] || shortLabel;
@@ -174,7 +173,10 @@ function AbsenceCatchUpModalDialog({
                             {isSlipped ? (
                               <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
                             ) : (
-                              <ShieldCheck className="h-3.5 w-3.5 text-positive" aria-hidden="true" />
+                              <ShieldCheck
+                                className="h-3.5 w-3.5 text-positive"
+                                aria-hidden="true"
+                              />
                             )}
                             <span>{dayNumber}</span>
                           </button>
@@ -232,7 +234,9 @@ function AbsenceCatchUpModalDialog({
                                 : 'border-main bg-card text-sub hover:border-strong hover:text-main'
                             }`}
                           >
-                            {isDone ? <Check className="h-3.5 w-3.5 stroke-[2.5]" aria-hidden="true" /> : null}
+                            {isDone ? (
+                              <Check className="h-3.5 w-3.5 stroke-[2.5]" aria-hidden="true" />
+                            ) : null}
                             <span>{dayNumber}</span>
                           </button>
                         );

@@ -43,12 +43,17 @@ export function useAppShortcuts({
     if (!isUnlocked) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (hasOpenModal || e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (hasOpenModal || e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey)
+        return;
       const target = e.target;
-      if (target instanceof Element && (
-        target.closest('input, textarea, select, [role="combobox"], [role="listbox"], [contenteditable]:not([contenteditable="false"])') ||
-        (e.key === ' ' && target.closest('button, a[href], [role="button"]'))
-      )) return;
+      if (
+        target instanceof Element &&
+        (target.closest(
+          'input, textarea, select, [role="combobox"], [role="listbox"], [contenteditable]:not([contenteditable="false"])'
+        ) ||
+          (e.key === ' ' && target.closest('button, a[href], [role="button"]')))
+      )
+        return;
       if (document.querySelector('[aria-modal="true"]')) return;
 
       const key = e.key.toLowerCase();
@@ -56,7 +61,9 @@ export function useAppShortcuts({
       if (habit && (key === 'j' || key === 'arrowdown' || key === 'k' || key === 'arrowup')) {
         e.preventDefault();
         const delta = key === 'j' || key === 'arrowdown' ? 1 : -1;
-        setFocusedIndex(Math.max(0, Math.min(displayedDailyHabits.length - 1, safeFocusedIndex + delta)));
+        setFocusedIndex(
+          Math.max(0, Math.min(displayedDailyHabits.length - 1, safeFocusedIndex + delta))
+        );
       } else if (habit && (key === ' ' || key === 'x')) {
         e.preventDefault();
         const next = getToggledLog(habit, logs[`${habit.id}_${selectedDate}`]);

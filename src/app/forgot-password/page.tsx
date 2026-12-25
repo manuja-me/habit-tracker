@@ -81,14 +81,8 @@ export default function ForgotPasswordPage() {
             />
           </div>
 
-          <button
-            type="submit"
-            disabled={isSubmitting}
-            className="btn-primary w-full min-h-[44px]"
-          >
-            {isSubmitting && (
-              <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-            )}
+          <button type="submit" disabled={isSubmitting} className="btn-primary w-full min-h-[44px]">
+            {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
             <span>{isSubmitting ? 'Sending link...' : 'Send reset link'}</span>
           </button>
         </form>

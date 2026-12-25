@@ -1,11 +1,5 @@
-export type HabitCategory = 
-  | 'productivity' 
-  | 'health' 
-  | 'fitness' 
-  | 'mindfulness' 
-  | 'learning' 
-  | 'finance' 
-  | 'lifestyle';
+export type HabitCategory =
+  'productivity' | 'health' | 'fitness' | 'mindfulness' | 'learning' | 'finance' | 'lifestyle';
 
 export type HabitFrequency = 'daily' | 'weekdays' | 'weekends' | 'custom';
 
