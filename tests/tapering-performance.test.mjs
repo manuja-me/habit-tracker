@@ -504,6 +504,9 @@ test('DailyHabitsList: moving focusedIndex triggers zero tapering scans and only
       }
       return hookStates[idx];
     },
+    useEffect() {
+      hookIdx++;
+    },
     useState(initialValue) {
       const idx = hookIdx++;
       if (!hookStates[idx]) {
