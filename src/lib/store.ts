@@ -16,9 +16,11 @@ import {
   LAST_USER_KEY,
   getHabitsStorageKey,
   getLogsStorageKey,
+  getLogsSyncCursorStorageKey,
   getDayNotesStorageKey,
   getDayNotesMetaStorageKey,
   persistLocalData,
+  persistHabitsOnly,
   persistDayNotes,
   pruneExpiredDayNotes,
   loadLocalData,
@@ -60,6 +62,8 @@ let globalIsSyncing = false;
 let globalSyncError: string | null = null;
 let isStorageLoaded = false;
 let isInitialSyncDone = false;
+let globalLogsSyncCursor: string | null = null;
+let hasHydratedLogs = false;
 let sessionGeneration = 0;
 let listeners: Array<() => void> = [];
 
@@ -256,6 +260,31 @@ function broadcastLocalUpdate() {
   }
 }
 
+function areHabitLogsEqual(a: HabitLog, b: HabitLog): boolean {
+  return (
+    a.id === b.id &&
+    a.habit_id === b.habit_id &&
+    a.date === b.date &&
+    a.completed === b.completed &&
+    a.value === b.value &&
+    a.created_at === b.created_at &&
+    a.updated_at === b.updated_at
+  );
+}
+
+function getLogsCutoffDateString(now: Date = new Date()): string {
+  const cutoffDate = new Date(now);
+  cutoffDate.setDate(cutoffDate.getDate() - 370);
+  return cutoffDate.toISOString().split('T')[0];
+}
+
+function persistLogsSyncCursor(userId: string, cursor: string) {
+  if (typeof window === 'undefined' || !userId || !cursor) return;
+  try {
+    localStorage.setItem(getLogsSyncCursorStorageKey(userId), cursor);
+  } catch {}
+}
+
 export function clearLocalUserData() {
   const prevUserId = globalCurrentUser?.id;
   const shouldPurgeVaultCache = Boolean(
@@ -273,6 +302,8 @@ export function clearLocalUserData() {
   globalDayNotes = {};
   globalCurrentUser = null;
   globalLastAccountActiveAt = null;
+  globalLogsSyncCursor = null;
+  hasHydratedLogs = false;
   lastLocalMutationTime = 0;
   pendingWrites.clear();
   isStorageLoaded = false;
@@ -284,6 +315,7 @@ export function clearLocalUserData() {
         const keysToPurge = [
           getHabitsStorageKey(prevUserId),
           getLogsStorageKey(prevUserId),
+          getLogsSyncCursorStorageKey(prevUserId),
           getDayNotesStorageKey(prevUserId),
           getDayNotesMetaStorageKey(prevUserId),
           `zenith_projects_v1_${prevUserId}`,
@@ -325,6 +357,20 @@ export function loadLocalDataFromStorage(userId?: string): {
   globalHabits = habits;
   globalLogs = logs;
   globalDayNotes = dayNotes;
+  try {
+    const hasStoredLogs = localStorage.getItem(getLogsStorageKey(uid)) !== null;
+    const storedCursor = localStorage.getItem(getLogsSyncCursorStorageKey(uid));
+    if (hasStoredLogs && storedCursor) {
+      globalLogsSyncCursor = storedCursor;
+      hasHydratedLogs = true;
+    } else {
+      globalLogsSyncCursor = null;
+      hasHydratedLogs = false;
+    }
+  } catch {
+    globalLogsSyncCursor = null;
+    hasHydratedLogs = false;
+  }
   isStorageLoaded = true;
   rehydratePendingWrites(uid);
   updateStoreSnapshot();
@@ -350,7 +396,10 @@ async function executeCloudSync(isBackground = false): Promise<void> {
       if (pendingWrites.size && !(await flushPendingWrites())) return;
       if (generation !== sessionGeneration) return;
       const revision = localRevision;
-      const res = await getHabitsAndLogsAction(user.id);
+      const logsSince = hasHydratedLogs && globalLogsSyncCursor ? globalLogsSyncCursor : undefined;
+      const res = logsSince
+        ? await getHabitsAndLogsAction(user.id, { logsSince })
+        : await getHabitsAndLogsAction(user.id);
       if (
         generation !== sessionGeneration ||
         !isUnlocked() ||
@@ -379,17 +428,78 @@ async function executeCloudSync(isBackground = false): Promise<void> {
       const serverLogs = res.logs || {};
       const serverNotes = pruneExpiredDayNotes(res.dayNotes || {}).dayNotes;
       const initializedKey = `${INITIALIZED_KEY}_${user.id}`;
-      localStorage.setItem(initializedKey, 'true');
+      try {
+        if (localStorage.getItem(initializedKey) !== 'true') {
+          localStorage.setItem(initializedKey, 'true');
+        }
+      } catch {}
 
       const habitsChanged = JSON.stringify(serverHabits) !== JSON.stringify(globalHabits);
-      const logsChanged = JSON.stringify(serverLogs) !== JSON.stringify(globalLogs);
       const notesChanged = JSON.stringify(serverNotes) !== JSON.stringify(globalDayNotes);
       if (notesChanged) globalDayNotes = persistDayNotes(serverNotes, user.id);
-      if (habitsChanged || logsChanged) {
-        globalHabits = serverHabits;
-        globalLogs = serverLogs;
-        persistLocalData(globalHabits, globalLogs, user.id);
+
+      let logsChanged = false;
+      let nextLogs = globalLogs;
+
+      if (res.logsMode === 'delta') {
+        const activeHabitIds = new Set(serverHabits.filter((h) => !h.archived).map((h) => h.id));
+        const cutoffDateStr = getLogsCutoffDateString();
+        const ensureCloned = () => {
+          if (nextLogs === globalLogs) {
+            nextLogs = { ...globalLogs };
+          }
+        };
+
+        for (const [key, existingLog] of Object.entries(globalLogs)) {
+          if (!activeHabitIds.has(existingLog.habit_id) || existingLog.date < cutoffDateStr) {
+            ensureCloned();
+            delete nextLogs[key];
+            logsChanged = true;
+          }
+        }
+
+        for (const incomingLog of Object.values(serverLogs)) {
+          if (!activeHabitIds.has(incomingLog.habit_id) || incomingLog.date < cutoffDateStr) {
+            continue;
+          }
+          const key = `${incomingLog.habit_id}_${incomingLog.date}`;
+          const existingLog = nextLogs[key];
+          if (!existingLog || !areHabitLogsEqual(existingLog, incomingLog)) {
+            ensureCloned();
+            nextLogs[key] = incomingLog;
+            logsChanged = true;
+          }
+        }
+      } else {
+        logsChanged = JSON.stringify(serverLogs) !== JSON.stringify(globalLogs);
+        if (logsChanged) {
+          nextLogs = serverLogs;
+        }
       }
+
+      hasHydratedLogs = true;
+
+      if (habitsChanged) {
+        globalHabits = serverHabits;
+      }
+      if (logsChanged) {
+        globalLogs = nextLogs;
+      }
+
+      if (logsChanged) {
+        persistLocalData(globalHabits, globalLogs, user.id);
+      } else if (habitsChanged) {
+        persistHabitsOnly(globalHabits, user.id);
+      }
+
+      if (typeof res.logsCursor === 'string' && res.logsCursor) {
+        const hadCursor = Boolean(globalLogsSyncCursor);
+        globalLogsSyncCursor = res.logsCursor;
+        if (res.logsMode !== 'delta' || logsChanged || !hadCursor) {
+          persistLogsSyncCursor(user.id, res.logsCursor);
+        }
+      }
+
       if (habitsChanged || logsChanged || notesChanged) broadcastLocalUpdate();
     } catch (err: unknown) {
       if (generation !== sessionGeneration) return;

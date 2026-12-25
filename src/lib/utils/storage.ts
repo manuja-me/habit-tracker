@@ -3,6 +3,7 @@ import { isPlannerNoteExpired } from './date';
 
 export const HABITS_STORAGE_KEY = 'zenith_habits_v1';
 export const LOGS_STORAGE_KEY = 'zenith_logs_v1';
+export const LOGS_SYNC_CURSOR_STORAGE_KEY = 'zenith_logs_sync_cursor_v1';
 export const DAY_NOTES_STORAGE_KEY = 'zenith_day_notes_v1';
 export const DAY_NOTES_META_STORAGE_KEY = 'zenith_day_notes_meta_v1';
 export const INITIALIZED_KEY = 'zenith_initialized_v1';
@@ -30,6 +31,10 @@ export function getHabitsStorageKey(userId?: string): string {
 
 export function getLogsStorageKey(userId?: string): string {
   return userId ? `zenith_logs_${userId}` : LOGS_STORAGE_KEY;
+}
+
+export function getLogsSyncCursorStorageKey(userId?: string): string {
+  return userId ? `zenith_logs_sync_cursor_${userId}` : LOGS_SYNC_CURSOR_STORAGE_KEY;
 }
 
 export function getDayNotesStorageKey(userId?: string): string {
@@ -82,6 +87,16 @@ export function persistLocalData(
     localStorage.setItem(getLogsStorageKey(userId), JSON.stringify(logs));
   } catch (e) {
     console.error('Failed to save to localStorage', e);
+  }
+}
+
+export function persistHabitsOnly(habits: Habit[], userId?: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (userId) localStorage.setItem(LAST_USER_KEY, userId);
+    localStorage.setItem(getHabitsStorageKey(userId), JSON.stringify(habits));
+  } catch (e) {
+    console.error('Failed to save habits to localStorage', e);
   }
 }
 

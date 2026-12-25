@@ -21,6 +21,7 @@ import {
   isPlannerNoteExpired,
 } from '../utils/date';
 import { parseHabitDescription, serializeHabitDescription } from '../utils/habit-serialization';
+import { fetchActiveHabitLogs, type DbLogRecord, type LogsSyncMode } from './log-sync';
 
 interface DbHabitRecord {
   id: string;
@@ -42,16 +43,6 @@ interface DbHabitRecord {
   updated_at?: string | null;
 }
 
-interface DbLogRecord {
-  id: string;
-  habit_id: string;
-  date: string;
-  completed: boolean;
-  value: number;
-  created_at: string;
-  updated_at: string;
-}
-
 interface DbDayNoteRecord {
   date: string;
   content: string;
@@ -68,24 +59,6 @@ interface DbProjectRecord {
   tasks: ProjectTask[];
   sort_order: number;
   created_at: string;
-}
-
-type LogPage = {
-  data: DbLogRecord[] | null;
-  count: number | null;
-  error: { code: string; message: string } | null;
-};
-
-async function readLogs(readPage: (start: number, end: number) => PromiseLike<LogPage>) {
-  const rows: DbLogRecord[] = [];
-  const pageSize = 500;
-  for (;;) {
-    const page = await readPage(rows.length, rows.length + pageSize - 1);
-    if (page.error) return { data: null, error: page.error };
-    if (!page.data?.length) return { data: rows, error: null };
-    rows.push(...page.data);
-    if (page.count !== null && rows.length >= page.count) return { data: rows, error: null };
-  }
 }
 
 async function purgeExpiredDayNotes(
@@ -158,11 +131,16 @@ export interface ActionUserSummary {
   provider: string;
 }
 
-export async function getHabitsAndLogsAction(expectedUserId?: string): Promise<{
+export async function getHabitsAndLogsAction(
+  expectedUserId?: string,
+  options?: { logsSince?: string }
+): Promise<{
   success: boolean;
   isConfigured: boolean;
   habits?: Habit[];
   logs?: Record<string, HabitLog>;
+  logsMode?: LogsSyncMode;
+  logsCursor?: string | null;
   dayNotes?: Record<string, string>;
   lastActiveAt?: string | null;
   error?: string;
@@ -193,18 +171,13 @@ export async function getHabitsAndLogsAction(expectedUserId?: string): Promise<{
         .eq('user_id', user.id)
         .eq('archived', false)
         .order('sort_order', { ascending: true }),
-      readLogs((start, end) =>
-        supabase
-          .from('habit_logs')
-          .select('id, habit_id, date, completed, value, created_at, updated_at', {
-            count: 'exact',
-          })
-          .eq('user_id', user.id)
-          .gte('date', cutoffDateStr)
-          .order('date', { ascending: false })
-          .order('id')
-          .range(start, end)
-      ),
+      fetchActiveHabitLogs({
+        supabase,
+        userId: user.id,
+        cutoffDateStr,
+        logsSince: options?.logsSince,
+        now,
+      }),
       supabase
         .from('day_notes')
         .select('date, content, created_at, updated_at')
@@ -302,6 +275,8 @@ export async function getHabitsAndLogsAction(expectedUserId?: string): Promise<{
       isConfigured: true,
       habits: formattedHabits,
       logs: mappedLogs,
+      logsMode: logsRes.logsMode,
+      logsCursor: logsRes.logsCursor,
       dayNotes: dayNotesMap,
       lastActiveAt: latestMs > 0 ? new Date(latestMs).toISOString() : null,
       user: userSummary,
