@@ -1,9 +1,8 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Plus } from 'lucide-react';
 import { Habit, HabitLog, HabitLogStatus } from '../lib/types';
-import { MoveDirection, reorderHabitInSection } from '../lib/utils/habit-reorder';
 import { calculateHabitStats } from '../lib/utils/streaks';
 import { calculateWeaningStatusMap } from '../lib/utils/tapering';
 import { getHabitCategoryLabel, HABIT_CATEGORIES, isHabitCategory } from '../lib/utils/categories';
@@ -72,13 +71,6 @@ export function DailyHabitsList({
   onOpenAddModal,
 }: DailyHabitsListProps) {
   const draggedHabitIdRef = useRef<string | null>(null);
-  const [liveAnnouncement, setLiveAnnouncement] = useState('');
-  const [pendingFocus, setPendingFocus] = useState<{
-    habitId: string;
-    direction: MoveDirection;
-    nonce: number;
-  } | null>(null);
-  const listContainerRef = useRef<HTMLDivElement>(null);
   const toggleButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const lastHandledFocusRequestIdRef = useRef<number>(0);
 
@@ -99,70 +91,6 @@ export function DailyHabitsList({
     if (!targetHabit) return;
     toggleButtonRefs.current.get(targetHabit.id)?.focus();
   }, [focusRequestId, displayedDailyHabits, safeFocusedIndex]);
-
-  useEffect(() => {
-    if (!pendingFocus) return;
-
-    const container = listContainerRef.current;
-    if (!container) return;
-
-    const buttons = Array.from(
-      container.querySelectorAll<HTMLButtonElement>('button[data-reorder-habit-id]')
-    );
-    const findButton = (direction: MoveDirection) =>
-      buttons.find(
-        (btn) =>
-          btn.dataset.reorderHabitId === pendingFocus.habitId &&
-          btn.dataset.reorderDirection === direction
-      );
-
-    const preferred = findButton(pendingFocus.direction);
-    if (preferred && !preferred.disabled) {
-      preferred.focus();
-      return;
-    }
-
-    const fallbackDirection: MoveDirection = pendingFocus.direction === 'up' ? 'down' : 'up';
-    const fallback = findButton(fallbackDirection);
-    if (fallback && !fallback.disabled) {
-      fallback.focus();
-    }
-  }, [pendingFocus]);
-
-  const handleMoveHabit = useCallback(
-    (habit: Habit, direction: MoveDirection) => {
-      const isQuit = habit.nature === 'dont';
-      const sectionHabits = isQuit ? dontHabits : doHabits;
-      const sectionHeading = isQuit ? 'Quit' : 'Build';
-      const result = reorderHabitInSection(habits, sectionHabits, habit.id, direction);
-      if (!result.moved) return;
-
-      setPendingFocus((prev) => ({
-        habitId: habit.id,
-        direction,
-        nonce: (prev?.nonce ?? 0) + 1,
-      }));
-      setLiveAnnouncement(
-        `Moved ${habit.title} to position ${result.newSectionIndex + 1} of ${result.sectionTotal} in ${sectionHeading}.`
-      );
-      onReorderHabits(result.habits);
-    },
-    [habits, doHabits, dontHabits, onReorderHabits]
-  );
-
-  const handleMoveUp = useCallback(
-    (habit: Habit) => {
-      handleMoveHabit(habit, 'up');
-    },
-    [handleMoveHabit]
-  );
-
-  const handleMoveDown = useCallback(
-    (habit: Habit) => {
-      handleMoveHabit(habit, 'down');
-    },
-    [handleMoveHabit]
-  );
 
   const weaningStatusMap = useMemo(
     () => calculateWeaningStatusMap(dontHabits, logs),
@@ -284,10 +212,8 @@ export function DailyHabitsList({
         role="list"
         className="divide-y divide-[var(--border-subtle)] border-t border-b border-main bg-card"
       >
-        {sectionHabits.map((habit, sectionIdx) => {
+        {sectionHabits.map((habit) => {
           const globalIdx = habitIndexMap.get(habit.id);
-          const canMoveUp = sectionIdx > 0;
-          const canMoveDown = sectionIdx < sectionHabits.length - 1;
           const replacementHabit =
             habit.nature === 'dont' && habit.replacement_habit_id
               ? (habitsById.get(habit.replacement_habit_id) ?? null)
@@ -310,10 +236,6 @@ export function DailyHabitsList({
               isDraggable={true}
               onRegisterToggleButton={registerToggleButton}
               onFocusRow={handleFocusRow}
-              canMoveUp={canMoveUp}
-              canMoveDown={canMoveDown}
-              onMoveUp={handleMoveUp}
-              onMoveDown={handleMoveDown}
               onToggle={onToggleHabit}
               onEdit={onEditHabit}
               onArchive={onArchiveHabit}
@@ -330,11 +252,7 @@ export function DailyHabitsList({
   );
 
   return (
-    <div ref={listContainerRef} className="xl:col-span-7 space-y-5">
-      <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
-        {liveAnnouncement}
-      </div>
-
+    <div className="xl:col-span-7 space-y-5">
       {/* Filter Controls & Count */}
       <div className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-subtle pb-1">
