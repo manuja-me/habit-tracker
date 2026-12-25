@@ -28,6 +28,8 @@ export interface SettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
   onOpenShortcutsModal?: () => void;
+  enableSingleKeyShortcuts?: boolean;
+  onToggleSingleKeyShortcuts?: (enabled: boolean) => void;
   onOpenShareModal?: () => void;
   onOpenNotificationModal?: () => void;
   onTriggerAbsenceCheck?: () => void;
@@ -57,6 +59,8 @@ function SettingsModalDialog({
   isOpen,
   onClose,
   onOpenShortcutsModal,
+  enableSingleKeyShortcuts = true,
+  onToggleSingleKeyShortcuts,
   onOpenShareModal,
   onOpenNotificationModal,
   onTriggerAbsenceCheck,
@@ -323,7 +327,10 @@ function SettingsModalDialog({
         </section>
 
         {/* Tools & Reminders */}
-        {onOpenNotificationModal || onOpenShareModal || onOpenShortcutsModal ? (
+        {onOpenNotificationModal ||
+        onOpenShareModal ||
+        onOpenShortcutsModal ||
+        onToggleSingleKeyShortcuts ? (
           <section className="space-y-2 border-t border-subtle pt-5">
             <h3 className="text-xs font-medium text-sub">Tools and reminders</h3>
             <div className="divide-y divide-[var(--border-subtle)] rounded-[8px] border border-subtle bg-main/60">
@@ -361,6 +368,51 @@ function SettingsModalDialog({
                 </button>
               ) : null}
 
+              {onToggleSingleKeyShortcuts ? (
+                <div className="flex min-h-[52px] items-center justify-between gap-3 px-3.5 py-2.5">
+                  <div className="min-w-0 flex-1">
+                    <div
+                      id="settings-single-key-shortcuts-label"
+                      className="text-sm font-medium text-main"
+                    >
+                      Enable single-key shortcuts
+                    </div>
+                    <div id="settings-single-key-shortcuts-desc" className="text-xs text-sub">
+                      {enableSingleKeyShortcuts
+                        ? 'Letter, number, and symbol shortcuts are active outside text inputs.'
+                        : 'Single-key shortcuts are turned off. Esc still closes dialogs.'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={enableSingleKeyShortcuts}
+                    aria-labelledby="settings-single-key-shortcuts-label"
+                    aria-describedby="settings-single-key-shortcuts-desc"
+                    onClick={() => onToggleSingleKeyShortcuts(!enableSingleKeyShortcuts)}
+                    className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-end gap-2 rounded-[8px] px-1.5 transition-colors hover:bg-subtle"
+                  >
+                    <span className="text-xs font-medium text-sub">
+                      {enableSingleKeyShortcuts ? 'On' : 'Off'}
+                    </span>
+                    <span
+                      aria-hidden="true"
+                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
+                        enableSingleKeyShortcuts
+                          ? 'border-accent bg-accent'
+                          : 'border-strong bg-subtle'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 rounded-full bg-[var(--bg-card)] shadow-sm transition-transform ${
+                          enableSingleKeyShortcuts ? 'translate-x-5' : 'translate-x-1'
+                        }`}
+                      />
+                    </span>
+                  </button>
+                </div>
+              ) : null}
+
               {onOpenShortcutsModal ? (
                 <button
                   type="button"
@@ -374,11 +426,17 @@ function SettingsModalDialog({
                   <div className="min-w-0 flex-1">
                     <div className="text-sm font-medium text-main">Keyboard shortcuts</div>
                     <div className="text-xs text-sub">
-                      Press{' '}
-                      <kbd className="rounded-[4px] border border-main bg-card px-1.5 py-0.5 font-mono text-[11px] text-main">
-                        ?
-                      </kbd>{' '}
-                      anytime to open
+                      {enableSingleKeyShortcuts ? (
+                        <>
+                          Press{' '}
+                          <kbd className="rounded-[4px] border border-main bg-card px-1.5 py-0.5 font-mono text-[11px] text-main">
+                            ?
+                          </kbd>{' '}
+                          anytime to open · Esc always closes dialogs
+                        </>
+                      ) : (
+                        'Single-key shortcuts are disabled · Esc still closes dialogs'
+                      )}
                     </div>
                   </div>
                 </button>

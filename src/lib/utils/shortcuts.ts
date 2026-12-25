@@ -1,0 +1,230 @@
+import type { Habit, HabitLog } from '../types';
+import type { ActiveTab } from '../../components/ViewTabs';
+import { getTodayDateString } from './date';
+import { getHabitStep, getSteppedLog, getToggledLog } from './habit-input';
+
+export const SINGLE_KEY_SHORTCUTS_STORAGE_KEY = 'zenith_single_key_shortcuts_v1';
+export const HABIT_LIST_CONTAINER_SELECTOR = '[data-habit-list-container="true"]';
+
+const EDITABLE_TARGET_SELECTOR =
+  'input, textarea, select, [role="combobox"], [role="listbox"], [contenteditable]:not([contenteditable="false"])';
+const NATIVE_SPACE_TARGET_SELECTOR = 'button, a[href], [role="button"]';
+
+export function readSingleKeyShortcutsEnabled(storage?: Pick<Storage, 'getItem'> | null): boolean {
+  const resolvedStorage =
+    storage !== undefined ? storage : typeof window !== 'undefined' ? window.localStorage : null;
+  if (!resolvedStorage) return true;
+  try {
+    const raw = resolvedStorage.getItem(SINGLE_KEY_SHORTCUTS_STORAGE_KEY);
+    if (raw === 'false' || raw === '0') return false;
+    if (raw === 'true' || raw === '1') return true;
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+export function writeSingleKeyShortcutsEnabled(
+  enabled: boolean,
+  storage?: Pick<Storage, 'setItem'> | null
+): void {
+  const resolvedStorage =
+    storage !== undefined ? storage : typeof window !== 'undefined' ? window.localStorage : null;
+  if (!resolvedStorage) return;
+  try {
+    resolvedStorage.setItem(SINGLE_KEY_SHORTCUTS_STORAGE_KEY, String(enabled));
+  } catch {
+    // Ignore restricted storage environments (e.g. private browsing / quota errors)
+  }
+}
+
+export interface ShortcutTargetLike {
+  closest: (selector: string) => unknown;
+}
+
+export interface ShortcutKeyEventLike {
+  key: string;
+  defaultPrevented: boolean;
+  isComposing?: boolean;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  altKey: boolean;
+  target: EventTarget | ShortcutTargetLike | null;
+  preventDefault: () => void;
+}
+
+export interface HandleAppShortcutOptions {
+  activeTab: ActiveTab;
+  hasOpenModal: boolean;
+  enableSingleKeyShortcuts: boolean;
+  displayedDailyHabits: Habit[];
+  safeFocusedIndex: number;
+  onNavigateHabit: (nextIndex: number) => void;
+  logs: Record<string, HabitLog>;
+  selectedDate: string;
+  setSelectedDate: (date: string) => void;
+  toggleHabit: (habitId: string, date: string, completed?: boolean, value?: number) => void;
+  onOpenAddModal: () => void;
+  onOpenSettingsModal: () => void;
+  onOpenShortcutsModal: () => void;
+  setActiveTab: (tab: ActiveTab) => void;
+  hasAriaModal?: () => boolean;
+}
+
+function isTargetElement(target: unknown): target is ShortcutTargetLike {
+  return Boolean(
+    target &&
+    typeof target === 'object' &&
+    typeof (target as ShortcutTargetLike).closest === 'function'
+  );
+}
+
+export function handleAppShortcutKeyDown(
+  e: ShortcutKeyEventLike,
+  options: HandleAppShortcutOptions
+): boolean {
+  if (
+    options.hasOpenModal ||
+    e.defaultPrevented ||
+    e.isComposing ||
+    e.ctrlKey ||
+    e.metaKey ||
+    e.altKey
+  ) {
+    return false;
+  }
+
+  const target = e.target;
+  const isElement = isTargetElement(target);
+  if (
+    isElement &&
+    (target.closest(EDITABLE_TARGET_SELECTOR) ||
+      (e.key === ' ' && target.closest(NATIVE_SPACE_TARGET_SELECTOR)))
+  ) {
+    return false;
+  }
+
+  if (options.hasAriaModal?.()) {
+    return false;
+  }
+
+  const key = e.key.toLowerCase();
+  const habit =
+    options.activeTab === 'today'
+      ? options.displayedDailyHabits[options.safeFocusedIndex]
+      : undefined;
+  const isInsideHabitList = isElement && Boolean(target.closest(HABIT_LIST_CONTAINER_SELECTOR));
+
+  // ArrowUp, ArrowDown, and Space are scoped to the habit list container so normal page scrolling works elsewhere
+  if (habit && isInsideHabitList && (key === 'arrowdown' || key === 'arrowup')) {
+    e.preventDefault();
+    const delta = key === 'arrowdown' ? 1 : -1;
+    const nextIndex = Math.max(
+      0,
+      Math.min(options.displayedDailyHabits.length - 1, options.safeFocusedIndex + delta)
+    );
+    options.onNavigateHabit(nextIndex);
+    return true;
+  }
+
+  if (habit && isInsideHabitList && key === ' ') {
+    e.preventDefault();
+    const next = getToggledLog(habit, options.logs[`${habit.id}_${options.selectedDate}`]);
+    options.toggleHabit(habit.id, options.selectedDate, next.completed, next.value);
+    return true;
+  }
+
+  // Gate all unmodified single-character shortcuts behind the user preference (WCAG 2.2 SC 2.1.4)
+  if (!options.enableSingleKeyShortcuts) {
+    return false;
+  }
+
+  if (habit && (key === 'j' || key === 'k')) {
+    e.preventDefault();
+    const delta = key === 'j' ? 1 : -1;
+    const nextIndex = Math.max(
+      0,
+      Math.min(options.displayedDailyHabits.length - 1, options.safeFocusedIndex + delta)
+    );
+    options.onNavigateHabit(nextIndex);
+    return true;
+  }
+
+  if (habit && key === 'x') {
+    e.preventDefault();
+    const next = getToggledLog(habit, options.logs[`${habit.id}_${options.selectedDate}`]);
+    options.toggleHabit(habit.id, options.selectedDate, next.completed, next.value);
+    return true;
+  }
+
+  if (habit?.type === 'number' && ['+', '=', '-', '_'].includes(key)) {
+    e.preventDefault();
+    const step = getHabitStep(habit);
+    const amount = key === '+' || key === '=' ? step : -step;
+    const next = getSteppedLog(habit, options.logs[`${habit.id}_${options.selectedDate}`], amount);
+    options.toggleHabit(habit.id, options.selectedDate, next.completed, next.value);
+    return true;
+  }
+
+  // New Habit: n
+  if (key === 'n') {
+    e.preventDefault();
+    options.onOpenAddModal();
+    return true;
+  }
+
+  // Settings: s or ,
+  if (key === 's' || key === ',') {
+    e.preventDefault();
+    options.onOpenSettingsModal();
+    return true;
+  }
+
+  // Jump to Today: t
+  if (key === 't') {
+    e.preventDefault();
+    options.setSelectedDate(getTodayDateString());
+    return true;
+  }
+
+  // Switch tabs: 1..6
+  if (e.key === '1') {
+    e.preventDefault();
+    options.setActiveTab('today');
+    return true;
+  }
+  if (e.key === '2') {
+    e.preventDefault();
+    options.setActiveTab('week');
+    return true;
+  }
+  if (e.key === '3') {
+    e.preventDefault();
+    options.setActiveTab('planner');
+    return true;
+  }
+  if (e.key === '4') {
+    e.preventDefault();
+    options.setActiveTab('projects');
+    return true;
+  }
+  if (e.key === '5') {
+    e.preventDefault();
+    options.setActiveTab('heatmap');
+    return true;
+  }
+  if (e.key === '6') {
+    e.preventDefault();
+    options.setActiveTab('analytics');
+    return true;
+  }
+
+  // Open Shortcuts modal: ?
+  if (e.key === '?') {
+    e.preventDefault();
+    options.onOpenShortcutsModal();
+    return true;
+  }
+
+  return false;
+}

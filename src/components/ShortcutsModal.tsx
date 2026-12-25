@@ -6,6 +6,7 @@ import { ModalShell } from './ui/ModalShell';
 interface ShortcutsModalProps {
   isOpen: boolean;
   onClose: () => void;
+  enableSingleKeyShortcuts?: boolean;
 }
 
 const SHORTCUTS: { keys: string[]; desc: string }[] = [
@@ -21,14 +22,22 @@ const SHORTCUTS: { keys: string[]; desc: string }[] = [
   { keys: ['Esc'], desc: 'Close active dialog' },
 ];
 
-export function ShortcutsModal({ isOpen, onClose }: ShortcutsModalProps) {
+export function ShortcutsModal({
+  isOpen,
+  onClose,
+  enableSingleKeyShortcuts = true,
+}: ShortcutsModalProps) {
   return (
     <ModalShell
       isOpen={isOpen}
       onClose={onClose}
       maxWidth="md"
       title="Keyboard shortcuts"
-      description="Disabled while typing inside inputs, textareas, or selects."
+      description={
+        enableSingleKeyShortcuts
+          ? 'Disabled while typing inside inputs, textareas, or selects. Esc always closes active dialogs.'
+          : 'Single-key shortcuts are currently turned off in Settings. Arrow navigation inside the habit list and Esc to close dialogs remain active.'
+      }
       footer={
         <button type="button" onClick={onClose} className="btn-secondary min-h-[44px]">
           Close
