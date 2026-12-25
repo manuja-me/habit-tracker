@@ -66,12 +66,14 @@ export default function HabitTrackerPage() {
     currentUser,
     lastAccountActiveAt,
     isInitialSyncDone,
+    isHistoryLoaded,
     toggleHabit,
     addHabit,
     updateHabit,
     deleteHabit,
     reorderHabits,
     syncWithCloud,
+    loadHistoricalLogs,
   } = useHabitStore();
 
   const [selectedDate, setSelectedDate] = useState<string>(getTodayDateString());
@@ -236,6 +238,32 @@ export default function HabitTrackerPage() {
       isMounted = false;
     };
   }, [router, syncWithCloud]);
+
+  // Schedule idle historical log hydration after boot when any active habit is older than 60 days
+  useEffect(() => {
+    if (!isUnlocked || !isInitialSyncDone || isHistoryLoaded || habits.length === 0) return;
+    const sixtyDaysAgoMs = Date.now() - 60 * 24 * 60 * 60 * 1000;
+    const hasOlderHabit = habits.some((h) => {
+      const createdMs = Date.parse(h.created_at);
+      return Number.isFinite(createdMs) && createdMs < sixtyDaysAgoMs;
+    });
+    if (!hasOlderHabit) return;
+
+    if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+      const idleId = window.requestIdleCallback(
+        () => {
+          void loadHistoricalLogs();
+        },
+        { timeout: 3000 }
+      );
+      return () => window.cancelIdleCallback(idleId);
+    }
+
+    const timer = window.setTimeout(() => {
+      void loadHistoricalLogs();
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [isUnlocked, isInitialSyncDone, isHistoryLoaded, habits, loadHistoricalLogs]);
 
   // Redirect if session signs out in another tab or expires
   useEffect(() => {
