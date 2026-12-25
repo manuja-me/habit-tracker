@@ -454,16 +454,16 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
 
   const safeFocusedIndex = Math.min(focusedIndex, Math.max(0, displayedDailyHabits.length - 1));
 
-  const handleOpenAddModal = (nature: 'do' | 'dont' = 'do') => {
+  const handleOpenAddModal = useCallback((nature: 'do' | 'dont' = 'do') => {
     setEditingHabit(null);
     setModalInitialNature(nature);
     setIsHabitModalOpen(true);
-  };
+  }, []);
 
-  const handleEditHabit = (habit: Habit) => {
+  const handleEditHabit = useCallback((habit: Habit) => {
     setEditingHabit(habit);
     setIsHabitModalOpen(true);
-  };
+  }, []);
 
   const handleSaveHabit = (data: HabitFormData) => {
     if (editingHabit) {
