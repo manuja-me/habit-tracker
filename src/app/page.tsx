@@ -194,7 +194,6 @@ export default function HabitTrackerPage() {
     batch.forEach(({ habitId, dateStr, completed, value }) => {
       toggleHabit(habitId, dateStr, completed, value);
     });
-    recordCurrentVisit(currentUser?.id, true);
   };
 
   // Bootstrap authenticated Supabase user
@@ -585,9 +584,10 @@ export default function HabitTrackerPage() {
       />
 
       {/* 24-Hour Absence Audit Modal */}
-      {absenceInfo && (
+      {absenceInfo && currentUser?.id && (
         <AbsenceCatchUpModal
           isOpen={isAbsenceModalOpen}
+          userId={currentUser.id}
           absence={absenceInfo}
           habits={habits}
           logs={logs}
