@@ -3,7 +3,7 @@
 import React, { useMemo, useState } from 'react';
 import { format, getDay, subDays } from 'date-fns';
 import { Award, Check, Flame, Lock } from 'lucide-react';
-import { Habit, HabitLog } from '../lib/types';
+import { Habit, HabitLog, HabitStats } from '../lib/types';
 import { getTodayDateString, isHabitDueOnDate } from '../lib/utils/date';
 import {
   AchievementCategory,
@@ -18,6 +18,7 @@ interface AnalyticsViewProps {
   habits: Habit[];
   logs: Record<string, HabitLog>;
   profile?: GamificationProfile;
+  statsMap?: Record<string, HabitStats>;
 }
 
 const CATEGORY_LABELS: Record<'all' | AchievementCategory, string> = {
@@ -51,13 +52,18 @@ function getMilestoneIcon(category: AchievementCategory) {
   }
 }
 
-export function AnalyticsView({ habits, logs, profile: propProfile }: AnalyticsViewProps) {
+export function AnalyticsView({
+  habits,
+  logs,
+  profile: propProfile,
+  statsMap,
+}: AnalyticsViewProps) {
   const [milestoneFilter, setMilestoneFilter] = useState<'all' | AchievementCategory>('all');
 
   const todayStr = getTodayDateString();
   const profile = useMemo(
-    () => propProfile || calculateGamificationProfile(habits, logs, todayStr),
-    [propProfile, habits, logs, todayStr]
+    () => propProfile || calculateGamificationProfile(habits, logs, todayStr, statsMap),
+    [propProfile, habits, logs, todayStr, statsMap]
   );
 
   const activeHabits = useMemo(() => habits.filter((h) => !h.archived), [habits]);
@@ -67,10 +73,10 @@ export function AnalyticsView({ habits, logs, profile: propProfile }: AnalyticsV
       activeHabits
         .map((habit) => ({
           habit,
-          stats: calculateHabitStats(habit, logs),
+          stats: statsMap?.[habit.id] ?? calculateHabitStats(habit, logs),
         }))
         .sort((a, b) => b.stats.completionRate30Days - a.stats.completionRate30Days),
-    [activeHabits, logs]
+    [activeHabits, logs, statsMap]
   );
 
   const activeStreaks = useMemo(

@@ -2,7 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { Flame } from 'lucide-react';
-import { Habit, HabitLog } from '../lib/types';
+import { Habit, HabitLog, HabitStats } from '../lib/types';
 import { formatDisplayDate } from '../lib/utils/date';
 import { getHabitIcon } from '../lib/utils/icons';
 import { calculateHabitStats, generateHeatmapData } from '../lib/utils/streaks';
@@ -10,6 +10,7 @@ import { calculateHabitStats, generateHeatmapData } from '../lib/utils/streaks';
 interface MinimalHeatmapProps {
   habits: Habit[];
   logs: Record<string, HabitLog>;
+  statsMap?: Record<string, HabitStats>;
 }
 
 interface SelectedDayDetail {
@@ -33,7 +34,7 @@ function getCellBackground(level: number): string {
   return HEATMAP_LEVEL_VARS[clamped];
 }
 
-export function MinimalHeatmap({ habits, logs }: MinimalHeatmapProps) {
+export function MinimalHeatmap({ habits, logs, statsMap }: MinimalHeatmapProps) {
   const activeHabits = useMemo(() => habits.filter((h) => !h.archived), [habits]);
 
   const overallHeatmapData = useMemo(() => generateHeatmapData(habits, logs, 364), [habits, logs]);
@@ -77,10 +78,10 @@ export function MinimalHeatmap({ habits, logs }: MinimalHeatmapProps) {
       for (let i = 0; i < data.length; i += 7) {
         cols.push(data.slice(i, i + 7));
       }
-      const stats = calculateHabitStats(habit, logs);
+      const stats = statsMap?.[habit.id] ?? calculateHabitStats(habit, logs);
       return { habit, stats, weeks: cols };
     });
-  }, [activeHabits, habits, logs]);
+  }, [activeHabits, habits, logs, statsMap]);
 
   const activeDetail: SelectedDayDetail | null =
     selectedDay ||

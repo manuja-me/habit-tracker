@@ -49,8 +49,11 @@ export interface HabitStoreState {
   isCloudReady: boolean;
 }
 
+const INITIAL_HABITS: Habit[] = [];
+const INITIAL_ACTIVE_HABITS: Habit[] = [];
+
 // Global in-memory state
-let globalHabits: Habit[] = [];
+let globalHabits: Habit[] = INITIAL_HABITS;
 let globalLogs: Record<string, HabitLog> = {};
 let globalDayNotes: Record<string, string> = {};
 let globalCurrentUser: StoreUser | null = null;
@@ -64,8 +67,8 @@ let sessionGeneration = 0;
 let listeners: Array<() => void> = [];
 
 const INITIAL_STATE: HabitStoreState = {
-  habits: [],
-  activeHabits: [],
+  habits: INITIAL_HABITS,
+  activeHabits: INITIAL_ACTIVE_HABITS,
   logs: {},
   dayNotes: {},
   currentUser: null,
@@ -78,16 +81,58 @@ const INITIAL_STATE: HabitStoreState = {
 };
 
 let storeSnapshot: HabitStoreState = INITIAL_STATE;
+let cachedHabitsSource: Habit[] = INITIAL_HABITS;
+let cachedActiveHabits: Habit[] = INITIAL_ACTIVE_HABITS;
+
+function getActiveHabits(habits: Habit[]): Habit[] {
+  if (habits === cachedHabitsSource) {
+    return cachedActiveHabits;
+  }
+  cachedHabitsSource = habits;
+  cachedActiveHabits = habits.filter((h) => !h.archived).sort((a, b) => a.order - b.order);
+  return cachedActiveHabits;
+}
+
+function isSameStoreUser(a: StoreUser | null, b: StoreUser | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.id === b.id &&
+    a.username === b.username &&
+    a.email === b.email &&
+    a.avatarUrl === b.avatarUrl &&
+    a.provider === b.provider
+  );
+}
 
 function updateStoreSnapshot() {
+  const nextActiveHabits = getActiveHabits(globalHabits);
+  const nextIsLoading = !isStorageLoaded;
+
+  if (
+    storeSnapshot.habits === globalHabits &&
+    storeSnapshot.activeHabits === nextActiveHabits &&
+    storeSnapshot.logs === globalLogs &&
+    storeSnapshot.dayNotes === globalDayNotes &&
+    storeSnapshot.currentUser === globalCurrentUser &&
+    storeSnapshot.lastAccountActiveAt === globalLastAccountActiveAt &&
+    storeSnapshot.isLoading === nextIsLoading &&
+    storeSnapshot.isInitialSyncDone === isInitialSyncDone &&
+    storeSnapshot.isSyncing === globalIsSyncing &&
+    storeSnapshot.syncError === globalSyncError &&
+    storeSnapshot.isCloudReady === globalIsCloudReady
+  ) {
+    return;
+  }
+
   storeSnapshot = {
     habits: globalHabits,
-    activeHabits: globalHabits.filter((h) => !h.archived).sort((a, b) => a.order - b.order),
+    activeHabits: nextActiveHabits,
     logs: globalLogs,
     dayNotes: globalDayNotes,
     currentUser: globalCurrentUser,
     lastAccountActiveAt: globalLastAccountActiveAt,
-    isLoading: !isStorageLoaded,
+    isLoading: nextIsLoading,
     isInitialSyncDone,
     isSyncing: globalIsSyncing,
     syncError: globalSyncError,
@@ -303,7 +348,9 @@ export function clearLocalUserData() {
 
 export function setCurrentUser(user: StoreUser | null) {
   if (globalCurrentUser?.id !== user?.id) clearLocalUserData();
-  globalCurrentUser = user;
+  if (!isSameStoreUser(globalCurrentUser, user)) {
+    globalCurrentUser = user;
+  }
   if (user && typeof window !== 'undefined') {
     try {
       localStorage.setItem(LAST_USER_KEY, user.id);
@@ -371,7 +418,9 @@ async function executeCloudSync(isBackground = false): Promise<void> {
       globalIsCloudReady = res.isConfigured;
       globalSyncError = null;
       globalLastAccountActiveAt = res.lastActiveAt ?? null;
-      globalCurrentUser = res.user;
+      if (!isSameStoreUser(globalCurrentUser, res.user)) {
+        globalCurrentUser = res.user;
+      }
       lastSuccessfulSyncTime = Date.now();
       if (!res.isConfigured) return;
 
