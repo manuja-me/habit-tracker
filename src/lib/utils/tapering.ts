@@ -36,47 +36,52 @@ export interface WeaningStatus {
 }
 
 /**
- * Calculates current tapering / weaning progress for an addiction habit.
+ * Returns true if the given log represents a slip-up for the specified habit:
+ * either `completed === false`, or a numeric ceiling breach (`value > target_value`
+ * when `target_value > 0`).
  */
-export function calculateWeaningStatus(
-  habit: Habit,
-  logs: Record<string, HabitLog>
-): WeaningStatus {
+export function isTaperingSlipUp(habit: Habit, log: HabitLog): boolean {
+  if (log.habit_id !== habit.id) return false;
+  if (log.completed === false) return true;
+  if (habit.type === 'number' && (habit.target_value ?? 0) > 0) {
+    return (log.value ?? 0) > (habit.target_value ?? 0);
+  }
+  return false;
+}
+
+function getWeaningIntervals(habit: Habit): {
+  isWeaning: boolean;
+  protocol: WeaningProtocol;
+  intervals: number[];
+} {
   const isWeaning = habit.nature === 'dont' && (habit.weaning?.enabled ?? true);
   const protocol: WeaningProtocol = habit.weaning?.protocol || 'exponential';
   const intervals = WEANING_PROTOCOLS[protocol] || WEANING_PROTOCOLS.exponential;
+  return { isWeaning, protocol, intervals };
+}
 
-  if (!isWeaning || intervals.length === 0) {
-    return {
-      enabled: false,
-      protocol: 'none',
-      currentLevel: 1,
-      totalLevels: 1,
-      targetDaysClean: 1,
-      daysClean: 0,
-      progressPercent: 0,
-      targetDate: getTodayDateString(),
-      isGoalReached: false,
-      statusMessage: '',
-    };
-  }
+function buildDisabledWeaningStatus(todayStr: string): WeaningStatus {
+  return {
+    enabled: false,
+    protocol: 'none',
+    currentLevel: 1,
+    totalLevels: 1,
+    targetDaysClean: 1,
+    daysClean: 0,
+    progressPercent: 0,
+    targetDate: todayStr,
+    isGoalReached: false,
+    statusMessage: '',
+  };
+}
 
-  // Find the date of the most recent slip-up
-  const slipUpDates = Object.values(logs)
-    .filter((l) => {
-      if (l.habit_id !== habit.id) return false;
-      if (l.completed === false) return true;
-      if (habit.type === 'number' && (habit.target_value ?? 0) > 0) {
-        return (l.value ?? 0) > (habit.target_value ?? 0);
-      }
-      return false;
-    })
-    .map((l) => l.date)
-    .sort();
-
-  const todayStr = getTodayDateString();
-  const lastSlipUpDateStr = slipUpDates.length > 0 ? slipUpDates[slipUpDates.length - 1] : null;
-
+function buildWeaningStatus(
+  habit: Habit,
+  protocol: WeaningProtocol,
+  intervals: number[],
+  lastSlipUpDateStr: string | null,
+  todayStr: string
+): WeaningStatus {
   const createdStr = getHabitCreatedDateString(habit, todayStr);
   let daysClean = 0;
   if (!lastSlipUpDateStr) {
@@ -156,4 +161,93 @@ export function calculateWeaningStatus(
     statusMessage,
     nextLevelTarget: intervals[currentLevelIdx + 1],
   };
+}
+
+/**
+ * Calculates current tapering / weaning progress for an addiction habit
+ * in a single pass without intermediate array allocations or sorting.
+ */
+export function calculateWeaningStatus(
+  habit: Habit,
+  logs: Record<string, HabitLog>
+): WeaningStatus {
+  const { isWeaning, protocol, intervals } = getWeaningIntervals(habit);
+  const todayStr = getTodayDateString();
+
+  if (!isWeaning || intervals.length === 0) {
+    return buildDisabledWeaningStatus(todayStr);
+  }
+
+  // Find the date of the most recent slip-up in a single pass
+  let lastSlipUpDateStr: string | null = null;
+  for (const key in logs) {
+    if (!Object.prototype.hasOwnProperty.call(logs, key)) continue;
+    const log = logs[key];
+    if (!log || !isTaperingSlipUp(habit, log)) continue;
+    if (lastSlipUpDateStr === null || log.date > lastSlipUpDateStr) {
+      lastSlipUpDateStr = log.date;
+    }
+  }
+
+  return buildWeaningStatus(habit, protocol, intervals, lastSlipUpDateStr, todayStr);
+}
+
+/**
+ * Precomputes tapering / weaning status for a list of habits in a single linear pass
+ * over `logs`, avoiding per-habit scans and sorting.
+ */
+export function calculateWeaningStatusMap(
+  habits: Habit[],
+  logs: Record<string, HabitLog>
+): Record<string, WeaningStatus> {
+  const todayStr = getTodayDateString();
+  const statusMap: Record<string, WeaningStatus> = {};
+  const activeWeaningHabits = new Map<
+    string,
+    { habit: Habit; protocol: WeaningProtocol; intervals: number[] }
+  >();
+
+  for (const habit of habits) {
+    const config = getWeaningIntervals(habit);
+    if (!config.isWeaning || config.intervals.length === 0) {
+      statusMap[habit.id] = buildDisabledWeaningStatus(todayStr);
+    } else {
+      activeWeaningHabits.set(habit.id, {
+        habit,
+        protocol: config.protocol,
+        intervals: config.intervals,
+      });
+    }
+  }
+
+  if (activeWeaningHabits.size === 0) {
+    return statusMap;
+  }
+
+  const latestSlipUpByHabit = new Map<string, string>();
+  for (const key in logs) {
+    if (!Object.prototype.hasOwnProperty.call(logs, key)) continue;
+    const log = logs[key];
+    if (!log) continue;
+    const entry = activeWeaningHabits.get(log.habit_id);
+    if (!entry) continue;
+    if (isTaperingSlipUp(entry.habit, log)) {
+      const prev = latestSlipUpByHabit.get(entry.habit.id);
+      if (prev === undefined || log.date > prev) {
+        latestSlipUpByHabit.set(entry.habit.id, log.date);
+      }
+    }
+  }
+
+  for (const [habitId, entry] of activeWeaningHabits) {
+    statusMap[habitId] = buildWeaningStatus(
+      entry.habit,
+      entry.protocol,
+      entry.intervals,
+      latestSlipUpByHabit.get(habitId) ?? null,
+      todayStr
+    );
+  }
+
+  return statusMap;
 }
