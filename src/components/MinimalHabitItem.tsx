@@ -53,7 +53,7 @@ export interface MinimalHabitItemProps {
   isFocused?: boolean;
   isDraggable?: boolean;
   onRegisterToggleButton?: (habitId: string, el: HTMLButtonElement | null) => void;
-  onFocusRow?: () => void;
+  onFocusRow?: (habitId: string) => void;
   canMoveUp?: boolean;
   canMoveDown?: boolean;
   onMoveUp?: (habit: Habit) => void;
@@ -103,6 +103,10 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
     },
     [habit.id, onRegisterToggleButton]
   );
+
+  const handleFocusCapture = useCallback(() => {
+    onFocusRow?.(habit.id);
+  }, [habit.id, onFocusRow]);
 
   const isDont = habit.nature === 'dont';
   const isCompleted = isHabitChecked(habit, log);
@@ -190,7 +194,7 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
     <div
       role="listitem"
       draggable={isDraggable}
-      onFocusCapture={onFocusRow}
+      onFocusCapture={onFocusRow ? handleFocusCapture : undefined}
       onDragStart={onDragStart ? (e) => onDragStart(habit.id, e) : undefined}
       onDragOver={onDragOver}
       onDrop={onDrop ? (e) => onDrop(habit.id, e) : undefined}

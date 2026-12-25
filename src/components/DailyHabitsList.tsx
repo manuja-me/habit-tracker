@@ -177,6 +177,16 @@ export function DailyHabitsList({
     return map;
   }, [habits]);
 
+  const handleFocusRow = useCallback(
+    (habitId: string) => {
+      const idx = habitIndexMap.get(habitId);
+      if (idx !== undefined) {
+        onFocusIndex?.(idx);
+      }
+    },
+    [habitIndexMap, onFocusIndex]
+  );
+
   const handleDragStart = useCallback((habitId: string) => {
     draggedHabitIdRef.current = habitId;
   }, []);
@@ -291,11 +301,7 @@ export function DailyHabitsList({
               isFocused={globalIdx === safeFocusedIndex}
               isDraggable={true}
               onRegisterToggleButton={registerToggleButton}
-              onFocusRow={() => {
-                if (globalIdx !== undefined) {
-                  onFocusIndex?.(globalIdx);
-                }
-              }}
+              onFocusRow={handleFocusRow}
               canMoveUp={canMoveUp}
               canMoveDown={canMoveDown}
               onMoveUp={handleMoveUp}
