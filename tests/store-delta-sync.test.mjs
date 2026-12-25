@@ -34,7 +34,7 @@ registerHooks({
     }
     if (specifier === './server/actions') {
       return {
-        url: 'data:text/javascript,export const getHabitsAndLogsAction = globalThis.getDeltaTestHabits; export const getHistoricalHabitLogsAction = () => {}, saveHabitAction = () => {}, deleteHabitAction = () => {}, saveHabitLogAction = () => {}, reorderHabitsAction = () => {}, saveDayNoteAction = () => {};',
+        url: 'data:text/javascript,export const getHabitsAndLogsAction = globalThis.getDeltaTestHabits; export const getHistoricalHabitLogsAction = () => {}, saveHabitAction = () => {}, deleteHabitAction = () => {}, saveHabitLogAction = () => {}, saveHabitLogsBatchAction = () => {}, reorderHabitsAction = () => {}, saveDayNoteAction = () => {};',
         shortCircuit: true,
       };
     }

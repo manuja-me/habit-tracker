@@ -1,12 +1,14 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerClient } from '@supabase/ssr';
 import { getPublicSupabaseConfig } from '@/lib/supabase/config';
+import { THEME_INIT_SCRIPT_HASH, computeScriptSha256 } from '@/lib/theme-init';
+
+const STATIC_AUTH_PATHS = new Set(['/login', '/register', '/forgot-password', '/reset-password']);
 
 const PUBLIC_PATHS = new Set([
-  '/login',
-  '/register',
-  '/forgot-password',
-  '/reset-password',
+  ...STATIC_AUTH_PATHS,
   '/auth/callback',
   '/manifest.webmanifest',
   '/icon',
@@ -16,6 +18,42 @@ const PUBLIC_PATHS = new Set([
   '/apple-icon.png',
   '/sw.js',
 ]);
+
+const SUPABASE_AUTH_COOKIE_RE = /^sb-.+-auth-token(?:\.\d+)?$/;
+const INLINE_SCRIPT_RE = /<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi;
+const staticAuthScriptHashesCache = new Map<string, string[]>();
+
+export function hasSupabaseAuthCookie(request: NextRequest): boolean {
+  return request.cookies
+    .getAll()
+    .some((cookie) => SUPABASE_AUTH_COOKIE_RE.test(cookie.name) && cookie.value.length > 0);
+}
+
+function getStaticAuthInlineScriptHashes(pathname: string): string[] {
+  const cached = staticAuthScriptHashesCache.get(pathname);
+  if (cached) return cached;
+
+  const hashes = new Set<string>([THEME_INIT_SCRIPT_HASH]);
+  const routeSegment = pathname.replace(/^\/+/, '');
+  if (routeSegment && !routeSegment.includes('/') && !routeSegment.includes('..')) {
+    try {
+      const htmlPath = join(process.cwd(), '.next', 'server', 'app', `${routeSegment}.html`);
+      const html = readFileSync(htmlPath, 'utf8');
+      for (const match of html.matchAll(INLINE_SCRIPT_RE)) {
+        const content = match[1];
+        if (content) {
+          hashes.add(computeScriptSha256(content));
+        }
+      }
+    } catch {
+      // Prerendered HTML may not exist in test/dev environments; THEME_INIT_SCRIPT_HASH still applies.
+    }
+  }
+
+  const result = Array.from(hashes);
+  staticAuthScriptHashesCache.set(pathname, result);
+  return result;
+}
 
 function isPublicAssetOrAuthPath(pathname: string): boolean {
   if (PUBLIC_PATHS.has(pathname)) return true;
@@ -27,8 +65,7 @@ function isPublicAssetOrAuthPath(pathname: string): boolean {
   );
 }
 
-function buildCsp(nonce: string, supabaseOrigin: string | null): string {
-  const isDev = process.env.NODE_ENV === 'development';
+function buildConnectSources(supabaseOrigin: string | null, isDev: boolean): string[] {
   const connectSources = ["'self'"];
   if (supabaseOrigin) {
     connectSources.push(supabaseOrigin);
@@ -39,10 +76,39 @@ function buildCsp(nonce: string, supabaseOrigin: string | null): string {
   if (isDev) {
     connectSources.push('ws:', 'wss:');
   }
+  return connectSources;
+}
+
+function buildCsp(nonce: string, supabaseOrigin: string | null): string {
+  const isDev = process.env.NODE_ENV === 'development';
+  const connectSources = buildConnectSources(supabaseOrigin, isDev);
 
   return `
     default-src 'self';
     script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDev ? " 'unsafe-eval'" : ''};
+    style-src 'self' 'unsafe-inline';
+    img-src 'self' blob: data: https://lh3.googleusercontent.com;
+    font-src 'self' data:;
+    object-src 'none';
+    base-uri 'self';
+    form-action 'self';
+    frame-ancestors 'none';
+    connect-src ${connectSources.join(' ')};
+    worker-src 'self';
+    ${isDev ? '' : 'upgrade-insecure-requests;'}
+  `
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+function buildStaticAuthCsp(pathname: string, supabaseOrigin: string | null): string {
+  const isDev = process.env.NODE_ENV === 'development';
+  const connectSources = buildConnectSources(supabaseOrigin, isDev);
+  const scriptHashes = getStaticAuthInlineScriptHashes(pathname).join(' ');
+
+  return `
+    default-src 'self';
+    script-src 'self' ${scriptHashes}${isDev ? " 'unsafe-eval'" : ''};
     style-src 'self' 'unsafe-inline';
     img-src 'self' blob: data: https://lh3.googleusercontent.com;
     font-src 'self' data:;
@@ -67,7 +133,6 @@ function applySecurityHeaders(response: NextResponse, csp: string): NextResponse
 }
 
 export async function proxy(request: NextRequest) {
-  const nonce = Buffer.from(crypto.randomUUID()).toString('base64');
   const supabaseConfig = getPublicSupabaseConfig();
   let supabaseOrigin: string | null = null;
   if (supabaseConfig) {
@@ -78,14 +143,23 @@ export async function proxy(request: NextRequest) {
     }
   }
 
-  const csp = buildCsp(nonce, supabaseOrigin);
   const { pathname } = request.nextUrl;
+  const isDev = process.env.NODE_ENV === 'development';
+  const isStaticAuthRoute = STATIC_AUTH_PATHS.has(pathname) && !isDev;
   const isNavigationMethod = request.method === 'GET' || request.method === 'HEAD';
   const isServerAction = request.headers.has('next-action');
 
   const requestHeaders = new Headers(request.headers);
-  requestHeaders.set('x-nonce', nonce);
-  requestHeaders.set('Content-Security-Policy', csp);
+  let csp: string;
+  if (isStaticAuthRoute) {
+    csp = buildStaticAuthCsp(pathname, supabaseOrigin);
+    requestHeaders.set('Content-Security-Policy', csp);
+  } else {
+    const nonce = Buffer.from(crypto.randomUUID()).toString('base64');
+    csp = buildCsp(nonce, supabaseOrigin);
+    requestHeaders.set('x-nonce', nonce);
+    requestHeaders.set('Content-Security-Policy', csp);
+  }
 
   let response = NextResponse.next({
     request: { headers: requestHeaders },
@@ -106,6 +180,10 @@ export async function proxy(request: NextRequest) {
     return applySecurityHeaders(response, csp);
   }
 
+  if ((pathname === '/login' || pathname === '/register') && !hasSupabaseAuthCookie(request)) {
+    return applySecurityHeaders(response, csp);
+  }
+
   // Fail closed to /login for / when Supabase config is missing
   if (!supabaseConfig) {
     if (pathname === '/' && isNavigationMethod && !isServerAction) {
@@ -117,34 +195,34 @@ export async function proxy(request: NextRequest) {
     return applySecurityHeaders(response, csp);
   }
 
-  let hasUser = false;
-  try {
-    const supabase = createServerClient(supabaseConfig.url, supabaseConfig.anonKey, {
-      cookies: {
-        getAll() {
-          return request.cookies.getAll();
-        },
-        setAll(cookiesToSet) {
-          for (const { name, value } of cookiesToSet) {
-            request.cookies.set(name, value);
-          }
-          response = NextResponse.next({
-            request: { headers: requestHeaders },
-          });
-          for (const { name, value, options } of cookiesToSet) {
-            response.cookies.set(name, value, options);
-          }
-        },
-      },
-    });
-
-    const { data, error } = await supabase.auth.getUser();
-    hasUser = !error && Boolean(data.user);
-  } catch {
-    hasUser = false;
-  }
-
   if (isNavigationMethod && !isServerAction) {
+    let hasUser = false;
+    try {
+      const supabase = createServerClient(supabaseConfig.url, supabaseConfig.anonKey, {
+        cookies: {
+          getAll() {
+            return request.cookies.getAll();
+          },
+          setAll(cookiesToSet) {
+            for (const { name, value } of cookiesToSet) {
+              request.cookies.set(name, value);
+            }
+            response = NextResponse.next({
+              request: { headers: requestHeaders },
+            });
+            for (const { name, value, options } of cookiesToSet) {
+              response.cookies.set(name, value, options);
+            }
+          },
+        },
+      });
+
+      const { data, error } = await supabase.auth.getUser();
+      hasUser = !error && Boolean(data.user);
+    } catch {
+      hasUser = false;
+    }
+
     if (!hasUser && pathname === '/') {
       const loginUrl = request.nextUrl.clone();
       loginUrl.pathname = '/login';
