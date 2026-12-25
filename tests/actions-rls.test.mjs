@@ -20,6 +20,12 @@ function extractExportedFunction(source, name) {
   return nextExport === -1 ? source.slice(start) : source.slice(start, start + 1 + nextExport);
 }
 
+function extractInternalFunction(source, name) {
+  const match = source.match(new RegExp(`async function ${name}[\\s\\S]*?\\n\\}`));
+  assert.ok(match, `Expected internal function ${name}`);
+  return match[0];
+}
+
 test('actions.ts removes all legacy PIN, owner, service_role, and admin account remnants', () => {
   for (const forbidden of [
     'OWNER_USER_ID',
@@ -38,8 +44,7 @@ test('actions.ts removes all legacy PIN, owner, service_role, and admin account 
 });
 
 test('actions.ts enforces requireAuth via requireExpectedAccount and scopes every table read/write to user.id', () => {
-  const helperBody =
-    actionsSource.match(/async function requireExpectedAccount[\s\S]*?\n\}/)?.[0] ?? '';
+  const helperBody = extractInternalFunction(actionsSource, 'requireExpectedAccount');
   assert.ok(
     helperBody.includes('await requireAuth()'),
     'requireExpectedAccount must call requireAuth()'
@@ -49,22 +54,48 @@ test('actions.ts enforces requireAuth via requireExpectedAccount and scopes ever
     'requireExpectedAccount must reject account mismatch'
   );
 
-  const scopedActions = [
+  const deleteHelperBody = extractInternalFunction(actionsSource, 'deleteOwnedRecord');
+  assert.ok(
+    deleteHelperBody.includes('await requireExpectedAccount(expectedUserId)'),
+    'deleteOwnedRecord must enforce requireExpectedAccount'
+  );
+  assert.ok(deleteHelperBody.includes('isValidUuid(id)'), 'deleteOwnedRecord must validate UUID');
+  assert.ok(
+    deleteHelperBody.includes(".eq('user_id', user.id)"),
+    'deleteOwnedRecord must scope delete to user.id'
+  );
+  assert.ok(
+    deleteHelperBody.includes('getErrorMessage('),
+    'deleteOwnedRecord must sanitize errors with getErrorMessage'
+  );
+
+  const upsertHelperBody = extractInternalFunction(actionsSource, 'upsertOwnedRecord');
+  assert.match(
+    upsertHelperBody,
+    /\.select\('id'\)[\s\S]*?\.eq\('id',\s*id\)[\s\S]*?\.eq\('user_id',\s*userId\)[\s\S]*?\.maybeSingle\(\)/,
+    'upsertOwnedRecord must scope existence lookup to userId'
+  );
+  assert.match(
+    upsertHelperBody,
+    /\.update\(payload\)[\s\S]*?\.eq\('id',\s*id\)[\s\S]*?\.eq\('user_id',\s*userId\)/,
+    'upsertOwnedRecord must scope update to userId'
+  );
+  assert.ok(
+    upsertHelperBody.includes('.insert(payload)'),
+    'upsertOwnedRecord must insert payload when record does not exist'
+  );
+
+  const directlyScopedActions = [
     'getHabitsAndLogsAction',
+    'getHistoricalHabitLogsAction',
     'recordAccountVisitAction',
-    'saveHabitAction',
-    'deleteHabitAction',
     'saveHabitLogAction',
     'reorderHabitsAction',
     'saveDayNoteAction',
     'getProjectsAction',
-    'saveProjectAction',
-    'saveProjectGroupAction',
-    'deleteProjectGroupAction',
-    'deleteProjectAction',
   ];
 
-  for (const name of scopedActions) {
+  for (const name of directlyScopedActions) {
     const body = extractExportedFunction(actionsSource, name);
     assert.ok(
       body.includes('await requireExpectedAccount(expectedUserId)'),
@@ -73,6 +104,43 @@ test('actions.ts enforces requireAuth via requireExpectedAccount and scopes ever
     const hasUserScope =
       body.includes(".eq('user_id', user.id)") || body.includes(".eq('id', user.id)");
     assert.ok(hasUserScope, `${name} must scope DB operations to user.id`);
+  }
+
+  const upsertDelegatedActions = [
+    ['saveHabitAction', 'habits'],
+    ['saveProjectAction', 'projects'],
+    ['saveProjectGroupAction', 'project_groups'],
+  ];
+
+  for (const [name, table] of upsertDelegatedActions) {
+    const body = extractExportedFunction(actionsSource, name);
+    assert.ok(
+      body.includes('await requireExpectedAccount(expectedUserId)'),
+      `${name} must enforce requireExpectedAccount`
+    );
+    assert.match(
+      body,
+      new RegExp(`await upsertOwnedRecord\\(supabase,\\s*'${table}',\\s*[^,]+,\\s*user\\.id,`),
+      `${name} must delegate user-scoped upsert to upsertOwnedRecord`
+    );
+    assert.equal(body.includes('.update('), false, `${name} must not duplicate .update()`);
+    assert.equal(body.includes('.insert('), false, `${name} must not duplicate .insert()`);
+  }
+
+  const deleteDelegatedActions = [
+    ['deleteHabitAction', 'habits'],
+    ['deleteProjectGroupAction', 'project_groups'],
+    ['deleteProjectAction', 'projects'],
+  ];
+
+  for (const [name, table] of deleteDelegatedActions) {
+    const body = extractExportedFunction(actionsSource, name);
+    assert.match(
+      body,
+      new RegExp(`return deleteOwnedRecord\\(\\s*'${table}',`),
+      `${name} must delegate to deleteOwnedRecord`
+    );
+    assert.equal(body.includes('.delete('), false, `${name} must not duplicate .delete()`);
   }
 });
 
@@ -117,14 +185,14 @@ test('actions.ts validates UUIDs, numeric bounds, cross-row ownership, and suppr
     'saveProjectAction must verify group_id belongs to user.id'
   );
 
-  for (const name of [
-    'deleteHabitAction',
-    'saveProjectGroupAction',
-    'deleteProjectGroupAction',
-    'deleteProjectAction',
-  ]) {
+  const saveProjectGroup = extractExportedFunction(actionsSource, 'saveProjectGroupAction');
+  assert.ok(saveProjectGroup.includes('isValidUuid('), 'saveProjectGroupAction must validate UUID');
+
+  const deleteHelperBody = extractInternalFunction(actionsSource, 'deleteOwnedRecord');
+  assert.ok(deleteHelperBody.includes('isValidUuid('), 'deleteOwnedRecord must validate UUID');
+  for (const name of ['deleteHabitAction', 'deleteProjectGroupAction', 'deleteProjectAction']) {
     const body = extractExportedFunction(actionsSource, name);
-    assert.ok(body.includes('isValidUuid('), `${name} must validate UUID`);
+    assert.ok(body.includes('deleteOwnedRecord('), `${name} must delegate UUID validation`);
   }
 
   // Raw DB errors must go through getErrorMessage allowlist rather than being returned verbatim
@@ -189,4 +257,19 @@ test('auth.ts verifies sessions with getUser(), never getSession(), and avoids a
   assert.ok(authSource.includes('safeAvatarUrl('));
   assert.ok(callbackSource.includes('sanitizeRedirectPath('));
   assert.ok(callbackSource.includes('exchangeCodeForSession('));
+});
+
+test('actions.ts removes count: exact from habit_logs queries and schema.sql indexes (user_id, updated_at DESC)', () => {
+  assert.equal(
+    actionsSource.includes("count: 'exact'"),
+    false,
+    'actions.ts must not issue { count: "exact" } queries on habit_logs'
+  );
+  const schemaSource = readFileSync(new URL('../supabase/schema.sql', import.meta.url), 'utf8');
+  assert.ok(
+    schemaSource.includes(
+      'CREATE INDEX idx_habit_logs_user_updated_at ON public.habit_logs(user_id, updated_at DESC);'
+    ),
+    'schema.sql must define composite index on habit_logs(user_id, updated_at DESC)'
+  );
 });
