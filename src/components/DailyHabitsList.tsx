@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
-import { Habit, HabitLog } from '../lib/types';
+import { Habit, HabitLog, HabitLogStatus } from '../lib/types';
 import { MoveDirection, reorderHabitInSection } from '../lib/utils/habit-reorder';
 import { calculateHabitStats } from '../lib/utils/streaks';
 import { calculateWeaningStatusMap } from '../lib/utils/tapering';
@@ -22,7 +22,13 @@ interface DailyHabitsListProps {
   safeFocusedIndex: number;
   focusRequestId?: number;
   onFocusIndex?: (index: number) => void;
-  onToggleHabit: (habitId: string, date: string, completed?: boolean, value?: number) => void;
+  onToggleHabit: (
+    habitId: string,
+    date: string,
+    completed?: boolean,
+    value?: number,
+    status?: HabitLogStatus
+  ) => void;
   onEditHabit: (habit: Habit) => void;
   onArchiveHabit: (habitId: string) => void;
   onDeleteHabit: (habitId: string) => void;

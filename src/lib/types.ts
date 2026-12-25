@@ -34,12 +34,15 @@ export interface Habit {
   updated_at?: string;
 }
 
+export type HabitLogStatus = 'completed' | 'incomplete' | 'skipped';
+
 export interface HabitLog {
   id: string;
   habit_id: string;
   date: string; // YYYY-MM-DD format
   completed: boolean;
   value: number;
+  status?: HabitLogStatus;
   created_at: string;
   updated_at: string;
 }

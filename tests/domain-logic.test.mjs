@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { registerHooks } from 'node:module';
-import { format, subDays } from 'date-fns';
+import { addDays, format, subDays } from 'date-fns';
 
 // Resolve extensionless relative TypeScript imports and Next stubs when running directly under Node's test runner
 registerHooks({
@@ -33,8 +33,13 @@ const {
   getPlannerCutoffDateString,
   isPlannerNoteExpired,
 } = await import('../src/lib/utils/date.ts');
-const { isDaySuccessful, calculateHabitStats, buildHeatmapCalendarWindow, generateHeatmapData } =
-  await import('../src/lib/utils/streaks.ts');
+const {
+  isDaySkipped,
+  isDaySuccessful,
+  calculateHabitStats,
+  buildHeatmapCalendarWindow,
+  generateHeatmapData,
+} = await import('../src/lib/utils/streaks.ts');
 const { calculateWeaningStatus } = await import('../src/lib/utils/tapering.ts');
 const { calculateGamificationProfile } = await import('../src/lib/utils/gamification.ts');
 const { getHabitsStorageKey, getLogsStorageKey, getDayNotesStorageKey, pruneExpiredDayNotes } =
@@ -325,6 +330,129 @@ test('Presence & inactivity: midnight rollover within threshold does not trigger
 
   delete globalThis.window;
   delete globalThis.localStorage;
+});
+
+test('Skipped logs: preserves streaks without incrementing completions, excludes from 30d rate and heatmap, and preserves backward compatibility', () => {
+  const now = new Date();
+  const d0 = format(now, 'yyyy-MM-dd');
+  const d1 = format(subDays(now, 1), 'yyyy-MM-dd');
+  const d2 = format(subDays(now, 2), 'yyyy-MM-dd');
+  const d3 = format(subDays(now, 3), 'yyyy-MM-dd');
+  const d4 = format(subDays(now, 4), 'yyyy-MM-dd');
+  const d5 = format(subDays(now, 5), 'yyyy-MM-dd');
+  const tomorrow = format(addDays(now, 1), 'yyyy-MM-dd');
+
+  const habitA = makeHabit({ id: 'h-skip-a', title: 'Run', created_at: d4 });
+  const habitB = makeHabit({ id: 'h-skip-b', title: 'Meditate', created_at: d4 });
+
+  // d4 completed (legacy log without status), d3 completed, d2 skipped, d1 completed, d0 skipped
+  const logs = {
+    [`h-skip-a_${d4}`]: {
+      id: 'l4',
+      habit_id: 'h-skip-a',
+      date: d4,
+      completed: true,
+      value: 1,
+      created_at: d4,
+      updated_at: d4,
+    },
+    [`h-skip-a_${d3}`]: {
+      id: 'l3',
+      habit_id: 'h-skip-a',
+      date: d3,
+      completed: true,
+      value: 1,
+      status: 'completed',
+      created_at: d3,
+      updated_at: d3,
+    },
+    [`h-skip-a_${d2}`]: {
+      id: 'l2',
+      habit_id: 'h-skip-a',
+      date: d2,
+      completed: false,
+      value: 0,
+      status: 'skipped',
+      created_at: d2,
+      updated_at: d2,
+    },
+    [`h-skip-a_${d1}`]: {
+      id: 'l1',
+      habit_id: 'h-skip-a',
+      date: d1,
+      completed: true,
+      value: 1,
+      status: 'completed',
+      created_at: d1,
+      updated_at: d1,
+    },
+    [`h-skip-a_${d0}`]: {
+      id: 'l0',
+      habit_id: 'h-skip-a',
+      date: d0,
+      completed: false,
+      value: 0,
+      status: 'skipped',
+      created_at: d0,
+      updated_at: d0,
+    },
+    // Invalid skipped logs before creation and in the future must be ignored
+    [`h-skip-a_${d5}`]: {
+      id: 'l5',
+      habit_id: 'h-skip-a',
+      date: d5,
+      completed: false,
+      value: 0,
+      status: 'skipped',
+      created_at: d5,
+      updated_at: d5,
+    },
+    [`h-skip-a_${tomorrow}`]: {
+      id: 'lt',
+      habit_id: 'h-skip-a',
+      date: tomorrow,
+      completed: false,
+      value: 0,
+      status: 'skipped',
+      created_at: tomorrow,
+      updated_at: tomorrow,
+    },
+    // Habit B completed on d2 so heatmap checks excluded denominator
+    [`h-skip-b_${d2}`]: {
+      id: 'lb2',
+      habit_id: 'h-skip-b',
+      date: d2,
+      completed: true,
+      value: 1,
+      created_at: d2,
+      updated_at: d2,
+    },
+  };
+
+  assert.equal(isDaySkipped(habitA, d2, logs, d0), true);
+  assert.equal(isDaySkipped(habitA, d5, logs, d0), false, 'Before creation cannot be skipped');
+  assert.equal(isDaySkipped(habitA, tomorrow, logs, d0), false, 'Future date cannot be skipped');
+  assert.equal(isDaySuccessful(habitA, d2, logs, d0), false);
+  assert.equal(
+    isDaySuccessful(habitA, d4, logs, d0),
+    true,
+    'Legacy log without status still works'
+  );
+
+  const stats = calculateHabitStats(habitA, logs);
+  assert.equal(stats.isCompletedToday, false);
+  assert.equal(stats.currentStreak, 3, 'Skipped d0 and d2 preserve 3-day streak (d4, d3, d1)');
+  assert.equal(stats.longestStreak, 3);
+  assert.equal(stats.totalCompletions, 3, 'Skipped days do not increment totalCompletions');
+  assert.equal(stats.completionRate30Days, 100, '3 completed of 3 non-skipped due days = 100%');
+
+  // Heatmap on d2: habitA is skipped, habitB is completed -> total should be 1, count 1, level 4
+  const heatmap = generateHeatmapData([habitA, habitB], logs, 5);
+  const d2Cell = heatmap.find((cell) => cell.date === d2);
+  assert.ok(d2Cell);
+  assert.equal(d2Cell.total, 1, 'Skipped due habit must be excluded from heatmap total');
+  assert.equal(d2Cell.count, 1);
+  assert.equal(d2Cell.level, 4);
 });
 
 test('Heatmap: generateHeatmapData matches with and without a shared calendar window and precomputes displayDate', () => {

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useCallback, useSyncExternalStore } from 'react';
-import type { Habit, HabitLog } from './types';
+import type { Habit, HabitLog, HabitLogStatus } from './types';
 import {
   getHabitsAndLogsAction,
   getHistoricalHabitLogsAction,
@@ -30,7 +30,7 @@ import {
   pruneExpiredDayNotes,
   loadLocalData,
 } from './utils/storage';
-import { isPlannerNoteExpired } from './utils/date';
+import { getHabitCreatedDateString, getTodayDateString, isPlannerNoteExpired } from './utils/date';
 
 export { generateId };
 
@@ -128,12 +128,17 @@ function normalizeValidWatermark(
 
 function areLogRecordsEqual(a: HabitLog | undefined, b: HabitLog): boolean {
   if (!a) return false;
+  const statusA: HabitLogStatus =
+    a.status === 'skipped' ? 'skipped' : a.completed ? 'completed' : 'incomplete';
+  const statusB: HabitLogStatus =
+    b.status === 'skipped' ? 'skipped' : b.completed ? 'completed' : 'incomplete';
   return (
     a.id === b.id &&
     a.habit_id === b.habit_id &&
     a.date === b.date &&
     a.completed === b.completed &&
     a.value === b.value &&
+    statusA === statusB &&
     a.created_at === b.created_at &&
     a.updated_at === b.updated_at
   );
@@ -1177,19 +1182,37 @@ export function useHabitStore(initialSnapshot?: HabitStoreState) {
   }, [sessionId]);
 
   const toggleHabit = useCallback(
-    async (habitId: string, dateStr: string, completed?: boolean, value?: number) => {
+    async (
+      habitId: string,
+      dateStr: string,
+      completed?: boolean,
+      value?: number,
+      status?: HabitLogStatus
+    ) => {
       const habit = globalHabits.find((h) => h.id === habitId);
       if (!hasSession() || !habit) return;
+      const todayStr = getTodayDateString();
+      const createdDateStr = getHabitCreatedDateString(habit, todayStr);
+      if (status === 'skipped' && (dateStr > todayStr || dateStr < createdDateStr)) {
+        return;
+      }
+
       const key = `${habitId}_${dateStr}`;
       const currentLog = globalLogs[key];
-      const newCompleted = completed ?? !currentLog?.completed;
+      const isSkipped = status === 'skipped';
+      const newCompleted = isSkipped ? false : (completed ?? !currentLog?.completed);
+      const newStatus: HabitLogStatus = isSkipped
+        ? 'skipped'
+        : (status ?? (newCompleted ? 'completed' : 'incomplete'));
+      const newValue = isSkipped ? 0 : (value ?? (newCompleted ? habit.target_value || 1 : 0));
       const now = new Date().toISOString();
       const updatedLog: HabitLog = {
         id: currentLog?.id || generateId(),
         habit_id: habitId,
         date: dateStr,
         completed: newCompleted,
-        value: value ?? (newCompleted ? habit.target_value || 1 : 0),
+        value: newValue,
+        status: newStatus,
         created_at: currentLog?.created_at || now,
         updated_at: now,
       };
@@ -1208,26 +1231,43 @@ export function useHabitStore(initialSnapshot?: HabitStoreState) {
 
   const saveHabitLogsBatch = useCallback(
     async (
-      entries: Array<{ habitId: string; dateStr: string; completed?: boolean; value?: number }>
+      entries: Array<{
+        habitId: string;
+        dateStr: string;
+        completed?: boolean;
+        value?: number;
+        status?: HabitLogStatus;
+      }>
     ) => {
       if (!hasSession() || entries.length === 0) return;
       const now = new Date().toISOString();
+      const todayStr = getTodayDateString();
       const nextLogs = { ...globalLogs };
       const deltaLogs: Record<string, HabitLog> = {};
       let hasUpdates = false;
 
-      for (const { habitId, dateStr, completed, value } of entries) {
+      for (const { habitId, dateStr, completed, value, status } of entries) {
         const habit = globalHabits.find((h) => h.id === habitId);
         if (!habit) continue;
+        const createdDateStr = getHabitCreatedDateString(habit, todayStr);
+        if (status === 'skipped' && (dateStr > todayStr || dateStr < createdDateStr)) {
+          continue;
+        }
         const key = `${habitId}_${dateStr}`;
         const currentLog = nextLogs[key];
-        const newCompleted = completed ?? !currentLog?.completed;
+        const isSkipped = status === 'skipped';
+        const newCompleted = isSkipped ? false : (completed ?? !currentLog?.completed);
+        const newStatus: HabitLogStatus = isSkipped
+          ? 'skipped'
+          : (status ?? (newCompleted ? 'completed' : 'incomplete'));
+        const newValue = isSkipped ? 0 : (value ?? (newCompleted ? habit.target_value || 1 : 0));
         const updatedLog: HabitLog = {
           id: currentLog?.id || generateId(),
           habit_id: habitId,
           date: dateStr,
           completed: newCompleted,
-          value: value ?? (newCompleted ? habit.target_value || 1 : 0),
+          value: newValue,
+          status: newStatus,
           created_at: currentLog?.created_at || now,
           updated_at: now,
         };

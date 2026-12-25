@@ -21,6 +21,7 @@ import type {
   HabitCategory,
   HabitFrequency,
   HabitLog,
+  HabitLogStatus,
   Project,
   ProjectGroup,
   ProjectStatus,
@@ -91,6 +92,7 @@ const VALID_HABIT_FREQUENCIES = new Set<HabitFrequency>([
   'weekends',
   'custom',
 ]);
+const VALID_LOG_STATUSES = new Set<HabitLogStatus>(['completed', 'incomplete', 'skipped']);
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
 const ICON_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -520,6 +522,9 @@ export async function saveHabitLogAction(
     if (!Number.isFinite(log.value) || log.value < 0 || log.value > 1_000_000) {
       return { success: false, error: 'Invalid log value.' };
     }
+    if (log.status !== undefined && !VALID_LOG_STATUSES.has(log.status)) {
+      return { success: false, error: 'Invalid log status.' };
+    }
 
     const { data: parentHabit, error: parentError } = await supabase
       .from('habits')
@@ -532,13 +537,19 @@ export async function saveHabitLogAction(
       return { success: false, error: 'Habit not found.' };
     }
 
+    const resolvedStatus: HabitLogStatus =
+      log.status === 'skipped' ? 'skipped' : log.completed ? 'completed' : 'incomplete';
+    const resolvedCompleted = resolvedStatus === 'skipped' ? false : Boolean(log.completed);
+    const resolvedValue = resolvedStatus === 'skipped' ? 0 : log.value;
+
     const { error } = await supabase.from('habit_logs').upsert(
       {
         habit_id: log.habit_id,
         user_id: user.id,
         date: log.date,
-        completed: Boolean(log.completed),
-        value: log.value,
+        completed: resolvedCompleted,
+        value: resolvedValue,
+        status: resolvedStatus,
         updated_at: new Date().toISOString(),
       },
       { onConflict: 'habit_id,date' }
@@ -575,6 +586,9 @@ export async function saveHabitLogsBatchAction(
       if (!Number.isFinite(log.value) || log.value < 0 || log.value > 1_000_000) {
         return { success: false, error: 'Invalid log value.' };
       }
+      if (log.status !== undefined && !VALID_LOG_STATUSES.has(log.status)) {
+        return { success: false, error: 'Invalid log status.' };
+      }
       dedupedByKey.set(`${log.habit_id}_${log.date}`, log);
     }
 
@@ -593,14 +607,19 @@ export async function saveHabitLogsBatchAction(
     }
 
     const nowIso = new Date().toISOString();
-    const rows = dedupedLogs.map((log) => ({
-      habit_id: log.habit_id,
-      user_id: user.id,
-      date: log.date,
-      completed: Boolean(log.completed),
-      value: log.value,
-      updated_at: nowIso,
-    }));
+    const rows = dedupedLogs.map((log) => {
+      const resolvedStatus: HabitLogStatus =
+        log.status === 'skipped' ? 'skipped' : log.completed ? 'completed' : 'incomplete';
+      return {
+        habit_id: log.habit_id,
+        user_id: user.id,
+        date: log.date,
+        completed: resolvedStatus === 'skipped' ? false : Boolean(log.completed),
+        value: resolvedStatus === 'skipped' ? 0 : log.value,
+        status: resolvedStatus,
+        updated_at: nowIso,
+      };
+    });
 
     const { error } = await supabase
       .from('habit_logs')
@@ -904,7 +923,7 @@ export async function exportFullHistoryAction(expectedUserId?: string): Promise<
         (cursor, pageSize) => {
           let query = supabase
             .from('habit_logs')
-            .select('id, habit_id, date, completed, value, created_at, updated_at')
+            .select('id, habit_id, date, completed, value, status, created_at, updated_at')
             .eq('user_id', user.id);
 
           if (cursor) {
@@ -1242,6 +1261,7 @@ export async function bulkImportDataAction(
         date: string;
         completed: boolean;
         value: number;
+        status: HabitLogStatus;
         updated_at: string;
       }
     >();
@@ -1260,12 +1280,19 @@ export async function bulkImportDataAction(
         invalidLogsSkipped++;
         continue;
       }
+      if (log.status !== undefined && !VALID_LOG_STATUSES.has(log.status)) {
+        invalidLogsSkipped++;
+        continue;
+      }
+      const resolvedStatus: HabitLogStatus =
+        log.status === 'skipped' ? 'skipped' : log.completed ? 'completed' : 'incomplete';
       dedupedValidLogs.set(`${log.habit_id}_${log.date}`, {
         habit_id: log.habit_id,
         user_id: user.id,
         date: log.date,
-        completed: Boolean(log.completed),
-        value: log.value,
+        completed: resolvedStatus === 'skipped' ? false : Boolean(log.completed),
+        value: resolvedStatus === 'skipped' ? 0 : log.value,
+        status: resolvedStatus,
         updated_at: nowIso,
       });
     }

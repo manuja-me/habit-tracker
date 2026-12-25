@@ -24,8 +24,14 @@ registerHooks({
 
 const { getTodayDateString } = await import('../src/lib/utils/date.ts');
 const { isDaySuccessful, calculateHabitStats } = await import('../src/lib/utils/streaks.ts');
-const { getHabitStep, getSteppedLog, getToggledLog } =
-  await import('../src/lib/utils/habit-input.ts');
+const {
+  getHabitStep,
+  getSteppedLog,
+  getToggledLog,
+  isHabitChecked,
+  isHabitSkipped,
+  isHabitSlipped,
+} = await import('../src/lib/utils/habit-input.ts');
 const { calculateWeaningStatus } = await import('../src/lib/utils/tapering.ts');
 const { calculateGamificationProfile } = await import('../src/lib/utils/gamification.ts');
 const { parseHabitDescription, serializeHabitDescription } =
@@ -325,4 +331,68 @@ test('Counter and toggle actions respect small targets and quit-habit ceilings',
   assert.deepEqual(getToggledLog(habit, slipped), atCeiling);
   assert.deepEqual(getToggledLog(makeHabit(), undefined), { completed: false, value: 1 });
   assert.deepEqual(getToggledLog({ ...habit, nature: 'do' }, undefined), atCeiling);
+});
+
+test('Quit habits: skipped day does not count as a slip, preserves streak, and does not advance weaning daysClean', () => {
+  const now = new Date();
+  const d0 = format(now, 'yyyy-MM-dd');
+  const d1 = format(subDays(now, 1), 'yyyy-MM-dd');
+  const d2 = format(subDays(now, 2), 'yyyy-MM-dd');
+  const d4 = format(subDays(now, 4), 'yyyy-MM-dd');
+
+  const quitHabit = makeHabit({
+    id: 'h-quit-skip',
+    nature: 'dont',
+    created_at: d4,
+    weaning: { enabled: true, protocol: 'exponential' },
+  });
+
+  const skippedLog = {
+    id: 'skip-d2',
+    habit_id: 'h-quit-skip',
+    date: d2,
+    completed: false,
+    value: 0,
+    status: 'skipped',
+    created_at: d2,
+    updated_at: d2,
+  };
+  const skippedTodayLog = {
+    id: 'skip-d0',
+    habit_id: 'h-quit-skip',
+    date: d0,
+    completed: false,
+    value: 0,
+    status: 'skipped',
+    created_at: d0,
+    updated_at: d0,
+  };
+
+  assert.equal(isHabitSkipped(skippedLog), true);
+  assert.equal(isHabitChecked(quitHabit, skippedLog), false);
+  assert.equal(isHabitSlipped(quitHabit, skippedLog), false, 'Skipped quit habit is not a slip');
+
+  const logs = {
+    [`h-quit-skip_${d2}`]: skippedLog,
+    [`h-quit-skip_${d0}`]: skippedTodayLog,
+  };
+
+  assert.equal(isDaySuccessful(quitHabit, d4, logs, d0), true);
+  assert.equal(isDaySuccessful(quitHabit, d2, logs, d0), false);
+  assert.equal(isDaySuccessful(quitHabit, d1, logs, d0), true);
+  assert.equal(isDaySuccessful(quitHabit, d0, logs, d0), false);
+
+  const stats = calculateHabitStats(quitHabit, logs);
+  assert.equal(stats.currentStreak, 3, 'Clean days d4, d3, d1 preserved across skipped d2 and d0');
+  assert.equal(stats.longestStreak, 3);
+  assert.equal(stats.totalCompletions, 3);
+  assert.equal(stats.completionRate30Days, 100, '3 clean of 3 non-skipped days = 100%');
+
+  const weaning = calculateWeaningStatus(quitHabit, logs);
+  assert.equal(
+    weaning.daysClean,
+    2,
+    '4 calendar days since d4 minus 2 skipped days (d2, d0) = 2 daysClean'
+  );
+  assert.equal(weaning.targetDaysClean, 2);
 });

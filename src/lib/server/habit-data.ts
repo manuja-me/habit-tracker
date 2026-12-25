@@ -1,7 +1,14 @@
 import type { SupabaseClient, User } from '@supabase/supabase-js';
 import { createServerSupabaseClient } from '../supabase/server';
 import { isValidUuid, safeAvatarUrl } from '../auth/validation';
-import type { Habit, HabitCategory, HabitFrequency, HabitLog, HabitType } from '../types';
+import type {
+  Habit,
+  HabitCategory,
+  HabitFrequency,
+  HabitLog,
+  HabitLogStatus,
+  HabitType,
+} from '../types';
 import {
   getPlannerCutoffDate,
   getPlannerCutoffDateString,
@@ -59,6 +66,7 @@ export interface DbLogRecord {
   date: string;
   completed: boolean;
   value: number;
+  status?: HabitLogStatus | null;
   created_at: string;
   updated_at: string;
 }
@@ -174,12 +182,15 @@ export function resolveWatermarkIso(
 export function mapDbLogsToRecord(logsData: DbLogRecord[]): Record<string, HabitLog> {
   const mappedLogs: Record<string, HabitLog> = {};
   logsData.forEach((l) => {
+    const status: HabitLogStatus =
+      l.status === 'skipped' ? 'skipped' : l.completed ? 'completed' : 'incomplete';
     mappedLogs[`${l.habit_id}_${l.date}`] = {
       id: l.id,
       habit_id: l.habit_id,
       date: l.date,
-      completed: Boolean(l.completed),
-      value: Number(l.value) || 0,
+      completed: status === 'skipped' ? false : Boolean(l.completed),
+      value: status === 'skipped' ? 0 : Number(l.value) || 0,
+      status,
       created_at: l.created_at,
       updated_at: l.updated_at,
     };
@@ -348,7 +359,7 @@ export async function loadInitialHabitData(): Promise<InitialHabitDataResult> {
     readLogs((start, end) =>
       supabase
         .from('habit_logs')
-        .select('id, habit_id, date, completed, value, created_at, updated_at')
+        .select('id, habit_id, date, completed, value, status, created_at, updated_at')
         .eq('user_id', authUser.id)
         .gte('date', windowStartDateStr)
         .order('date', { ascending: false })
