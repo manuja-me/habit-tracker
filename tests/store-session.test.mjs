@@ -49,7 +49,7 @@ registerHooks({
     }
     if (specifier === './server/actions') {
       return {
-        url: 'data:text/javascript,export const getHabitsAndLogsAction = globalThis.getTestHabits; export const saveHabitAction = () => {}, deleteHabitAction = () => {}, saveHabitLogAction = () => {}, reorderHabitsAction = () => {}, saveDayNoteAction = globalThis.writeTestNote;',
+        url: 'data:text/javascript,export const getHabitsAndLogsAction = globalThis.getTestHabits; export const saveHabitAction = () => {}, deleteHabitAction = () => {}, saveHabitLogAction = () => {}, saveHabitLogsBatchAction = () => {}, reorderHabitsAction = () => {}, saveDayNoteAction = globalThis.writeTestNote;',
         shortCircuit: true,
       };
     }

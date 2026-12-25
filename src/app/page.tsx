@@ -67,6 +67,7 @@ export default function HabitTrackerPage() {
     lastAccountActiveAt,
     isInitialSyncDone,
     toggleHabit,
+    saveHabitLogsBatch,
     addHabit,
     updateHabit,
     deleteHabit,
@@ -191,9 +192,7 @@ export default function HabitTrackerPage() {
   const handleSaveAbsenceLogs = (
     batch: Array<{ habitId: string; dateStr: string; completed: boolean; value: number }>
   ) => {
-    batch.forEach(({ habitId, dateStr, completed, value }) => {
-      toggleHabit(habitId, dateStr, completed, value);
-    });
+    void saveHabitLogsBatch(batch);
     recordCurrentVisit(currentUser?.id, true);
   };
 
