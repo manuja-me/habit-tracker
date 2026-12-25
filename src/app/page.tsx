@@ -16,6 +16,10 @@ import { calculateGamificationProfile } from '../lib/utils/gamification';
 import { getCurrentUserAction, signOutAction, type AppUser } from '../lib/server/auth';
 import { createBrowserSupabaseClient } from '../lib/supabase/client';
 import { useAppShortcuts } from '../lib/hooks/useAppShortcuts';
+import {
+  readSingleKeyShortcutsEnabled,
+  writeSingleKeyShortcutsEnabled,
+} from '../lib/utils/shortcuts';
 import { useGamificationFeedback } from '../lib/hooks/useGamificationFeedback';
 
 import { Header } from '../components/Header';
@@ -89,6 +93,10 @@ export default function HabitTrackerPage() {
   const [dismissedToastLevel, setDismissedToastLevel] = useState<number | null>(null);
 
   const [focusedIndex, setFocusedIndex] = useState<number>(0);
+  const [focusRequestId, setFocusRequestId] = useState<number>(0);
+  const [enableSingleKeyShortcuts, setEnableSingleKeyShortcuts] = useState<boolean>(() =>
+    readSingleKeyShortcutsEnabled()
+  );
   const [modalInitialNature, setModalInitialNature] = useState<'do' | 'dont'>('do');
 
   // Read initial ?tab= query parameter after mount to avoid hydration mismatch
@@ -395,6 +403,16 @@ export default function HabitTrackerPage() {
     }
   };
 
+  const handleToggleSingleKeyShortcuts = useCallback((enabled: boolean) => {
+    setEnableSingleKeyShortcuts(enabled);
+    writeSingleKeyShortcutsEnabled(enabled);
+  }, []);
+
+  const handleNavigateHabit = useCallback((nextIndex: number) => {
+    setFocusedIndex(nextIndex);
+    setFocusRequestId((prev) => prev + 1);
+  }, []);
+
   const hasOpenModal =
     isSettingsModalOpen ||
     isHabitModalOpen ||
@@ -408,9 +426,10 @@ export default function HabitTrackerPage() {
     activeTab,
     isUnlocked: isUnlocked === true && isVaultReady,
     hasOpenModal,
+    enableSingleKeyShortcuts,
     displayedDailyHabits,
     safeFocusedIndex,
-    setFocusedIndex,
+    onNavigateHabit: handleNavigateHabit,
     logs,
     selectedDate,
     setSelectedDate,
@@ -485,6 +504,8 @@ export default function HabitTrackerPage() {
                 statsMap={statsMap}
                 selectedDate={selectedDate}
                 safeFocusedIndex={safeFocusedIndex}
+                focusRequestId={focusRequestId}
+                onFocusIndex={setFocusedIndex}
                 onToggleHabit={toggleHabit}
                 onEditHabit={handleEditHabit}
                 onDeleteHabit={deleteHabit}
@@ -546,6 +567,8 @@ export default function HabitTrackerPage() {
         isOpen={isSettingsModalOpen}
         onClose={() => setIsSettingsModalOpen(false)}
         onOpenShortcutsModal={() => setIsShortcutsModalOpen(true)}
+        enableSingleKeyShortcuts={enableSingleKeyShortcuts}
+        onToggleSingleKeyShortcuts={handleToggleSingleKeyShortcuts}
         onOpenShareModal={() => setIsShareModalOpen(true)}
         onOpenNotificationModal={() => setIsNotificationModalOpen(true)}
         onTriggerAbsenceCheck={handleTriggerAudit}
@@ -567,6 +590,7 @@ export default function HabitTrackerPage() {
       <ShortcutsModal
         isOpen={isShortcutsModalOpen}
         onClose={() => setIsShortcutsModalOpen(false)}
+        enableSingleKeyShortcuts={enableSingleKeyShortcuts}
       />
 
       {/* Share Streak & Stats Modal */}

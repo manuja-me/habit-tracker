@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { Habit, HabitLog } from '../lib/types';
 import { calculateHabitStats } from '../lib/utils/streaks';
@@ -17,6 +17,8 @@ interface DailyHabitsListProps {
   statsMap: Record<string, ReturnType<typeof calculateHabitStats>>;
   selectedDate: string;
   safeFocusedIndex: number;
+  focusRequestId?: number;
+  onFocusIndex?: (index: number) => void;
   onToggleHabit: (habitId: string, date: string, completed?: boolean, value?: number) => void;
   onEditHabit: (habit: Habit) => void;
   onDeleteHabit: (habitId: string) => void;
@@ -50,6 +52,8 @@ export function DailyHabitsList({
   statsMap,
   selectedDate,
   safeFocusedIndex,
+  focusRequestId = 0,
+  onFocusIndex,
   onToggleHabit,
   onEditHabit,
   onDeleteHabit,
@@ -57,6 +61,26 @@ export function DailyHabitsList({
   onOpenAddModal,
 }: DailyHabitsListProps) {
   const [draggedHabitId, setDraggedHabitId] = useState<string | null>(null);
+  const toggleButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const lastHandledFocusRequestIdRef = useRef<number>(0);
+
+  const registerToggleButton = useCallback((habitId: string, el: HTMLButtonElement | null) => {
+    if (el) {
+      toggleButtonRefs.current.set(habitId, el);
+    } else {
+      toggleButtonRefs.current.delete(habitId);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (focusRequestId === 0 || focusRequestId === lastHandledFocusRequestIdRef.current) {
+      return;
+    }
+    lastHandledFocusRequestIdRef.current = focusRequestId;
+    const targetHabit = displayedDailyHabits[safeFocusedIndex];
+    if (!targetHabit) return;
+    toggleButtonRefs.current.get(targetHabit.id)?.focus();
+  }, [focusRequestId, displayedDailyHabits, safeFocusedIndex]);
 
   const handleDragStart = (habitId: string) => {
     setDraggedHabitId(habitId);
@@ -142,6 +166,12 @@ export function DailyHabitsList({
               dateStr={selectedDate}
               isFocused={globalIdx === safeFocusedIndex}
               isDraggable={true}
+              onRegisterToggleButton={registerToggleButton}
+              onFocusRow={() => {
+                if (globalIdx !== -1) {
+                  onFocusIndex?.(globalIdx);
+                }
+              }}
               onToggle={onToggleHabit}
               onEdit={onEditHabit}
               onDelete={onDeleteHabit}
@@ -207,7 +237,7 @@ export function DailyHabitsList({
           </div>
         </div>
       ) : (
-        <div className="space-y-7">
+        <div data-habit-list-container="true" className="space-y-7">
           {doHabits.length > 0 && renderLedgerSection(doHabits, 'Build', 'habits-section-build')}
 
           {dontHabits.length > 0 && renderLedgerSection(dontHabits, 'Quit', 'habits-section-quit')}

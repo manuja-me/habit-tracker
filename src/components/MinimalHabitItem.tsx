@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   Check,
   Flame,
@@ -39,6 +39,8 @@ interface MinimalHabitItemProps {
   dateStr: string;
   isFocused?: boolean;
   isDraggable?: boolean;
+  onRegisterToggleButton?: (habitId: string, el: HTMLButtonElement | null) => void;
+  onFocusRow?: () => void;
   onToggle: (habitId: string, dateStr: string, completed?: boolean, value?: number) => void;
   onEdit: (habit: Habit) => void;
   onDelete: (habitId: string) => void;
@@ -57,6 +59,8 @@ export function MinimalHabitItem({
   dateStr,
   isFocused,
   isDraggable = true,
+  onRegisterToggleButton,
+  onFocusRow,
   onToggle,
   onEdit,
   onDelete,
@@ -68,6 +72,13 @@ export function MinimalHabitItem({
   const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
   const [isUrgeSurferOpen, setIsUrgeSurferOpen] = useState(false);
   const [numericDraft, setNumericDraft] = useState<string | null>(null);
+
+  const setToggleButtonRef = useCallback(
+    (el: HTMLButtonElement | null) => {
+      onRegisterToggleButton?.(habit.id, el);
+    },
+    [habit.id, onRegisterToggleButton]
+  );
 
   const isDont = habit.nature === 'dont';
   const isCompleted = isHabitChecked(habit, log);
@@ -146,6 +157,7 @@ export function MinimalHabitItem({
     <div
       role="listitem"
       draggable={isDraggable}
+      onFocusCapture={onFocusRow}
       onDragStart={onDragStart}
       onDragOver={onDragOver}
       onDrop={onDrop}
@@ -174,6 +186,7 @@ export function MinimalHabitItem({
 
           {/* 44x44px Completion / Status Control */}
           <button
+            ref={setToggleButtonRef}
             type="button"
             onClick={handleToggleClick}
             aria-pressed={isCompleted}
