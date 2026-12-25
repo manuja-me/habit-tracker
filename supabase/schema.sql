@@ -133,6 +133,7 @@ CREATE TABLE public.habit_logs (
 CREATE INDEX idx_habit_logs_user_date ON public.habit_logs(user_id, date DESC, id ASC);
 CREATE INDEX idx_habit_logs_user_updated ON public.habit_logs(user_id, updated_at, id);
 CREATE INDEX idx_habit_logs_habit_date ON public.habit_logs(habit_id, date);
+CREATE INDEX idx_habit_logs_user_updated_at ON public.habit_logs(user_id, updated_at DESC);
 
 CREATE TRIGGER set_habit_logs_updated_at
     BEFORE UPDATE ON public.habit_logs

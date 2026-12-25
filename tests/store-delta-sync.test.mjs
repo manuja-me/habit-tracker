@@ -34,7 +34,7 @@ registerHooks({
     }
     if (specifier === './server/actions') {
       return {
-        url: 'data:text/javascript,export const getHabitsAndLogsAction = globalThis.getDeltaTestHabits; export const saveHabitAction = () => {}, deleteHabitAction = () => {}, saveHabitLogAction = () => {}, reorderHabitsAction = () => {}, saveDayNoteAction = () => {};',
+        url: 'data:text/javascript,export const getHabitsAndLogsAction = globalThis.getDeltaTestHabits; export const getHistoricalHabitLogsAction = () => {}, saveHabitAction = () => {}, deleteHabitAction = () => {}, saveHabitLogAction = () => {}, reorderHabitsAction = () => {}, saveDayNoteAction = () => {};',
         shortCircuit: true,
       };
     }
@@ -105,7 +105,13 @@ test('store passes logsSince on subsequent syncs, merges deltas, prunes stale lo
     updated_at: '2024-01-01T08:00:00.000Z',
   };
 
-  // 1. First sync: no cursor sent, hydrates full logs and persists cursor
+  const cursor1 = new Date(Date.now() - 120_000).toISOString();
+  const cursor2 = new Date(Date.now() - 60_000).toISOString();
+  const cursor3 = new Date(Date.now() - 30_000).toISOString();
+  const cursor4 = new Date(Date.now() - 10_000).toISOString();
+  const cursor5 = new Date().toISOString();
+
+  // 1. First sync: no watermark sent, hydrates logs and persists watermark
   setCurrentUser(userA);
   nextSyncResponse = {
     success: true,
@@ -118,21 +124,23 @@ test('store passes logsSince on subsequent syncs, merges deltas, prunes stale lo
       [`habit-1_${expiredDate}`]: expiredLog,
     },
     logsMode: 'full',
-    logsCursor: '2026-12-25T10:00:00.000Z',
+    logsCursor: cursor1,
+    syncMode: 'window',
+    syncedAt: cursor1,
     dayNotes: {},
   };
   await useHabitStore().syncWithCloud();
 
   assert.equal(syncCalls.length, 1);
   assert.equal(syncCalls[0].options, undefined);
-  assert.equal(storage.get(`zenith_logs_sync_cursor_${userA.id}`), '2026-12-25T10:00:00.000Z');
+  assert.equal(storage.get(`zenith_logs_watermark_${userA.id}`), cursor1);
   assert.equal(Object.keys(useHabitStore().logs).length, 3);
 
-  // 2. Second sync (delta): passes logsSince, merges updated log, prunes deleted/archived habit-2 and expired log
+  // 2. Second sync (delta): passes sinceUpdatedAt, merges updated log, prunes deleted/archived habit-2 and expired log
   const updatedLog1 = {
     ...log1,
     value: 5,
-    updated_at: '2026-12-25T10:05:00.000Z',
+    updated_at: cursor2,
   };
   nextSyncResponse = {
     success: true,
@@ -143,19 +151,21 @@ test('store passes logsSince on subsequent syncs, merges deltas, prunes stale lo
       [`habit-1_${today}`]: updatedLog1,
     },
     logsMode: 'delta',
-    logsCursor: '2026-12-25T10:05:00.000Z',
+    logsCursor: cursor2,
+    syncMode: 'delta',
+    syncedAt: cursor2,
     dayNotes: {},
   };
   await useHabitStore().syncWithCloud();
 
   assert.equal(syncCalls.length, 2);
-  assert.deepEqual(syncCalls[1].options, { logsSince: '2026-12-25T10:00:00.000Z' });
+  assert.deepEqual(syncCalls[1].options, { sinceUpdatedAt: cursor1 });
   assert.deepEqual(useHabitStore().logs, {
     [`habit-1_${today}`]: updatedLog1,
   });
-  assert.equal(storage.get(`zenith_logs_sync_cursor_${userA.id}`), '2026-12-25T10:05:00.000Z');
+  assert.equal(storage.get(`zenith_logs_watermark_${userA.id}`), cursor2);
 
-  // 3. Third sync (empty delta): passes new cursor and skips redundant localStorage writes
+  // 3. Third sync (empty delta): passes new watermark and skips redundant log/habit localStorage writes
   setItemCalls = [];
   nextSyncResponse = {
     success: true,
@@ -164,29 +174,35 @@ test('store passes logsSince on subsequent syncs, merges deltas, prunes stale lo
     habits: [habit1],
     logs: {},
     logsMode: 'delta',
-    logsCursor: '2026-12-25T10:06:00.000Z',
+    logsCursor: cursor3,
+    syncMode: 'delta',
+    syncedAt: cursor3,
     dayNotes: {},
   };
   await useHabitStore().syncWithCloud(true);
 
   assert.equal(syncCalls.length, 3);
-  assert.deepEqual(syncCalls[2].options, { logsSince: '2026-12-25T10:05:00.000Z' });
-  assert.equal(setItemCalls.length, 0, 'empty delta sync must not write to localStorage');
-
-  // 4. Reload simulation via loadLocalDataFromStorage restores persisted cursor
-  // Simulate in-memory reset without purging vault cache by switching userB -> userA
-  // First verify sign-out (clearLocalUserData) purges userA cursor
-  clearLocalUserData();
+  assert.deepEqual(syncCalls[2].options, { sinceUpdatedAt: cursor2 });
   assert.equal(
-    storage.has(`zenith_logs_sync_cursor_${userA.id}`),
+    setItemCalls.some(
+      ([key]) => key === `zenith_logs_${userA.id}` || key === `zenith_habits_${userA.id}`
+    ),
     false,
-    'clearLocalUserData must purge per-user sync cursor'
+    'empty delta sync must not rewrite habits or logs to localStorage'
   );
 
-  // Seed userA localStorage to verify reload hydration uses stored cursor
+  // 4. Verify sign-out (clearLocalUserData) purges userA watermark
+  clearLocalUserData();
+  assert.equal(
+    storage.has(`zenith_logs_watermark_${userA.id}`),
+    false,
+    'clearLocalUserData must purge per-user sync watermark'
+  );
+
+  // Seed userA localStorage to verify reload hydration uses stored watermark
   storage.set(`zenith_habits_${userA.id}`, JSON.stringify([habit1]));
   storage.set(`zenith_logs_${userA.id}`, JSON.stringify({ [`habit-1_${today}`]: updatedLog1 }));
-  storage.set(`zenith_logs_sync_cursor_${userA.id}`, '2026-12-25T10:05:00.000Z');
+  storage.set(`zenith_logs_watermark_${userA.id}`, cursor2);
   setCurrentUser(userA);
   loadLocalDataFromStorage(userA.id);
 
@@ -197,13 +213,15 @@ test('store passes logsSince on subsequent syncs, merges deltas, prunes stale lo
     habits: [habit1],
     logs: {},
     logsMode: 'delta',
-    logsCursor: '2026-12-25T10:07:00.000Z',
+    logsCursor: cursor4,
+    syncMode: 'delta',
+    syncedAt: cursor4,
     dayNotes: {},
   };
   await useHabitStore().syncWithCloud();
-  assert.deepEqual(syncCalls[3].options, { logsSince: '2026-12-25T10:05:00.000Z' });
+  assert.deepEqual(syncCalls[3].options, { sinceUpdatedAt: cursor2 });
 
-  // 5. Switching accounts resets in-memory cursor so userB starts with a full sync
+  // 5. Switching accounts resets in-memory watermark so userB starts with a full window sync
   setCurrentUser(userB);
   nextSyncResponse = {
     success: true,
@@ -212,13 +230,15 @@ test('store passes logsSince on subsequent syncs, merges deltas, prunes stale lo
     habits: [],
     logs: {},
     logsMode: 'full',
-    logsCursor: '2026-12-25T10:08:00.000Z',
+    logsCursor: cursor5,
+    syncMode: 'window',
+    syncedAt: cursor5,
     dayNotes: {},
   };
   await useHabitStore().syncWithCloud();
   assert.equal(
     syncCalls[4].options,
     undefined,
-    'account switch must reset cursor and run full sync'
+    'account switch must reset watermark and run full window sync'
   );
 });

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import dynamic from 'next/dynamic';
 import {
   Check,
   Flame,
@@ -23,7 +24,11 @@ import {
 } from '../lib/utils/habit-input';
 import { calculateWeaningStatus } from '../lib/utils/tapering';
 import { Progress } from './ui/progress';
-import { UrgeSurferModal } from './UrgeSurferModal';
+
+const UrgeSurferModal = dynamic(
+  () => import('./UrgeSurferModal').then((mod) => mod.UrgeSurferModal),
+  { ssr: false }
+);
 
 function HabitIconDisplay({ iconName, className }: { iconName: string; className?: string }) {
   const Icon = AVAILABLE_ICONS[iconName] || Flame;

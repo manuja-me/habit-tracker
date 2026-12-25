@@ -112,6 +112,7 @@ export async function fetchActiveHabitLogs(params: {
   supabase: Pick<SupabaseClient, 'from'>;
   userId: string;
   cutoffDateStr: string;
+  beforeDateStr?: string;
   logsSince?: string;
   now?: Date;
   pageSize?: number;
@@ -125,6 +126,7 @@ export async function fetchActiveHabitLogs(params: {
     supabase,
     userId,
     cutoffDateStr,
+    beforeDateStr,
     logsSince,
     now = new Date(),
     pageSize = DEFAULT_LOG_PAGE_SIZE,
@@ -170,6 +172,10 @@ export async function fetchActiveHabitLogs(params: {
           .eq('user_id', userId)
           .eq('habits.archived', false)
           .gte('date', cutoffDateStr);
+
+        if (beforeDateStr) {
+          query = query.lt('date', beforeDateStr);
+        }
 
         if (cursor) {
           query = query.or(buildFullLogKeysetFilter(cursor));
