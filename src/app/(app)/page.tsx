@@ -9,29 +9,29 @@ import {
   clearLocalUserData,
   loadLocalDataFromStorage,
   setCurrentUser,
-} from '../lib/store';
-import { Habit } from '../lib/types';
-import { calculateHabitStats, isDaySuccessful } from '../lib/utils/streaks';
-import { getTodayDateString, isHabitDueOnDate } from '../lib/utils/date';
-import { calculateGamificationProfile } from '../lib/utils/gamification';
-import { getCurrentUserAction, signOutAction, type AppUser } from '../lib/server/auth';
-import { createBrowserSupabaseClient } from '../lib/supabase/client';
-import { useAppShortcuts } from '../lib/hooks/useAppShortcuts';
-import { useGamificationFeedback } from '../lib/hooks/useGamificationFeedback';
+} from '@/lib/store';
+import { Habit } from '@/lib/types';
+import { calculateHabitStats, isDaySuccessful } from '@/lib/utils/streaks';
+import { getTodayDateString, isHabitDueOnDate } from '@/lib/utils/date';
+import { calculateGamificationProfile } from '@/lib/utils/gamification';
+import { getCurrentUserAction, signOutAction, type AppUser } from '@/lib/server/auth';
+import { createBrowserSupabaseClient } from '@/lib/supabase/client';
+import { useAppShortcuts } from '@/lib/hooks/useAppShortcuts';
+import { useGamificationFeedback } from '@/lib/hooks/useGamificationFeedback';
 
-import { Header } from '../components/Header';
-import { ViewTabs, ActiveTab } from '../components/ViewTabs';
-import { DailyHabitsList } from '../components/DailyHabitsList';
-import type { HabitFormData } from '../components/HabitModal';
-import { LoadingScreen } from '../components/LoadingScreen';
-import { AppFooter } from '../components/AppFooter';
+import { Header } from '@/components/Header';
+import { ViewTabs, ActiveTab } from '@/components/ViewTabs';
+import { DailyHabitsList } from '@/components/DailyHabitsList';
+import type { HabitFormData } from '@/components/HabitModal';
+import { LoadingScreen } from '@/components/LoadingScreen';
+import { AppFooter } from '@/components/AppFooter';
 import {
   checkInactivity,
   recordCurrentVisit,
   AbsenceDetectionResult,
   LAST_VISIT_STORAGE_KEY,
   LAST_ACKNOWLEDGED_ABSENCE_KEY,
-} from '../lib/utils/presence';
+} from '@/lib/utils/presence';
 
 function ViewLoadingFallback({ label, compact = false }: { label: string; compact?: boolean }) {
   return (
@@ -59,13 +59,13 @@ function ViewLoadingFallback({ label, compact = false }: { label: string; compac
   );
 }
 
-const WeeklyGrid = dynamic(() => import('../components/WeeklyGrid').then((m) => m.WeeklyGrid), {
+const WeeklyGrid = dynamic(() => import('@/components/WeeklyGrid').then((m) => m.WeeklyGrid), {
   ssr: false,
   loading: () => <ViewLoadingFallback label="Loading weekly view" />,
 });
 
 const MinimalHeatmap = dynamic(
-  () => import('../components/MinimalHeatmap').then((m) => m.MinimalHeatmap),
+  () => import('@/components/MinimalHeatmap').then((m) => m.MinimalHeatmap),
   {
     ssr: false,
     loading: () => <ViewLoadingFallback label="Loading heatmap view" />,
@@ -73,7 +73,7 @@ const MinimalHeatmap = dynamic(
 );
 
 const AnalyticsView = dynamic(
-  () => import('../components/AnalyticsView').then((m) => m.AnalyticsView),
+  () => import('@/components/AnalyticsView').then((m) => m.AnalyticsView),
   {
     ssr: false,
     loading: () => <ViewLoadingFallback label="Loading analytics view" />,
@@ -81,7 +81,7 @@ const AnalyticsView = dynamic(
 );
 
 const DailyPlanner = dynamic(
-  () => import('../components/DailyPlanner').then((m) => m.DailyPlanner),
+  () => import('@/components/DailyPlanner').then((m) => m.DailyPlanner),
   {
     ssr: false,
     loading: () => <ViewLoadingFallback label="Loading daily planner" compact />,
@@ -89,39 +89,39 @@ const DailyPlanner = dynamic(
 );
 
 const ProjectsView = dynamic(
-  () => import('../components/ProjectsView').then((m) => m.ProjectsView),
+  () => import('@/components/ProjectsView').then((m) => m.ProjectsView),
   {
     ssr: false,
     loading: () => <ViewLoadingFallback label="Loading projects view" />,
   }
 );
 
-const HabitModal = dynamic(() => import('../components/HabitModal').then((m) => m.HabitModal), {
+const HabitModal = dynamic(() => import('@/components/HabitModal').then((m) => m.HabitModal), {
   ssr: false,
 });
 
 const SettingsModal = dynamic(
-  () => import('../components/SettingsModal').then((m) => m.SettingsModal),
+  () => import('@/components/SettingsModal').then((m) => m.SettingsModal),
   { ssr: false }
 );
 
 const ShortcutsModal = dynamic(
-  () => import('../components/ShortcutsModal').then((m) => m.ShortcutsModal),
+  () => import('@/components/ShortcutsModal').then((m) => m.ShortcutsModal),
   { ssr: false }
 );
 
 const ShareStreakModal = dynamic(
-  () => import('../components/ShareStreakModal').then((m) => m.ShareStreakModal),
+  () => import('@/components/ShareStreakModal').then((m) => m.ShareStreakModal),
   { ssr: false }
 );
 
 const NotificationModal = dynamic(
-  () => import('../components/NotificationModal').then((m) => m.NotificationModal),
+  () => import('@/components/NotificationModal').then((m) => m.NotificationModal),
   { ssr: false }
 );
 
 const AbsenceCatchUpModal = dynamic(
-  () => import('../components/AbsenceCatchUpModal').then((m) => m.AbsenceCatchUpModal),
+  () => import('@/components/AbsenceCatchUpModal').then((m) => m.AbsenceCatchUpModal),
   { ssr: false }
 );
 

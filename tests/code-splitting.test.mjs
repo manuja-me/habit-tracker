@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-const pageSource = readFileSync(new URL('../src/app/page.tsx', import.meta.url), 'utf8');
+const pageSource = readFileSync(new URL('../src/app/(app)/page.tsx', import.meta.url), 'utf8');
 const habitItemSource = readFileSync(
   new URL('../src/components/MinimalHabitItem.tsx', import.meta.url),
   'utf8'
@@ -27,7 +27,7 @@ const DEFERRED_PAGE_COMPONENTS = [
   'AbsenceCatchUpModal',
 ];
 
-test('src/app/page.tsx dynamically loads deferred views and modals without static value imports', () => {
+test('src/app/(app)/page.tsx dynamically loads deferred views and modals without static value imports', () => {
   assert.match(
     pageSource,
     /import\s+dynamic\s+from\s+['"]next\/dynamic['"]/,
@@ -36,13 +36,13 @@ test('src/app/page.tsx dynamically loads deferred views and modals without stati
 
   assert.match(
     pageSource,
-    /import\s+type\s+\{\s*HabitFormData\s*\}\s+from\s+['"]\.\.\/components\/HabitModal['"]/,
+    /import\s+type\s+\{\s*HabitFormData\s*\}\s+from\s+['"]@\/components\/HabitModal['"]/,
     'page.tsx must import HabitFormData as a type-only import'
   );
 
   for (const name of DEFERRED_PAGE_COMPONENTS) {
     const staticValueImport = new RegExp(
-      `^import\\s+(?!type\\b)[^;\\n]*from\\s+['"]\\.\\.\\/components\\/${name}['"]`,
+      `^import\\s+(?!type\\b)[^;\\n]*from\\s+['"](?:@|\\.\\.(?:\\/\\.\\.)?)\\/components\\/${name}['"]`,
       'm'
     );
     assert.equal(
@@ -52,13 +52,13 @@ test('src/app/page.tsx dynamically loads deferred views and modals without stati
     );
 
     const dynamicLoader = new RegExp(
-      `const\\s+${name}\\s*=\\s*dynamic\\([\\s\\S]*?import\\(['"]\\.\\.\\/components\\/${name}['"]\\)`
+      `const\\s+${name}\\s*=\\s*dynamic\\([\\s\\S]*?import\\(['"]@\\/components\\/${name}['"]\\)`
     );
     assert.match(pageSource, dynamicLoader, `page.tsx must load ${name} via next/dynamic`);
   }
 });
 
-test('src/app/page.tsx conditionally mounts modals and gates desktop DailyPlanner at 1280px', () => {
+test('src/app/(app)/page.tsx conditionally mounts modals and gates desktop DailyPlanner at 1280px', () => {
   const modalGuards = [
     ['SettingsModal', /\{isSettingsModalOpen\s*&&\s*\(\s*<SettingsModal/],
     ['HabitModal', /\{isHabitModalOpen\s*&&\s*\(\s*<HabitModal/],
