@@ -136,7 +136,7 @@ export function recordCurrentVisit(userId?: string, forceServer = false): void {
   }
 }
 
-export function acknowledgeAbsence(userId?: string): void {
+export function acknowledgeAbsence(userId: string): void {
   if (typeof window === 'undefined' || !userId) return;
   try {
     const nowIso = new Date().toISOString();
