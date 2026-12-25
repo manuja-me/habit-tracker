@@ -150,6 +150,50 @@ async function requireExpectedAccount(expectedUserId?: string) {
   return auth;
 }
 
+type OwnedTable = 'habits' | 'projects' | 'project_groups';
+
+async function deleteOwnedRecord(
+  table: OwnedTable,
+  id: string,
+  expectedUserId: string | undefined,
+  invalidIdMessage: string,
+  defaultErrorMessage: string
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const { supabase, user } = await requireExpectedAccount(expectedUserId);
+    if (!isValidUuid(id)) {
+      return { success: false, error: invalidIdMessage };
+    }
+
+    const { error } = await supabase.from(table).delete().eq('id', id).eq('user_id', user.id);
+    if (error) throw error;
+    return { success: true };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err, defaultErrorMessage) };
+  }
+}
+
+async function upsertOwnedRecord(
+  supabase: SupabaseClient,
+  table: OwnedTable,
+  id: string,
+  userId: string,
+  payload: Record<string, unknown>
+): Promise<void> {
+  const { data: existing, error: lookupError } = await supabase
+    .from(table)
+    .select('id')
+    .eq('id', id)
+    .eq('user_id', userId)
+    .maybeSingle();
+  if (lookupError) throw lookupError;
+
+  const { error } = existing
+    ? await supabase.from(table).update(payload).eq('id', id).eq('user_id', userId)
+    : await supabase.from(table).insert(payload);
+  if (error) throw error;
+}
+
 export interface ActionUserSummary {
   id: string;
   username: string;
@@ -405,14 +449,6 @@ export async function saveHabitAction(
       return { success: false, error: 'A habit cannot replace itself.' };
     }
 
-    const { data: existingHabit, error: lookupError } = await supabase
-      .from('habits')
-      .select('id')
-      .eq('id', habit.id)
-      .eq('user_id', user.id)
-      .maybeSingle();
-    if (lookupError) throw lookupError;
-
     if (replacementId) {
       const { data: repHabit, error: repError } = await supabase
         .from('habits')
@@ -452,11 +488,7 @@ export async function saveHabitAction(
       updated_at: new Date().toISOString(),
     };
 
-    const { error } = existingHabit
-      ? await supabase.from('habits').update(habitPayload).eq('id', habit.id).eq('user_id', user.id)
-      : await supabase.from('habits').insert(habitPayload);
-
-    if (error) throw error;
+    await upsertOwnedRecord(supabase, 'habits', habit.id, user.id, habitPayload);
     return { success: true };
   } catch (err: unknown) {
     return { success: false, error: getErrorMessage(err, 'Failed to save habit') };
@@ -467,23 +499,13 @@ export async function deleteHabitAction(
   habitId: string,
   expectedUserId?: string
 ): Promise<{ success: boolean; error?: string }> {
-  try {
-    const { supabase, user } = await requireExpectedAccount(expectedUserId);
-    if (!isValidUuid(habitId)) {
-      return { success: false, error: 'Invalid habit ID.' };
-    }
-
-    const { error } = await supabase
-      .from('habits')
-      .delete()
-      .eq('id', habitId)
-      .eq('user_id', user.id);
-    if (error) throw error;
-
-    return { success: true };
-  } catch (err: unknown) {
-    return { success: false, error: getErrorMessage(err, 'Failed to delete habit') };
-  }
+  return deleteOwnedRecord(
+    'habits',
+    habitId,
+    expectedUserId,
+    'Invalid habit ID.',
+    'Failed to delete habit'
+  );
 }
 
 export async function saveHabitLogAction(
@@ -707,14 +729,6 @@ export async function saveProjectAction(
       done: Boolean(t?.done),
     }));
 
-    const { data: existing, error: lookupError } = await supabase
-      .from('projects')
-      .select('id')
-      .eq('id', project.id)
-      .eq('user_id', user.id)
-      .maybeSingle();
-    if (lookupError) throw lookupError;
-
     const projectPayload = {
       id: project.id,
       user_id: user.id,
@@ -726,14 +740,7 @@ export async function saveProjectAction(
       sort_order: Number.isFinite(project.order) ? Math.trunc(project.order) : 0,
     };
 
-    const { error } = existing
-      ? await supabase
-          .from('projects')
-          .update(projectPayload)
-          .eq('id', project.id)
-          .eq('user_id', user.id)
-      : await supabase.from('projects').insert(projectPayload);
-    if (error) throw error;
+    await upsertOwnedRecord(supabase, 'projects', project.id, user.id, projectPayload);
     return { success: true };
   } catch (err: unknown) {
     return { success: false, error: getErrorMessage(err, 'Failed to save project') };
@@ -760,14 +767,6 @@ export async function saveProjectGroupAction(
         ? group.color.trim()
         : '#A83B24';
 
-    const { data: existing, error: lookupError } = await supabase
-      .from('project_groups')
-      .select('id')
-      .eq('id', group.id)
-      .eq('user_id', user.id)
-      .maybeSingle();
-    if (lookupError) throw lookupError;
-
     const groupPayload = {
       id: group.id,
       user_id: user.id,
@@ -776,14 +775,7 @@ export async function saveProjectGroupAction(
       color: cleanColor,
     };
 
-    const { error } = existing
-      ? await supabase
-          .from('project_groups')
-          .update(groupPayload)
-          .eq('id', group.id)
-          .eq('user_id', user.id)
-      : await supabase.from('project_groups').insert(groupPayload);
-    if (error) throw error;
+    await upsertOwnedRecord(supabase, 'project_groups', group.id, user.id, groupPayload);
     return { success: true };
   } catch (err: unknown) {
     return { success: false, error: getErrorMessage(err, 'Failed to save organization') };
@@ -794,38 +786,24 @@ export async function deleteProjectGroupAction(
   groupId: string,
   expectedUserId?: string
 ): Promise<{ success: boolean; error?: string }> {
-  try {
-    const { supabase, user } = await requireExpectedAccount(expectedUserId);
-    if (!isValidUuid(groupId)) return { success: false, error: 'Invalid id.' };
-
-    const { error } = await supabase
-      .from('project_groups')
-      .delete()
-      .eq('id', groupId)
-      .eq('user_id', user.id);
-    if (error) throw error;
-    return { success: true };
-  } catch (err: unknown) {
-    return { success: false, error: getErrorMessage(err, 'Failed to delete organization') };
-  }
+  return deleteOwnedRecord(
+    'project_groups',
+    groupId,
+    expectedUserId,
+    'Invalid id.',
+    'Failed to delete organization'
+  );
 }
 
 export async function deleteProjectAction(
   projectId: string,
   expectedUserId?: string
 ): Promise<{ success: boolean; error?: string }> {
-  try {
-    const { supabase, user } = await requireExpectedAccount(expectedUserId);
-    if (!isValidUuid(projectId)) return { success: false, error: 'Invalid project id.' };
-
-    const { error } = await supabase
-      .from('projects')
-      .delete()
-      .eq('id', projectId)
-      .eq('user_id', user.id);
-    if (error) throw error;
-    return { success: true };
-  } catch (err: unknown) {
-    return { success: false, error: getErrorMessage(err, 'Failed to delete project') };
-  }
+  return deleteOwnedRecord(
+    'projects',
+    projectId,
+    expectedUserId,
+    'Invalid project id.',
+    'Failed to delete project'
+  );
 }
