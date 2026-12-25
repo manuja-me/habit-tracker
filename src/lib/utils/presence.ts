@@ -110,6 +110,17 @@ export function checkInactivity(
   }
 }
 
+export function recordLocalVisit(userId?: string): void {
+  if (typeof window === 'undefined' || !userId) return;
+  try {
+    const nowIso = new Date().toISOString();
+    localStorage.setItem(getLastVisitKey(userId), nowIso);
+    lastServerVisitPingMs = Date.now();
+  } catch (e) {
+    console.error('Failed to record local visit timestamp', e);
+  }
+}
+
 export function recordCurrentVisit(userId?: string, forceServer = false): void {
   if (typeof window === 'undefined' || !userId) return;
   try {

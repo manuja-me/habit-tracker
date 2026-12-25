@@ -1,10 +1,12 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { Habit, HabitLog } from '../lib/types';
 import { MoveDirection, reorderHabitInSection } from '../lib/utils/habit-reorder';
 import { calculateHabitStats } from '../lib/utils/streaks';
+import { calculateWeaningStatusMap } from '../lib/utils/tapering';
+import { getHabitCategoryLabel, HABIT_CATEGORIES, isHabitCategory } from '../lib/utils/categories';
 import { MinimalHabitItem } from './MinimalHabitItem';
 
 interface DailyHabitsListProps {
@@ -57,7 +59,7 @@ export function DailyHabitsList({
   onReorderHabits,
   onOpenAddModal,
 }: DailyHabitsListProps) {
-  const [draggedHabitId, setDraggedHabitId] = useState<string | null>(null);
+  const draggedHabitIdRef = useRef<string | null>(null);
   const [liveAnnouncement, setLiveAnnouncement] = useState('');
   const [pendingFocus, setPendingFocus] = useState<{
     habitId: string;
@@ -95,50 +97,96 @@ export function DailyHabitsList({
     }
   }, [pendingFocus]);
 
-  const handleMoveHabit = (
-    sectionHabits: Habit[],
-    sectionHeading: string,
-    habit: Habit,
-    direction: MoveDirection
-  ) => {
-    const result = reorderHabitInSection(habits, sectionHabits, habit.id, direction);
-    if (!result.moved) return;
+  const handleMoveHabit = useCallback(
+    (habit: Habit, direction: MoveDirection) => {
+      const isQuit = habit.nature === 'dont';
+      const sectionHabits = isQuit ? dontHabits : doHabits;
+      const sectionHeading = isQuit ? 'Quit' : 'Build';
+      const result = reorderHabitInSection(habits, sectionHabits, habit.id, direction);
+      if (!result.moved) return;
 
-    setPendingFocus((prev) => ({
-      habitId: habit.id,
-      direction,
-      nonce: (prev?.nonce ?? 0) + 1,
-    }));
-    setLiveAnnouncement(
-      `Moved ${habit.title} to position ${result.newSectionIndex + 1} of ${result.sectionTotal} in ${sectionHeading}.`
-    );
-    onReorderHabits(result.habits);
-  };
+      setPendingFocus((prev) => ({
+        habitId: habit.id,
+        direction,
+        nonce: (prev?.nonce ?? 0) + 1,
+      }));
+      setLiveAnnouncement(
+        `Moved ${habit.title} to position ${result.newSectionIndex + 1} of ${result.sectionTotal} in ${sectionHeading}.`
+      );
+      onReorderHabits(result.habits);
+    },
+    [habits, doHabits, dontHabits, onReorderHabits]
+  );
 
-  const handleDragStart = (habitId: string) => {
-    setDraggedHabitId(habitId);
-  };
+  const handleMoveUp = useCallback(
+    (habit: Habit) => {
+      handleMoveHabit(habit, 'up');
+    },
+    [handleMoveHabit]
+  );
 
-  const handleDragOver = (e: React.DragEvent) => {
+  const handleMoveDown = useCallback(
+    (habit: Habit) => {
+      handleMoveHabit(habit, 'down');
+    },
+    [handleMoveHabit]
+  );
+
+  const weaningStatusMap = useMemo(
+    () => calculateWeaningStatusMap(dontHabits, logs),
+    [dontHabits, logs]
+  );
+
+  const habitIndexMap = useMemo(() => {
+    const map = new Map<string, number>();
+    displayedDailyHabits.forEach((h, index) => {
+      map.set(h.id, index);
+    });
+    return map;
+  }, [displayedDailyHabits]);
+
+  const habitsById = useMemo(() => {
+    const map = new Map<string, Habit>();
+    habits.forEach((h) => {
+      map.set(h.id, h);
+    });
+    return map;
+  }, [habits]);
+
+  const handleDragStart = useCallback((habitId: string) => {
+    draggedHabitIdRef.current = habitId;
+  }, []);
+
+  const handleDragOver = useCallback((e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
-  };
+  }, []);
 
-  const handleDrop = (targetHabitId: string) => {
-    if (!draggedHabitId || draggedHabitId === targetHabitId) return;
+  const handleDrop = useCallback(
+    (targetHabitId: string) => {
+      const draggedHabitId = draggedHabitIdRef.current;
+      if (!draggedHabitId || draggedHabitId === targetHabitId) return;
 
-    const updated = [...habits];
-    const fromIndex = updated.findIndex((h) => h.id === draggedHabitId);
-    const toIndex = updated.findIndex((h) => h.id === targetHabitId);
+      const updated = [...habits];
+      const fromIndex = updated.findIndex((h) => h.id === draggedHabitId);
+      const toIndex = updated.findIndex((h) => h.id === targetHabitId);
 
-    if (fromIndex !== -1 && toIndex !== -1) {
-      const [movedItem] = updated.splice(fromIndex, 1);
-      updated.splice(toIndex, 0, movedItem);
-      onReorderHabits(updated);
-    }
-    setDraggedHabitId(null);
-  };
+      if (fromIndex !== -1 && toIndex !== -1) {
+        const [movedItem] = updated.splice(fromIndex, 1);
+        updated.splice(toIndex, 0, movedItem);
+        onReorderHabits(updated);
+      }
+      draggedHabitIdRef.current = null;
+    },
+    [habits, onReorderHabits]
+  );
+
+  const handleDragEnd = useCallback(() => {
+    draggedHabitIdRef.current = null;
+  }, []);
 
   const isFirstRun = habits.length === 0;
+  const isCategoryFilter = isHabitCategory(filterCategory);
+  const activeCategoryLabel = isCategoryFilter ? getHabitCategoryLabel(filterCategory) : null;
   const isFilteredEmpty = !isFirstRun && filterCategory !== 'all';
 
   const emptyState = isFirstRun
@@ -165,13 +213,21 @@ export function DailyHabitsList({
             onAction: () => onSelectFilterCategory('all'),
             primary: false,
           }
-        : {
-            title: 'Nothing scheduled for today',
-            body: 'Your existing habits are scheduled for other days of the week.',
-            actionLabel: 'Add habit',
-            onAction: () => onOpenAddModal('do'),
-            primary: false,
-          };
+        : activeCategoryLabel
+          ? {
+              title: `No ${activeCategoryLabel.toLowerCase()} habits due`,
+              body: `No ${activeCategoryLabel.toLowerCase()} habits are scheduled for this date.`,
+              actionLabel: 'Show all habits',
+              onAction: () => onSelectFilterCategory('all'),
+              primary: false,
+            }
+          : {
+              title: 'Nothing scheduled for today',
+              body: 'Your existing habits are scheduled for other days of the week.',
+              actionLabel: 'Add habit',
+              onAction: () => onOpenAddModal('do'),
+              primary: false,
+            };
 
   const renderLedgerSection = (sectionHabits: Habit[], heading: string, headingId: string) => (
     <section aria-labelledby={headingId} className="space-y-2">
@@ -187,31 +243,40 @@ export function DailyHabitsList({
         className="divide-y divide-[var(--border-subtle)] border-t border-b border-main bg-card"
       >
         {sectionHabits.map((habit, sectionIdx) => {
-          const globalIdx = displayedDailyHabits.findIndex((h) => h.id === habit.id);
+          const globalIdx = habitIndexMap.get(habit.id);
           const canMoveUp = sectionIdx > 0;
           const canMoveDown = sectionIdx < sectionHabits.length - 1;
+          const replacementHabit =
+            habit.nature === 'dont' && habit.replacement_habit_id
+              ? (habitsById.get(habit.replacement_habit_id) ?? null)
+              : null;
+          const isReplacementCompleted = replacementHabit
+            ? Boolean(logs[`${replacementHabit.id}_${selectedDate}`]?.completed)
+            : false;
+
           return (
             <MinimalHabitItem
               key={habit.id}
               habit={habit}
               log={logs[`${habit.id}_${selectedDate}`]}
-              allLogs={logs}
-              allHabits={habits}
               stats={statsMap[habit.id] || EMPTY_STATS}
+              weaningStatus={weaningStatusMap[habit.id]}
+              replacementHabit={replacementHabit}
+              isReplacementCompleted={isReplacementCompleted}
               dateStr={selectedDate}
               isFocused={globalIdx === safeFocusedIndex}
               isDraggable={true}
               canMoveUp={canMoveUp}
               canMoveDown={canMoveDown}
-              onMoveUp={() => handleMoveHabit(sectionHabits, heading, habit, 'up')}
-              onMoveDown={() => handleMoveHabit(sectionHabits, heading, habit, 'down')}
+              onMoveUp={handleMoveUp}
+              onMoveDown={handleMoveDown}
               onToggle={onToggleHabit}
               onEdit={onEditHabit}
               onDelete={onDeleteHabit}
-              onDragStart={() => handleDragStart(habit.id)}
+              onDragStart={handleDragStart}
               onDragOver={handleDragOver}
-              onDrop={() => handleDrop(habit.id)}
-              onDragEnd={() => setDraggedHabitId(null)}
+              onDrop={handleDrop}
+              onDragEnd={handleDragEnd}
             />
           );
         })}
@@ -226,31 +291,62 @@ export function DailyHabitsList({
       </div>
 
       {/* Filter Controls & Count */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-subtle pb-1">
-        <div role="group" aria-label="Filter habits" className="flex items-center gap-1">
-          {FILTER_OPTIONS.map((option) => {
-            const active = filterCategory === option.id;
+      <div className="space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-subtle pb-1">
+          <div
+            role="group"
+            aria-label="Filter habits by status"
+            className="flex items-center gap-1"
+          >
+            {FILTER_OPTIONS.map((option) => {
+              const active = filterCategory === option.id;
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onSelectFilterCategory(option.id)}
+                  className={`relative min-h-[44px] sm:min-h-[38px] px-3 text-sm font-sans font-medium rounded-t-[6px] transition-colors ${
+                    active
+                      ? 'text-main bg-subtle/60 border-b-2 border-accent'
+                      : 'text-sub hover:text-main hover:bg-subtle/40 border-b-2 border-transparent'
+                  }`}
+                >
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <span className="font-mono text-xs tabular-nums text-muted pr-1">
+            {displayedDailyHabits.length} {displayedDailyHabits.length === 1 ? 'habit' : 'habits'}
+          </span>
+        </div>
+
+        <div
+          role="group"
+          aria-label="Filter habits by category"
+          className="flex flex-wrap items-center gap-1.5"
+        >
+          {HABIT_CATEGORIES.map((category) => {
+            const active = filterCategory === category.id;
             return (
               <button
-                key={option.id}
+                key={category.id}
                 type="button"
                 aria-pressed={active}
-                onClick={() => onSelectFilterCategory(option.id)}
-                className={`relative min-h-[44px] sm:min-h-[38px] px-3 text-sm font-sans font-medium rounded-t-[6px] transition-colors ${
+                onClick={() => onSelectFilterCategory(active ? 'all' : category.id)}
+                className={`min-h-[44px] sm:min-h-[32px] rounded-[8px] border px-3 text-xs font-medium transition-colors ${
                   active
-                    ? 'text-main bg-subtle/60 border-b-2 border-accent'
-                    : 'text-sub hover:text-main hover:bg-subtle/40 border-b-2 border-transparent'
+                    ? 'border-accent bg-accent text-[var(--accent-fg)]'
+                    : 'border-main bg-card text-sub hover:border-strong hover:text-main'
                 }`}
               >
-                {option.label}
+                {category.label}
               </button>
             );
           })}
         </div>
-
-        <span className="font-mono text-xs tabular-nums text-muted pr-1">
-          {displayedDailyHabits.length} {displayedDailyHabits.length === 1 ? 'habit' : 'habits'}
-        </span>
       </div>
 
       {/* Empty States or Editorial Ledger */}

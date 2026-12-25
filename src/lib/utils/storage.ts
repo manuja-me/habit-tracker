@@ -160,7 +160,6 @@ export function schedulePersistLocalData(
     }
   }, delayMs);
 }
-
 export function persistDayNotes(
   dayNotes: Record<string, string>,
   userId?: string
