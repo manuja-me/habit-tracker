@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Flame, LucideIcon } from 'lucide-react';
 import { useHabitStore } from '../lib/store';
 import { Habit, HabitLog, HabitStats, HeatmapDay } from '../lib/types';
@@ -14,6 +14,7 @@ import {
 interface MinimalHeatmapProps {
   habits: Habit[];
   logs: Record<string, HabitLog>;
+  statsMap?: Record<string, HabitStats>;
 }
 
 interface SelectedDayDetail {
@@ -26,6 +27,7 @@ interface SelectedDayDetail {
 }
 
 const OVERALL_SCOPE_LABEL = 'All habits';
+const DAYS_PER_WEEK = 7;
 
 const HEATMAP_LEVEL_VARS = [
   'var(--heatmap-0)',
@@ -40,43 +42,119 @@ function getCellBackground(level: number): string {
   return HEATMAP_LEVEL_VARS[clamped];
 }
 
-function chunkIntoWeeks(days: HeatmapDay[]): HeatmapDay[][] {
-  const cols: HeatmapDay[][] = [];
-  for (let i = 0; i < days.length; i += 7) {
-    cols.push(days.slice(i, i + 7));
+export function getNextHeatmapCellIndex(
+  currentIndex: number,
+  key: string,
+  totalDays: number
+): number | null {
+  if (totalDays <= 0) {
+    return null;
   }
-  return cols;
+
+  const maxIndex = totalDays - 1;
+  const clampedCurrent = Math.min(maxIndex, Math.max(0, currentIndex));
+
+  switch (key) {
+    case 'ArrowUp':
+      return Math.max(0, clampedCurrent - 1);
+    case 'ArrowDown':
+      return Math.min(maxIndex, clampedCurrent + 1);
+    case 'ArrowLeft':
+      return Math.max(0, clampedCurrent - DAYS_PER_WEEK);
+    case 'ArrowRight':
+      return Math.min(maxIndex, clampedCurrent + DAYS_PER_WEEK);
+    case 'Home':
+      return 0;
+    case 'End':
+      return maxIndex;
+    default:
+      return null;
+  }
 }
 
 interface HeatmapGridProps {
-  weeks: HeatmapDay[][];
+  days: HeatmapDay[];
+  gridLabel: string;
   scopeLabel: string;
-  groupAriaLabel: string;
   selectedDate: string | null;
   variant: 'overall' | 'habit';
   onSelectDay: (day: HeatmapDay, scopeLabel: string) => void;
-  wrapperClassName: string;
+  scrollPaddingClass?: string;
 }
 
 const HeatmapGrid = React.memo(function HeatmapGrid({
-  weeks,
+  days,
+  gridLabel,
   scopeLabel,
-  groupAriaLabel,
   selectedDate,
   variant,
   onSelectDay,
-  wrapperClassName,
+  scrollPaddingClass = 'pb-2',
 }: HeatmapGridProps) {
+  const [activeIndex, setActiveIndex] = useState<number>(() => Math.max(0, days.length - 1));
+  const cellRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    if (container) {
+      container.scrollLeft = container.scrollWidth;
+    }
+  }, []);
+
+  const safeActiveIndex = days.length === 0 ? -1 : Math.min(activeIndex, days.length - 1);
+
+  const rows = useMemo(() => {
+    const weekCount = Math.ceil(days.length / DAYS_PER_WEEK);
+    const gridRows: { day: HeatmapDay; index: number }[][] = [];
+    for (let rowIdx = 0; rowIdx < DAYS_PER_WEEK; rowIdx++) {
+      const rowCells: { day: HeatmapDay; index: number }[] = [];
+      for (let colIdx = 0; colIdx < weekCount; colIdx++) {
+        const index = colIdx * DAYS_PER_WEEK + rowIdx;
+        const day = days[index];
+        if (day) {
+          rowCells.push({ day, index });
+        }
+      }
+      gridRows.push(rowCells);
+    }
+    return gridRows;
+  }, [days]);
+
+  const selectDay = (day: HeatmapDay, index: number) => {
+    setActiveIndex(index);
+    onSelectDay(day, scopeLabel);
+  };
+
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const nextIndex = getNextHeatmapCellIndex(index, event.key, days.length);
+    if (nextIndex === null) {
+      return;
+    }
+
+    event.preventDefault();
+    const targetDay = days[nextIndex];
+    if (!targetDay) {
+      return;
+    }
+
+    selectDay(targetDay, nextIndex);
+    const targetButton = cellRefs.current[nextIndex];
+    if (targetButton) {
+      targetButton.focus();
+      targetButton.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    }
+  };
+
   return (
-    <div className={wrapperClassName}>
-      <div
-        className="flex gap-1 min-w-[680px] justify-between"
-        role="group"
-        aria-label={groupAriaLabel}
-      >
-        {weeks.map((week, wIdx) => (
-          <div key={wIdx} className="flex flex-col gap-1">
-            {week.map((day) => {
+    <div
+      ref={scrollContainerRef}
+      className={`overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0 ${scrollPaddingClass}`}
+    >
+      <div role="grid" aria-label={gridLabel} className="inline-flex flex-col gap-0 min-w-max">
+        {rows.map((row, rowIdx) => (
+          <div key={rowIdx} role="row" className="flex gap-0">
+            {row.map(({ day, index }) => {
               const isSelected = selectedDate === day.date;
               const ariaText =
                 variant === 'overall'
@@ -90,22 +168,33 @@ const HeatmapGrid = React.memo(function HeatmapGrid({
                       : `${scopeLabel}, ${day.displayDate}: Not completed`;
 
               return (
-                <button
-                  key={day.date}
-                  type="button"
-                  onClick={() => onSelectDay(day, scopeLabel)}
-                  onFocus={() => onSelectDay(day, scopeLabel)}
-                  aria-label={ariaText}
-                  aria-pressed={isSelected}
-                  className={`w-3 h-3 rounded-[3px] border transition-transform duration-100 touch-manipulation ${
-                    day.level === 0 ? 'border-subtle' : 'border-transparent'
-                  } ${
-                    isSelected
-                      ? 'ring-2 ring-[var(--accent)] ring-offset-1 ring-offset-[var(--bg-card)]'
-                      : ''
-                  }`}
-                  style={{ backgroundColor: getCellBackground(day.level) }}
-                />
+                <div key={day.date} role="gridcell" className="flex items-center justify-center">
+                  <button
+                    ref={(el) => {
+                      cellRefs.current[index] = el;
+                    }}
+                    type="button"
+                    tabIndex={index === safeActiveIndex ? 0 : -1}
+                    onClick={() => selectDay(day, index)}
+                    onFocus={() => selectDay(day, index)}
+                    onKeyDown={(event) => handleKeyDown(event, index)}
+                    aria-label={ariaText}
+                    aria-pressed={isSelected}
+                    className="min-w-6 min-h-6 w-6 h-6 p-0 flex items-center justify-center rounded-[4px] bg-transparent border-0 cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-inset"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`block w-3.5 h-3.5 rounded-[3px] border transition-transform duration-100 ${
+                        day.level === 0 ? 'border-subtle' : 'border-transparent'
+                      } ${
+                        isSelected
+                          ? 'ring-2 ring-[var(--accent)] ring-offset-1 ring-offset-[var(--bg-card)]'
+                          : ''
+                      }`}
+                      style={{ backgroundColor: getCellBackground(day.level) }}
+                    />
+                  </button>
+                </div>
               );
             })}
           </div>
@@ -119,7 +208,7 @@ interface HabitHeatmapRowProps {
   habit: Habit;
   icon: LucideIcon;
   stats: HabitStats;
-  weeks: HeatmapDay[][];
+  days: HeatmapDay[];
   selectedDate: string | null;
   onSelectDay: (day: HeatmapDay, scopeLabel: string) => void;
 }
@@ -128,7 +217,7 @@ const HabitHeatmapRow = React.memo(function HabitHeatmapRow({
   habit,
   icon: IconComp,
   stats,
-  weeks,
+  days,
   selectedDate,
   onSelectDay,
 }: HabitHeatmapRowProps) {
@@ -163,19 +252,19 @@ const HabitHeatmapRow = React.memo(function HabitHeatmapRow({
       </div>
 
       <HeatmapGrid
-        weeks={weeks}
+        days={days}
+        gridLabel={`${habit.title} daily completions over the past 52 weeks`}
         scopeLabel={habit.title}
-        groupAriaLabel={`${habit.title} daily completions over the past 52 weeks`}
         selectedDate={selectedDate}
         variant="habit"
         onSelectDay={onSelectDay}
-        wrapperClassName="overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0 pb-1"
+        scrollPaddingClass="pb-1"
       />
     </div>
   );
 });
 
-export function MinimalHeatmap({ habits, logs }: MinimalHeatmapProps) {
+export function MinimalHeatmap({ habits, logs, statsMap }: MinimalHeatmapProps) {
   const { loadHistoricalLogs } = useHabitStore();
 
   useEffect(() => {
@@ -184,35 +273,32 @@ export function MinimalHeatmap({ habits, logs }: MinimalHeatmapProps) {
 
   const activeHabits = useMemo(() => habits.filter((h) => !h.archived), [habits]);
 
-  const { overallHeatmapData, overallWeeks, activeDays, totalCheckins, individualHeatmaps } =
-    useMemo(() => {
-      const calendarWindow = buildHeatmapCalendarWindow(364);
-      const overall = generateHeatmapData(habits, logs, 364, undefined, calendarWindow);
-      const weeks = chunkIntoWeeks(overall);
+  const { overallHeatmapData, activeDays, totalCheckins, individualHeatmaps } = useMemo(() => {
+    const calendarWindow = buildHeatmapCalendarWindow(364);
+    const overall = generateHeatmapData(habits, logs, 364, undefined, calendarWindow);
 
-      let activeDaysCount = 0;
-      let totalCheckinsCount = 0;
-      for (const day of overall) {
-        if (day.total > 0) {
-          if (day.count > 0) activeDaysCount++;
-          totalCheckinsCount += day.count;
-        }
+    let activeDaysCount = 0;
+    let totalCheckinsCount = 0;
+    for (const day of overall) {
+      if (day.total > 0) {
+        if (day.count > 0) activeDaysCount++;
+        totalCheckinsCount += day.count;
       }
+    }
 
-      const individual = activeHabits.map((habit) => {
-        const data = generateHeatmapData(habits, logs, 364, habit.id, calendarWindow);
-        const stats = calculateHabitStats(habit, logs);
-        return { habit, icon: getHabitIcon(habit.icon), stats, weeks: chunkIntoWeeks(data) };
-      });
+    const individual = activeHabits.map((habit) => {
+      const days = generateHeatmapData(habits, logs, 364, habit.id, calendarWindow);
+      const stats = statsMap?.[habit.id] ?? calculateHabitStats(habit, logs);
+      return { habit, icon: getHabitIcon(habit.icon), stats, days };
+    });
 
-      return {
-        overallHeatmapData: overall,
-        overallWeeks: weeks,
-        activeDays: activeDaysCount,
-        totalCheckins: totalCheckinsCount,
-        individualHeatmaps: individual,
-      };
-    }, [activeHabits, habits, logs]);
+    return {
+      overallHeatmapData: overall,
+      activeDays: activeDaysCount,
+      totalCheckins: totalCheckinsCount,
+      individualHeatmaps: individual,
+    };
+  }, [activeHabits, habits, logs, statsMap]);
 
   const latestDay = overallHeatmapData[overallHeatmapData.length - 1];
 
@@ -289,6 +375,7 @@ export function MinimalHeatmap({ habits, logs }: MinimalHeatmapProps) {
           </div>
 
           <div
+            role="region"
             className="flex items-center gap-1.5 text-xs text-muted self-start sm:self-auto"
             aria-label="Heatmap intensity legend from less to more completions"
           >
@@ -317,13 +404,12 @@ export function MinimalHeatmap({ habits, logs }: MinimalHeatmapProps) {
         ) : (
           <>
             <HeatmapGrid
-              weeks={overallWeeks}
+              days={overallHeatmapData}
+              gridLabel="Overall daily completions over the past 52 weeks"
               scopeLabel={OVERALL_SCOPE_LABEL}
-              groupAriaLabel="Overall daily completions over the past 52 weeks"
               selectedDate={overallSelectedDate}
               variant="overall"
               onSelectDay={handleSelectDay}
-              wrapperClassName="overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0 pb-2"
             />
 
             <div
@@ -367,25 +453,25 @@ export function MinimalHeatmap({ habits, logs }: MinimalHeatmapProps) {
           className="bg-card border border-main rounded-[12px] p-4 sm:p-6"
         >
           <div className="flex items-baseline justify-between gap-3 pb-3 border-b border-subtle">
-            <h3
+            <h2
               id="individual-heatmaps-heading"
               className="font-serif text-xl font-medium tracking-[-0.02em] text-main"
             >
               By habit
-            </h3>
+            </h2>
             <span className="text-xs font-mono tabular-nums text-muted">
               {activeHabits.length} {activeHabits.length === 1 ? 'habit' : 'habits'}
             </span>
           </div>
 
           <div className="divide-y divide-subtle">
-            {individualHeatmaps.map(({ habit, icon, stats, weeks }) => (
+            {individualHeatmaps.map(({ habit, icon, stats, days }) => (
               <HabitHeatmapRow
                 key={habit.id}
                 habit={habit}
                 icon={icon}
                 stats={stats}
-                weeks={weeks}
+                days={days}
                 selectedDate={activeDetail?.scopeLabel === habit.title ? activeDetail.date : null}
                 onSelectDay={handleSelectDay}
               />
