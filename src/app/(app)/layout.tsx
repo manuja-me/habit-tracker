@@ -48,13 +48,16 @@ export default async function AppRootLayout({
         <script nonce={nonce} dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>
       <body className="min-h-full flex flex-col bg-main text-main font-sans">
-        <a href="#main-content" className="skip-link">
-          Skip to main content
-        </a>
-        <ThemeProvider>
-          <ServiceWorkerRegister />
-          {children}
-        </ThemeProvider>
+        <div id="app-shell" className="min-h-full flex flex-1 flex-col">
+          <a href="#main-content" className="skip-link">
+            Skip to main content
+          </a>
+          <ThemeProvider>
+            <ServiceWorkerRegister />
+            {children}
+          </ThemeProvider>
+        </div>
+        <div id="modal-root" />
       </body>
     </html>
   );

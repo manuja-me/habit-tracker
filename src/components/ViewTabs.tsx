@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   CheckSquare,
   Calendar,
@@ -12,8 +12,15 @@ import {
   Check,
 } from 'lucide-react';
 import { ModalShell } from './ui/ModalShell';
+import {
+  ALL_VIEW_TAB_IDS,
+  getNextViewTab,
+  getViewTabId,
+  getViewTabPanelId,
+  type ActiveTab,
+} from '../lib/utils/viewTabs';
 
-export type ActiveTab = 'today' | 'week' | 'planner' | 'projects' | 'heatmap' | 'analytics';
+export { getViewTabId, getViewTabPanelId, type ActiveTab };
 
 interface ViewTabsProps {
   activeTab: ActiveTab;
@@ -28,6 +35,7 @@ interface TabDef {
 
 export function ViewTabs({ activeTab, onTabChange }: ViewTabsProps) {
   const [isMoreOpen, setIsMoreOpen] = useState(false);
+  const tabRefs = useRef<Partial<Record<ActiveTab, HTMLButtonElement | null>>>({});
 
   const primaryTabs: TabDef[] = [
     { id: 'today', label: 'Today', icon: CheckSquare },
@@ -43,6 +51,19 @@ export function ViewTabs({ activeTab, onTabChange }: ViewTabsProps) {
 
   const allTabs = [...primaryTabs, ...secondaryTabs];
   const isSecondaryActive = secondaryTabs.some((t) => t.id === activeTab);
+
+  const handleDesktopTabKeyDown = (
+    event: React.KeyboardEvent<HTMLButtonElement>,
+    currentTab: ActiveTab
+  ) => {
+    const nextTab = getNextViewTab(ALL_VIEW_TAB_IDS, currentTab, event.key);
+    if (!nextTab) return;
+    event.preventDefault();
+    tabRefs.current[nextTab]?.focus();
+    if (nextTab !== activeTab) {
+      onTabChange(nextTab);
+    }
+  };
 
   return (
     <>
@@ -62,10 +83,17 @@ export function ViewTabs({ activeTab, onTabChange }: ViewTabsProps) {
             return (
               <button
                 key={tab.id}
+                ref={(el) => {
+                  tabRefs.current[tab.id] = el;
+                }}
+                id={getViewTabId(tab.id)}
                 type="button"
                 role="tab"
+                tabIndex={isActive ? 0 : -1}
                 aria-selected={isActive}
+                aria-controls={getViewTabPanelId(tab.id)}
                 onClick={() => onTabChange(tab.id)}
+                onKeyDown={(event) => handleDesktopTabKeyDown(event, tab.id)}
                 className={`relative flex items-center gap-2 min-h-[44px] px-3.5 text-sm whitespace-nowrap select-none border-b-2 -mb-px transition-colors ${
                   isActive
                     ? 'border-accent text-main font-semibold'
@@ -142,36 +170,36 @@ export function ViewTabs({ activeTab, onTabChange }: ViewTabsProps) {
         title="More views"
         maxWidth="sm"
       >
-        <div className="divide-y divide-subtle" role="list">
+        <ul className="divide-y divide-subtle list-none m-0 p-0">
           {secondaryTabs.map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
             return (
-              <button
-                key={tab.id}
-                type="button"
-                role="listitem"
-                aria-current={isActive ? 'page' : undefined}
-                onClick={() => {
-                  onTabChange(tab.id);
-                  setIsMoreOpen(false);
-                }}
-                className={`w-full flex items-center justify-between gap-3 min-h-[48px] px-2 py-2.5 text-left text-sm transition-colors hover:bg-subtle rounded-[8px] ${
-                  isActive ? 'text-main font-semibold' : 'text-sub font-medium'
-                }`}
-              >
-                <span className="flex items-center gap-3">
-                  <Icon
-                    className={`w-[18px] h-[18px] ${isActive ? 'text-accent' : 'text-muted'}`}
-                    aria-hidden={true}
-                  />
-                  <span>{tab.label}</span>
-                </span>
-                {isActive && <Check className="w-4 h-4 text-accent" aria-hidden="true" />}
-              </button>
+              <li key={tab.id}>
+                <button
+                  type="button"
+                  aria-current={isActive ? 'page' : undefined}
+                  onClick={() => {
+                    onTabChange(tab.id);
+                    setIsMoreOpen(false);
+                  }}
+                  className={`w-full flex items-center justify-between gap-3 min-h-[48px] px-2 py-2.5 text-left text-sm transition-colors hover:bg-subtle rounded-[8px] ${
+                    isActive ? 'text-main font-semibold' : 'text-sub font-medium'
+                  }`}
+                >
+                  <span className="flex items-center gap-3">
+                    <Icon
+                      className={`w-[18px] h-[18px] ${isActive ? 'text-accent' : 'text-muted'}`}
+                      aria-hidden={true}
+                    />
+                    <span>{tab.label}</span>
+                  </span>
+                  {isActive && <Check className="w-4 h-4 text-accent" aria-hidden="true" />}
+                </button>
+              </li>
             );
           })}
-        </div>
+        </ul>
       </ModalShell>
     </>
   );
