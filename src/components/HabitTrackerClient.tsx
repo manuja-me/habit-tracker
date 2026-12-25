@@ -7,27 +7,31 @@ import { Award, X } from 'lucide-react';
 import {
   useHabitStore,
   clearLocalUserData,
-  loadLocalDataFromStorage,
+  createHabitStoreSnapshot,
+  hydrateHabitStore,
+  reconcileHydratedLocalData,
   setCurrentUser,
+  type InitialHabitStoreData,
 } from '../lib/store';
 import { Habit, HabitLogStatus } from '../lib/types';
 import { calculateHabitStats, isDaySkipped, isDaySuccessful } from '../lib/utils/streaks';
 import { getTodayDateString, isHabitDueOnDate } from '../lib/utils/date';
 import { calculateGamificationProfile } from '../lib/utils/gamification';
-import { getCurrentUserAction, signOutAction, type AppUser } from '../lib/server/auth';
+import { signOutAction, type AppUser } from '../lib/server/auth';
 import { createBrowserSupabaseClient } from '../lib/supabase/client';
 import { useAppShortcuts } from '../lib/hooks/useAppShortcuts';
 import { useGamificationFeedback } from '../lib/hooks/useGamificationFeedback';
 
-import { Header } from '../components/Header';
-import { ViewTabs, ActiveTab } from '../components/ViewTabs';
-import { DailyHabitsList } from '../components/DailyHabitsList';
-import type { HabitFormData } from '../components/HabitModal';
-import { LoadingScreen } from '../components/LoadingScreen';
-import { AppFooter } from '../components/AppFooter';
+import { Header } from './Header';
+import { ViewTabs, ActiveTab, getViewTabId, getViewTabPanelId } from './ViewTabs';
+import { DailyHabitsList } from './DailyHabitsList';
+import type { HabitFormData } from './HabitModal';
+import { LoadingScreen } from './LoadingScreen';
+import { AppFooter } from './AppFooter';
 import {
   checkInactivity,
   recordCurrentVisit,
+  recordLocalVisit,
   AbsenceDetectionResult,
   LAST_VISIT_STORAGE_KEY,
   LAST_ACKNOWLEDGED_ABSENCE_KEY,
@@ -59,69 +63,55 @@ function ViewLoadingFallback({ label, compact = false }: { label: string; compac
   );
 }
 
-const WeeklyGrid = dynamic(() => import('../components/WeeklyGrid').then((m) => m.WeeklyGrid), {
+const WeeklyGrid = dynamic(() => import('./WeeklyGrid').then((m) => m.WeeklyGrid), {
   ssr: false,
   loading: () => <ViewLoadingFallback label="Loading weekly view" />,
 });
 
-const MinimalHeatmap = dynamic(
-  () => import('../components/MinimalHeatmap').then((m) => m.MinimalHeatmap),
-  {
-    ssr: false,
-    loading: () => <ViewLoadingFallback label="Loading heatmap view" />,
-  }
-);
+const MinimalHeatmap = dynamic(() => import('./MinimalHeatmap').then((m) => m.MinimalHeatmap), {
+  ssr: false,
+  loading: () => <ViewLoadingFallback label="Loading heatmap view" />,
+});
 
-const AnalyticsView = dynamic(
-  () => import('../components/AnalyticsView').then((m) => m.AnalyticsView),
-  {
-    ssr: false,
-    loading: () => <ViewLoadingFallback label="Loading analytics view" />,
-  }
-);
+const AnalyticsView = dynamic(() => import('./AnalyticsView').then((m) => m.AnalyticsView), {
+  ssr: false,
+  loading: () => <ViewLoadingFallback label="Loading analytics view" />,
+});
 
-const DailyPlanner = dynamic(
-  () => import('../components/DailyPlanner').then((m) => m.DailyPlanner),
-  {
-    ssr: false,
-    loading: () => <ViewLoadingFallback label="Loading daily planner" compact />,
-  }
-);
+const DailyPlanner = dynamic(() => import('./DailyPlanner').then((m) => m.DailyPlanner), {
+  ssr: false,
+  loading: () => <ViewLoadingFallback label="Loading daily planner" compact />,
+});
 
-const ProjectsView = dynamic(
-  () => import('../components/ProjectsView').then((m) => m.ProjectsView),
-  {
-    ssr: false,
-    loading: () => <ViewLoadingFallback label="Loading projects view" />,
-  }
-);
+const ProjectsView = dynamic(() => import('./ProjectsView').then((m) => m.ProjectsView), {
+  ssr: false,
+  loading: () => <ViewLoadingFallback label="Loading projects view" />,
+});
 
-const HabitModal = dynamic(() => import('../components/HabitModal').then((m) => m.HabitModal), {
+const HabitModal = dynamic(() => import('./HabitModal').then((m) => m.HabitModal), {
   ssr: false,
 });
 
-const SettingsModal = dynamic(
-  () => import('../components/SettingsModal').then((m) => m.SettingsModal),
-  { ssr: false }
-);
+const SettingsModal = dynamic(() => import('./SettingsModal').then((m) => m.SettingsModal), {
+  ssr: false,
+});
 
-const ShortcutsModal = dynamic(
-  () => import('../components/ShortcutsModal').then((m) => m.ShortcutsModal),
-  { ssr: false }
-);
+const ShortcutsModal = dynamic(() => import('./ShortcutsModal').then((m) => m.ShortcutsModal), {
+  ssr: false,
+});
 
 const ShareStreakModal = dynamic(
-  () => import('../components/ShareStreakModal').then((m) => m.ShareStreakModal),
+  () => import('./ShareStreakModal').then((m) => m.ShareStreakModal),
   { ssr: false }
 );
 
 const NotificationModal = dynamic(
-  () => import('../components/NotificationModal').then((m) => m.NotificationModal),
+  () => import('./NotificationModal').then((m) => m.NotificationModal),
   { ssr: false }
 );
 
 const AbsenceCatchUpModal = dynamic(
-  () => import('../components/AbsenceCatchUpModal').then((m) => m.AbsenceCatchUpModal),
+  () => import('./AbsenceCatchUpModal').then((m) => m.AbsenceCatchUpModal),
   { ssr: false }
 );
 
@@ -141,23 +131,26 @@ function getDesktopSidebarServerSnapshot() {
   return false;
 }
 
-const VALID_TABS: readonly ActiveTab[] = [
-  'today',
-  'week',
-  'planner',
-  'projects',
-  'heatmap',
-  'analytics',
-];
-
-function isValidTab(value: string | null): value is ActiveTab {
-  return value !== null && (VALID_TABS as readonly string[]).includes(value);
+export interface HabitTrackerInitialData extends InitialHabitStoreData {
+  initialTab: ActiveTab;
+  initialDate: string;
 }
 
-export default function HabitTrackerPage() {
+const hydratedPayloads = new WeakSet<HabitTrackerInitialData>();
+
+export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerInitialData }) {
   const router = useRouter();
-  const [isUnlocked, setIsUnlocked] = useState<boolean | null>(null);
-  const [isVaultReady, setIsVaultReady] = useState<boolean>(false);
+
+  // Synchronously seed the client store before first client render without touching localStorage
+  if (typeof window !== 'undefined' && !hydratedPayloads.has(initialData)) {
+    hydratedPayloads.add(initialData);
+    hydrateHabitStore(initialData);
+  }
+
+  const initialSnapshot = useMemo(() => createHabitStoreSnapshot(initialData), [initialData]);
+
+  const [isUnlocked, setIsUnlocked] = useState<boolean>(true);
+  const [isVaultReady, setIsVaultReady] = useState<boolean>(true);
 
   const {
     habits,
@@ -167,17 +160,16 @@ export default function HabitTrackerPage() {
     isInitialSyncDone,
     isHistoryLoaded,
     toggleHabit,
+    saveHabitLogsBatch,
     addHabit,
     updateHabit,
     deleteHabit,
     reorderHabits,
-    syncWithCloud,
     loadHistoricalLogs,
-  } = useHabitStore();
+  } = useHabitStore(initialSnapshot);
 
-  const [selectedDate, setSelectedDate] = useState<string>(getTodayDateString());
-  const [activeTab, setActiveTab] = useState<ActiveTab>('today');
-  const [hasInitializedTab, setHasInitializedTab] = useState(false);
+  const [selectedDate, setSelectedDate] = useState<string>(initialData.initialDate);
+  const [activeTab, setActiveTab] = useState<ActiveTab>(initialData.initialTab);
   const [filterCategory, setFilterCategory] = useState<string>('all');
   const [isHabitModalOpen, setIsHabitModalOpen] = useState(false);
   const [editingHabit, setEditingHabit] = useState<Habit | null>(null);
@@ -197,21 +189,20 @@ export default function HabitTrackerPage() {
     getDesktopSidebarServerSnapshot
   );
 
-  // Read initial ?tab= query parameter after mount to avoid hydration mismatch
+  // Reconcile offline localStorage edits and client-local date after mount
   useEffect(() => {
-    const param = new URLSearchParams(window.location.search).get('tab');
-    const timer = window.setTimeout(() => {
-      if (isValidTab(param)) {
-        setActiveTab(param);
-      }
-      setHasInitializedTab(true);
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, []);
+    reconcileHydratedLocalData(initialData.user.id);
+    const clientToday = getTodayDateString();
+    if (clientToday !== initialData.initialDate) {
+      const timer = window.setTimeout(() => {
+        setSelectedDate((prev) => (prev === initialData.initialDate ? clientToday : prev));
+      }, 0);
+      return () => window.clearTimeout(timer);
+    }
+  }, [initialData.user.id, initialData.initialDate]);
 
   // Sync activeTab into URL query parameter cleanly
   useEffect(() => {
-    if (!hasInitializedTab) return;
     const url = new URL(window.location.href);
     const current = url.searchParams.get('tab');
     if (activeTab === 'today') {
@@ -224,9 +215,9 @@ export default function HabitTrackerPage() {
     const nextSearch = url.searchParams.toString();
     const nextUrl = `${url.pathname}${nextSearch ? `?${nextSearch}` : ''}${url.hash}`;
     window.history.replaceState(null, '', nextUrl);
-  }, [activeTab, hasInitializedTab]);
+  }, [activeTab]);
 
-  // Inactivity / 24-hour absence check after cloud sync completes (checks account-wide activity across devices)
+  // Inactivity / 24-hour absence check after initial data is ready (checks account-wide activity across devices)
   useEffect(() => {
     if (isUnlocked && isInitialSyncDone) {
       const timer = setTimeout(() => {
@@ -250,7 +241,7 @@ export default function HabitTrackerPage() {
           setAbsenceInfo(result);
           setIsAbsenceModalOpen(true);
         } else {
-          recordCurrentVisit(currentUser?.id, true);
+          recordLocalVisit(currentUser?.id);
         }
       }, 0);
       return () => clearTimeout(timer);
@@ -303,51 +294,9 @@ export default function HabitTrackerPage() {
       status?: HabitLogStatus;
     }>
   ) => {
-    batch.forEach(({ habitId, dateStr, completed, value, status }) => {
-      toggleHabit(habitId, dateStr, completed, value, status);
-    });
+    void saveHabitLogsBatch(batch);
     recordCurrentVisit(currentUser?.id, true);
   };
-
-  // Bootstrap authenticated Supabase user
-  useEffect(() => {
-    let isMounted = true;
-
-    const bootstrap = async () => {
-      try {
-        const user = await getCurrentUserAction();
-        if (!isMounted) return;
-        if (!user) {
-          clearLocalUserData();
-          setIsUnlocked(false);
-          router.replace('/login');
-          return;
-        }
-        setCurrentUser({
-          id: user.id,
-          username: user.displayName,
-          email: user.email,
-          avatarUrl: user.avatarUrl,
-          provider: user.provider,
-        });
-        const localData = loadLocalDataFromStorage(user.id);
-        const hasCachedHabits = localData.habits.length > 0;
-        setIsVaultReady(hasCachedHabits);
-        setIsUnlocked(true);
-        void syncWithCloud(hasCachedHabits);
-      } catch {
-        if (!isMounted) return;
-        clearLocalUserData();
-        setIsUnlocked(false);
-        router.replace('/login');
-      }
-    };
-
-    void bootstrap();
-    return () => {
-      isMounted = false;
-    };
-  }, [router, syncWithCloud]);
 
   // Schedule idle historical log hydration after boot when any active habit is older than 60 days
   useEffect(() => {
@@ -394,10 +343,6 @@ export default function HabitTrackerPage() {
       subscription.unsubscribe();
     };
   }, [router]);
-
-  const handleVaultReady = useCallback(() => {
-    setIsVaultReady(true);
-  }, []);
 
   const handleSessionExpired = useCallback(() => {
     clearLocalUserData();
@@ -450,8 +395,8 @@ export default function HabitTrackerPage() {
   }, [dueHabits, logs, selectedDate]);
 
   const gamificationProfile = useMemo(() => {
-    return calculateGamificationProfile(habits, logs, selectedDate, statsMap);
-  }, [habits, logs, selectedDate, statsMap]);
+    return calculateGamificationProfile(habits, logs, getTodayDateString(), statsMap);
+  }, [habits, logs, statsMap]);
 
   // Daily browser reminder notification check (once per day after configured HH:MM when habits remain incomplete)
   useEffect(() => {
@@ -518,16 +463,16 @@ export default function HabitTrackerPage() {
 
   const safeFocusedIndex = Math.min(focusedIndex, Math.max(0, displayedDailyHabits.length - 1));
 
-  const handleOpenAddModal = (nature: 'do' | 'dont' = 'do') => {
+  const handleOpenAddModal = useCallback((nature: 'do' | 'dont' = 'do') => {
     setEditingHabit(null);
     setModalInitialNature(nature);
     setIsHabitModalOpen(true);
-  };
+  }, []);
 
-  const handleEditHabit = (habit: Habit) => {
+  const handleEditHabit = useCallback((habit: Habit) => {
     setEditingHabit(habit);
     setIsHabitModalOpen(true);
-  };
+  }, []);
 
   const handleSaveHabit = (data: HabitFormData) => {
     if (editingHabit) {
@@ -548,7 +493,7 @@ export default function HabitTrackerPage() {
   // Global Keyboard Shortcuts
   useAppShortcuts({
     activeTab,
-    isUnlocked: isUnlocked === true && isVaultReady,
+    isUnlocked: isUnlocked && isVaultReady,
     hasOpenModal,
     displayedDailyHabits,
     safeFocusedIndex,
@@ -564,20 +509,7 @@ export default function HabitTrackerPage() {
   });
 
   if (!isUnlocked || !isVaultReady) {
-    return (
-      <LoadingScreen
-        message={
-          isUnlocked === false
-            ? 'Redirecting to sign in'
-            : isUnlocked === null
-              ? 'Checking your session'
-              : 'Loading your habits'
-        }
-        statusText="Preparing your workspace"
-        isReady={isUnlocked === true && isInitialSyncDone}
-        onComplete={handleVaultReady}
-      />
-    );
+    return <LoadingScreen message="Redirecting to sign in" statusText="Signing out" />;
   }
 
   const showLevelUpToast = levelUpToast !== null && dismissedToastLevel !== levelUpToast.level;
@@ -612,72 +544,94 @@ export default function HabitTrackerPage() {
 
       {/* Main View Content */}
       <main id="main-content" tabIndex={-1} className="w-full flex-1 pb-24 md:pb-10">
-        {activeTab === 'today' && (
-          <div className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6">
-            <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 xl:gap-8 items-start">
-              {/* Left Column: Habits Section with Drag & Drop */}
-              <DailyHabitsList
-                habits={habits}
-                displayedDailyHabits={displayedDailyHabits}
-                doHabits={doHabits}
-                dontHabits={dontHabits}
-                filterCategory={filterCategory}
-                onSelectFilterCategory={setFilterCategory}
-                logs={logs}
-                statsMap={statsMap}
-                selectedDate={selectedDate}
-                safeFocusedIndex={safeFocusedIndex}
-                onToggleHabit={toggleHabit}
-                onEditHabit={handleEditHabit}
-                onDeleteHabit={deleteHabit}
-                onReorderHabits={reorderHabits}
-                onOpenAddModal={handleOpenAddModal}
-              />
+        <div
+          role="tabpanel"
+          id={getViewTabPanelId(activeTab)}
+          aria-labelledby={getViewTabId(activeTab)}
+          tabIndex={0}
+        >
+          {activeTab === 'today' && (
+            <div className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6">
+              <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 xl:gap-8 items-start">
+                {/* Left Column: Habits Section with Drag & Drop */}
+                <DailyHabitsList
+                  habits={habits}
+                  displayedDailyHabits={displayedDailyHabits}
+                  doHabits={doHabits}
+                  dontHabits={dontHabits}
+                  filterCategory={filterCategory}
+                  onSelectFilterCategory={setFilterCategory}
+                  logs={logs}
+                  statsMap={statsMap}
+                  selectedDate={selectedDate}
+                  safeFocusedIndex={safeFocusedIndex}
+                  onToggleHabit={toggleHabit}
+                  onEditHabit={handleEditHabit}
+                  onDeleteHabit={deleteHabit}
+                  onReorderHabits={reorderHabits}
+                  onOpenAddModal={handleOpenAddModal}
+                />
 
-              {/* Right Column: Desktop Daily Planner Sidebar separated by hairline */}
-              <aside
-                aria-label="Daily planner"
-                className="hidden xl:block xl:col-span-5 sticky top-4 max-h-[calc(100dvh-2rem)] overflow-y-auto border-l border-subtle pl-6 pr-1"
-              >
-                {isDesktopViewport && (
-                  <DailyPlanner selectedDate={selectedDate} onSelectDate={setSelectedDate} />
-                )}
-              </aside>
+                {/* Right Column: Desktop Daily Planner Sidebar separated by hairline */}
+                <aside
+                  aria-label="Daily planner"
+                  className="hidden xl:block xl:col-span-5 sticky top-4 max-h-[calc(100dvh-2rem)] overflow-y-auto border-l border-subtle pl-6 pr-1"
+                >
+                  {isDesktopViewport && (
+                    <DailyPlanner
+                      selectedDate={selectedDate}
+                      onSelectDate={setSelectedDate}
+                      initialSnapshot={initialSnapshot}
+                    />
+                  )}
+                </aside>
+              </div>
             </div>
-          </div>
-        )}
+          )}
 
-        {activeTab === 'planner' && (
-          <div className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6">
-            <div className="pt-2 border-t border-subtle md:border-t-0 md:pt-0">
-              <DailyPlanner selectedDate={selectedDate} onSelectDate={setSelectedDate} />
+          {activeTab === 'planner' && (
+            <div className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6">
+              <div className="pt-2 border-t border-subtle md:border-t-0 md:pt-0">
+                <DailyPlanner
+                  selectedDate={selectedDate}
+                  onSelectDate={setSelectedDate}
+                  initialSnapshot={initialSnapshot}
+                />
+              </div>
             </div>
-          </div>
-        )}
+          )}
 
-        {activeTab === 'projects' && currentUser && (
-          <ProjectsView
-            key={currentUser.id}
-            userId={currentUser.id}
-            onSessionExpired={handleSessionExpired}
-          />
-        )}
+          {activeTab === 'projects' && currentUser && (
+            <ProjectsView
+              key={currentUser.id}
+              userId={currentUser.id}
+              onSessionExpired={handleSessionExpired}
+            />
+          )}
 
-        {activeTab === 'week' && (
-          <WeeklyGrid
-            habits={habits}
-            logs={logs}
-            selectedDate={selectedDate}
-            onSelectDate={setSelectedDate}
-            onToggle={toggleHabit}
-          />
-        )}
+          {activeTab === 'week' && (
+            <WeeklyGrid
+              habits={habits}
+              logs={logs}
+              selectedDate={selectedDate}
+              onSelectDate={setSelectedDate}
+              onToggle={toggleHabit}
+            />
+          )}
 
-        {activeTab === 'heatmap' && <MinimalHeatmap habits={habits} logs={logs} />}
+          {activeTab === 'heatmap' && (
+            <MinimalHeatmap habits={habits} logs={logs} statsMap={statsMap} />
+          )}
 
-        {activeTab === 'analytics' && (
-          <AnalyticsView habits={habits} logs={logs} profile={gamificationProfile} />
-        )}
+          {activeTab === 'analytics' && (
+            <AnalyticsView
+              habits={habits}
+              logs={logs}
+              profile={gamificationProfile}
+              statsMap={statsMap}
+            />
+          )}
+        </div>
       </main>
 
       {/* Minimal Footer */}

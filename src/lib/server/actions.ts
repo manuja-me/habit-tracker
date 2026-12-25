@@ -2,64 +2,39 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { requireAuth } from './auth';
-import { isValidUuid } from '../auth/validation';
+import { isValidUuid, safeAvatarUrl } from '../auth/validation';
 import { getPublicSupabaseConfig } from '../supabase/config';
+import {
+  MAX_HISTORY_DAYS,
+  RECENT_LOG_WINDOW_DAYS,
+  buildHabitDashboardPayload,
+  formatCutoffDate,
+  mapDbLogsToRecord,
+  purgeExpiredDayNotes,
+  type ActionUserSummary,
+  type DbDayNoteRecord,
+  type DbHabitRecord,
+  type ProfileRow,
+} from './habit-data';
 import type {
   Habit,
   HabitCategory,
   HabitFrequency,
   HabitLog,
   HabitLogStatus,
-  HabitType,
   Project,
   ProjectGroup,
   ProjectStatus,
   ProjectTask,
 } from '../types';
+import { getPlannerCutoffDateString, isPlannerNoteExpired } from '../utils/date';
+import { serializeHabitDescription } from '../utils/habit-serialization';
 import {
-  getPlannerCutoffDate,
-  getPlannerCutoffDateString,
-  isPlannerNoteExpired,
-} from '../utils/date';
-import { parseHabitDescription, serializeHabitDescription } from '../utils/habit-serialization';
-
-interface DbHabitRecord {
-  id: string;
-  user_id: string;
-  title: string;
-  description?: string | null;
-  category: HabitCategory;
-  color: string;
-  icon: string;
-  type: HabitType;
-  target_value: number;
-  target_unit?: string | null;
-  frequency: HabitFrequency;
-  custom_days?: number[] | null;
-  replacement_habit_id?: string | null;
-  archived?: boolean | null;
-  sort_order?: number | null;
-  created_at: string;
-  updated_at?: string | null;
-}
-
-interface DbLogRecord {
-  id: string;
-  habit_id: string;
-  date: string;
-  completed: boolean;
-  value: number;
-  status?: HabitLogStatus | null;
-  created_at: string;
-  updated_at: string;
-}
-
-interface DbDayNoteRecord {
-  date: string;
-  content: string;
-  created_at?: string | null;
-  updated_at?: string | null;
-}
+  fetchActiveHabitLogs,
+  parseIsoTimestamp,
+  type DbLogRecord,
+  type LogsSyncMode,
+} from './log-sync';
 
 interface DbProjectRecord {
   id: string;
@@ -72,81 +47,17 @@ interface DbProjectRecord {
   created_at: string;
 }
 
-const RECENT_LOG_WINDOW_DAYS = 60;
-const MAX_HISTORY_DAYS = 370;
-const WATERMARK_OVERLAP_MS = 5_000;
 const MAX_FUTURE_WATERMARK_SKEW_MS = 5 * 60 * 1000;
 
-type LogPage = {
-  data: DbLogRecord[] | null;
-  error: { code: string; message: string } | null;
-};
-
-async function readLogs(readPage: (start: number, end: number) => PromiseLike<LogPage>) {
-  const rows: DbLogRecord[] = [];
-  const pageSize = 500;
-  for (;;) {
-    const page = await readPage(rows.length, rows.length + pageSize - 1);
-    if (page.error) return { data: null, error: page.error };
-    if (!page.data?.length) return { data: rows, error: null };
-    rows.push(...page.data);
-    if (page.data.length < pageSize) return { data: rows, error: null };
-  }
-}
-
-function formatCutoffDate(now: Date, daysAgo: number): string {
-  const cutoff = new Date(now);
-  cutoff.setDate(cutoff.getDate() - daysAgo);
-  return cutoff.toISOString().split('T')[0];
-}
-
-function resolveWatermarkIso(sinceUpdatedAt: string | null | undefined, now: Date): string | null {
-  if (!sinceUpdatedAt || typeof sinceUpdatedAt !== 'string') return null;
-  const parsedMs = Date.parse(sinceUpdatedAt);
-  if (!Number.isFinite(parsedMs)) return null;
+function resolveValidSinceIso(sinceUpdatedAt: string | null | undefined, now: Date): string | null {
+  const parsedMs = parseIsoTimestamp(sinceUpdatedAt);
+  if (parsedMs === null) return null;
   const nowMs = now.getTime();
   const oldestAllowedMs = nowMs - MAX_HISTORY_DAYS * 24 * 60 * 60 * 1000;
   if (parsedMs < oldestAllowedMs || parsedMs > nowMs + MAX_FUTURE_WATERMARK_SKEW_MS) {
     return null;
   }
-  return new Date(Math.max(0, parsedMs - WATERMARK_OVERLAP_MS)).toISOString();
-}
-
-function mapDbLogsToRecord(logsData: DbLogRecord[]): Record<string, HabitLog> {
-  const mappedLogs: Record<string, HabitLog> = {};
-  logsData.forEach((l) => {
-    const status: HabitLogStatus =
-      l.status === 'skipped' ? 'skipped' : l.completed ? 'completed' : 'incomplete';
-    mappedLogs[`${l.habit_id}_${l.date}`] = {
-      id: l.id,
-      habit_id: l.habit_id,
-      date: l.date,
-      completed: status === 'skipped' ? false : Boolean(l.completed),
-      value: status === 'skipped' ? 0 : Number(l.value) || 0,
-      status,
-      created_at: l.created_at,
-      updated_at: l.updated_at,
-    };
-  });
-  return mappedLogs;
-}
-
-async function purgeExpiredDayNotes(
-  supabase: SupabaseClient,
-  userId: string,
-  now: Date = new Date()
-): Promise<void> {
-  const cutoffIso = getPlannerCutoffDate(now).toISOString();
-  const cutoffDateStr = getPlannerCutoffDateString(now);
-
-  try {
-    await Promise.allSettled([
-      supabase.from('day_notes').delete().eq('user_id', userId).lte('created_at', cutoffIso),
-      supabase.from('day_notes').delete().eq('user_id', userId).lte('date', cutoffDateStr),
-    ]);
-  } catch {
-    // Ignore background cleanup errors
-  }
+  return new Date(parsedMs).toISOString();
 }
 
 const SAFE_CLIENT_ERRORS = new Set([
@@ -194,16 +105,60 @@ async function requireExpectedAccount(expectedUserId?: string) {
   return auth;
 }
 
-export interface ActionUserSummary {
-  id: string;
-  username: string;
-  email: string;
-  avatarUrl: string | null;
-  provider: string;
+export type { ActionUserSummary };
+
+type OwnedTable = 'habits' | 'projects' | 'project_groups';
+
+async function deleteOwnedRecord(
+  table: OwnedTable,
+  id: string,
+  expectedUserId: string | undefined,
+  invalidIdMessage: string,
+  defaultErrorMessage: string
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const { supabase, user } = await requireExpectedAccount(expectedUserId);
+    if (!isValidUuid(id)) {
+      return { success: false, error: invalidIdMessage };
+    }
+
+    const { error } = await supabase.from(table).delete().eq('id', id).eq('user_id', user.id);
+    if (error) throw error;
+    return { success: true };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err, defaultErrorMessage) };
+  }
+}
+
+async function upsertOwnedRecord(
+  supabase: SupabaseClient,
+  table: OwnedTable,
+  id: string,
+  userId: string,
+  payload: Record<string, unknown>,
+  existingRecord?: { id: string } | null
+): Promise<void> {
+  let existing = existingRecord;
+  if (existing === undefined) {
+    const { data, error: lookupError } = await supabase
+      .from(table)
+      .select('id')
+      .eq('id', id)
+      .eq('user_id', userId)
+      .maybeSingle();
+    if (lookupError) throw lookupError;
+    existing = data;
+  }
+
+  const { error } = existing
+    ? await supabase.from(table).update(payload).eq('id', id).eq('user_id', userId)
+    : await supabase.from(table).insert(payload);
+  if (error) throw error;
 }
 
 export interface GetHabitsAndLogsOptions {
   sinceUpdatedAt?: string | null;
+  logsSince?: string | null;
   windowDays?: number;
 }
 
@@ -215,6 +170,8 @@ export async function getHabitsAndLogsAction(
   isConfigured: boolean;
   habits?: Habit[];
   logs?: Record<string, HabitLog>;
+  logsMode?: LogsSyncMode;
+  logsCursor?: string | null;
   dayNotes?: Record<string, string>;
   lastActiveAt?: string | null;
   syncMode?: 'window' | 'delta';
@@ -225,13 +182,6 @@ export async function getHabitsAndLogsAction(
 }> {
   try {
     const { supabase, user } = await requireExpectedAccount(expectedUserId);
-    const userSummary: ActionUserSummary = {
-      id: user.id,
-      username: user.displayName,
-      email: user.email,
-      avatarUrl: user.avatarUrl,
-      provider: user.provider,
-    };
 
     const now = new Date();
     const requestedWindowDays =
@@ -240,8 +190,8 @@ export async function getHabitsAndLogsAction(
         : RECENT_LOG_WINDOW_DAYS;
     const maxHistoryCutoffDateStr = formatCutoffDate(now, MAX_HISTORY_DAYS);
     const windowStartDateStr = formatCutoffDate(now, requestedWindowDays);
-    const watermarkIso = resolveWatermarkIso(options?.sinceUpdatedAt, now);
-    const isDelta = watermarkIso !== null;
+    const validSinceIso = resolveValidSinceIso(options?.sinceUpdatedAt ?? options?.logsSince, now);
+    const isDelta = validSinceIso !== null;
     const plannerCutoffDateStr = getPlannerCutoffDateString(now);
 
     void purgeExpiredDayNotes(supabase, user.id, now).catch(() => {});
@@ -253,120 +203,60 @@ export async function getHabitsAndLogsAction(
         .eq('user_id', user.id)
         .eq('archived', false)
         .order('sort_order', { ascending: true }),
-      readLogs((start, end) =>
-        isDelta
-          ? supabase
-              .from('habit_logs')
-              .select('id, habit_id, date, completed, value, status, created_at, updated_at')
-              .eq('user_id', user.id)
-              .gte('date', maxHistoryCutoffDateStr)
-              .gte('updated_at', watermarkIso)
-              .order('updated_at', { ascending: false })
-              .order('id')
-              .range(start, end)
-          : supabase
-              .from('habit_logs')
-              .select('id, habit_id, date, completed, value, status, created_at, updated_at')
-              .eq('user_id', user.id)
-              .gte('date', windowStartDateStr)
-              .order('date', { ascending: false })
-              .order('id')
-              .range(start, end)
-      ),
+      fetchActiveHabitLogs({
+        supabase,
+        userId: user.id,
+        cutoffDateStr: isDelta ? maxHistoryCutoffDateStr : windowStartDateStr,
+        logsSince: validSinceIso ?? undefined,
+        now,
+      }),
       supabase
         .from('day_notes')
         .select('date, content, created_at, updated_at')
         .eq('user_id', user.id)
         .gt('date', plannerCutoffDateStr),
-      supabase.from('profiles').select('last_seen_at, updated_at').eq('id', user.id).maybeSingle(),
+      supabase
+        .from('profiles')
+        .select('display_name, avatar_url, last_seen_at, updated_at')
+        .eq('id', user.id)
+        .maybeSingle(),
     ]);
 
     if (habitsRes.error) throw habitsRes.error;
     if (logsRes.error) throw logsRes.error;
     if (notesRes.error) throw notesRes.error;
 
-    const habitsData = (habitsRes.data as DbHabitRecord[]) || [];
-    const validHabitIdSet = new Set(habitsData.map((h) => h.id));
-    const logsData = ((logsRes.data as DbLogRecord[]) || []).filter((l) =>
-      validHabitIdSet.has(l.habit_id)
-    );
-
-    let latestMs = 0;
-    let latestLogMs = 0;
-    const trackTime = (iso?: string | null) => {
-      if (!iso) return;
-      const t = Date.parse(iso);
-      if (Number.isFinite(t) && t > latestMs) latestMs = t;
+    const profileRow = (!profileRes.error ? (profileRes.data as ProfileRow | null) : null) ?? null;
+    const profileDisplayName = profileRow?.display_name?.trim() || '';
+    const profileAvatarUrl =
+      profileRow?.avatar_url != null ? safeAvatarUrl(profileRow.avatar_url) : user.avatarUrl;
+    const userSummary: ActionUserSummary = {
+      id: user.id,
+      username: profileDisplayName || user.displayName,
+      email: user.email,
+      avatarUrl: profileAvatarUrl,
+      provider: user.provider,
     };
 
-    const profileRow = profileRes.data as {
-      last_seen_at?: string | null;
-      updated_at?: string | null;
-    } | null;
-    trackTime(profileRow?.last_seen_at);
-    trackTime(profileRow?.updated_at);
-    habitsData.forEach((h) => {
-      trackTime(h.updated_at);
-      trackTime(h.created_at);
+    const payload = buildHabitDashboardPayload({
+      habitsRows: habitsRes.data as DbHabitRecord[] | null,
+      logsRows: logsRes.data as DbLogRecord[] | null,
+      notesRows: notesRes.data as DbDayNoteRecord[] | null,
+      profileRow,
+      now,
     });
-    logsData.forEach((l) => {
-      trackTime(l.updated_at);
-      trackTime(l.created_at);
-      const updatedMs = Date.parse(l.updated_at);
-      if (Number.isFinite(updatedMs) && updatedMs > latestLogMs) latestLogMs = updatedMs;
-    });
-
-    const dayNotesMap: Record<string, string> = {};
-    ((notesRes.data as DbDayNoteRecord[]) || []).forEach((dn) => {
-      trackTime(dn.updated_at);
-      if (
-        dn.date &&
-        typeof dn.content === 'string' &&
-        dn.content.trim() !== '' &&
-        !isPlannerNoteExpired(dn.date, dn.created_at, now)
-      ) {
-        dayNotesMap[dn.date] = dn.content;
-      }
-    });
-
-    const formattedHabits: Habit[] = habitsData.map((h) => {
-      const { cleanDescription, isDont, weaningConfig, replacement_habit_id } =
-        parseHabitDescription(h.description);
-
-      return {
-        id: h.id,
-        title: h.title,
-        description: cleanDescription,
-        category: h.category,
-        color: h.color,
-        icon: h.icon,
-        type: h.type,
-        nature: (isDont ? 'dont' : 'do') as Habit['nature'],
-        weaning: weaningConfig || (isDont ? { enabled: true, protocol: 'exponential' } : undefined),
-        replacement_habit_id: h.replacement_habit_id || replacement_habit_id || undefined,
-        target_value: Number(h.target_value) || 1,
-        target_unit: h.target_unit || '',
-        frequency: h.frequency,
-        custom_days: h.custom_days || [],
-        archived: Boolean(h.archived),
-        order: h.sort_order || 0,
-        created_at: h.created_at,
-        updated_at: h.updated_at || undefined,
-      };
-    });
-
-    const mappedLogs = mapDbLogsToRecord(logsData);
-    const syncedAt = new Date(Math.max(now.getTime(), latestLogMs)).toISOString();
 
     return {
       success: true,
       isConfigured: true,
-      habits: formattedHabits,
-      logs: mappedLogs,
-      dayNotes: dayNotesMap,
-      lastActiveAt: latestMs > 0 ? new Date(latestMs).toISOString() : null,
+      habits: payload.habits,
+      logs: payload.logs,
+      logsMode: logsRes.logsMode,
+      logsCursor: logsRes.logsCursor,
+      dayNotes: payload.dayNotes,
+      lastActiveAt: payload.lastActiveAt,
       syncMode: isDelta ? 'delta' : 'window',
-      syncedAt,
+      syncedAt: payload.syncedAt,
       windowStartDate: isDelta ? undefined : windowStartDateStr,
       user: userSummary,
     };
@@ -418,17 +308,13 @@ export async function getHistoricalHabitLogsAction(
 
     const [habitsRes, logsRes] = await Promise.all([
       supabase.from('habits').select('id').eq('user_id', user.id).eq('archived', false),
-      readLogs((start, end) =>
-        supabase
-          .from('habit_logs')
-          .select('id, habit_id, date, completed, value, status, created_at, updated_at')
-          .eq('user_id', user.id)
-          .gte('date', minCutoffDateStr)
-          .lt('date', upperDateStr)
-          .order('date', { ascending: false })
-          .order('id')
-          .range(start, end)
-      ),
+      fetchActiveHabitLogs({
+        supabase,
+        userId: user.id,
+        cutoffDateStr: minCutoffDateStr,
+        beforeDateStr: upperDateStr,
+        now,
+      }),
     ]);
 
     if (habitsRes.error) throw habitsRes.error;
@@ -547,25 +433,21 @@ export async function saveHabitAction(
       return { success: false, error: 'A habit cannot replace itself.' };
     }
 
-    const { data: existingHabit, error: lookupError } = await supabase
-      .from('habits')
-      .select('id')
-      .eq('id', habit.id)
-      .eq('user_id', user.id)
-      .maybeSingle();
-    if (lookupError) throw lookupError;
-
-    if (replacementId) {
-      const { data: repHabit, error: repError } = await supabase
-        .from('habits')
-        .select('id')
-        .eq('id', replacementId)
-        .eq('user_id', user.id)
-        .maybeSingle();
-      if (repError) throw repError;
-      if (!repHabit) {
-        return { success: false, error: 'Replacement habit not found.' };
-      }
+    const [existingHabitRes, repHabitRes] = await Promise.all([
+      supabase.from('habits').select('id').eq('id', habit.id).eq('user_id', user.id).maybeSingle(),
+      replacementId
+        ? supabase
+            .from('habits')
+            .select('id')
+            .eq('id', replacementId)
+            .eq('user_id', user.id)
+            .maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
+    ]);
+    if (existingHabitRes.error) throw existingHabitRes.error;
+    if (repHabitRes.error) throw repHabitRes.error;
+    if (replacementId && !repHabitRes.data) {
+      return { success: false, error: 'Replacement habit not found.' };
     }
 
     const storedDesc = serializeHabitDescription({
@@ -594,11 +476,8 @@ export async function saveHabitAction(
       updated_at: new Date().toISOString(),
     };
 
-    const { error } = existingHabit
-      ? await supabase.from('habits').update(habitPayload).eq('id', habit.id).eq('user_id', user.id)
-      : await supabase.from('habits').insert(habitPayload);
-
-    if (error) throw error;
+    const existingHabit = existingHabitRes.data;
+    await upsertOwnedRecord(supabase, 'habits', habit.id, user.id, habitPayload, existingHabit);
     return { success: true };
   } catch (err: unknown) {
     return { success: false, error: getErrorMessage(err, 'Failed to save habit') };
@@ -609,23 +488,13 @@ export async function deleteHabitAction(
   habitId: string,
   expectedUserId?: string
 ): Promise<{ success: boolean; error?: string }> {
-  try {
-    const { supabase, user } = await requireExpectedAccount(expectedUserId);
-    if (!isValidUuid(habitId)) {
-      return { success: false, error: 'Invalid habit ID.' };
-    }
-
-    const { error } = await supabase
-      .from('habits')
-      .delete()
-      .eq('id', habitId)
-      .eq('user_id', user.id);
-    if (error) throw error;
-
-    return { success: true };
-  } catch (err: unknown) {
-    return { success: false, error: getErrorMessage(err, 'Failed to delete habit') };
-  }
+  return deleteOwnedRecord(
+    'habits',
+    habitId,
+    expectedUserId,
+    'Invalid habit ID.',
+    'Failed to delete habit'
+  );
 }
 
 export async function saveHabitLogAction(
@@ -683,6 +552,77 @@ export async function saveHabitLogAction(
   }
 }
 
+export async function saveHabitLogsBatchAction(
+  logs: HabitLog[],
+  expectedUserId?: string
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const { supabase, user } = await requireExpectedAccount(expectedUserId);
+    if (!Array.isArray(logs) || logs.length > 500) {
+      return { success: false, error: 'Invalid habit logs payload.' };
+    }
+    if (logs.length === 0) {
+      return { success: true };
+    }
+
+    const dedupedByKey = new Map<string, HabitLog>();
+    for (const log of logs) {
+      if (!log || typeof log !== 'object' || !isValidUuid(log.habit_id)) {
+        return { success: false, error: 'Invalid habit ID.' };
+      }
+      if (!log.date || typeof log.date !== 'string' || !DATE_RE.test(log.date)) {
+        return { success: false, error: 'Invalid date format.' };
+      }
+      if (!Number.isFinite(log.value) || log.value < 0 || log.value > 1_000_000) {
+        return { success: false, error: 'Invalid log value.' };
+      }
+      if (log.status !== undefined && !VALID_LOG_STATUSES.has(log.status)) {
+        return { success: false, error: 'Invalid log status.' };
+      }
+      dedupedByKey.set(`${log.habit_id}_${log.date}`, log);
+    }
+
+    const dedupedLogs = [...dedupedByKey.values()];
+    const uniqueHabitIds = [...new Set(dedupedLogs.map((log) => log.habit_id))];
+    const { data: ownedHabits, error: parentError } = await supabase
+      .from('habits')
+      .select('id')
+      .in('id', uniqueHabitIds)
+      .eq('user_id', user.id);
+    if (parentError) throw parentError;
+
+    const ownedHabitIds = new Set((ownedHabits ?? []).map((h: { id: string }) => h.id));
+    if (uniqueHabitIds.some((id) => !ownedHabitIds.has(id))) {
+      return { success: false, error: 'Habit not found.' };
+    }
+
+    const nowIso = new Date().toISOString();
+    const rows = dedupedLogs.map((log) => {
+      const resolvedStatus: HabitLogStatus =
+        log.status === 'skipped' ? 'skipped' : log.completed ? 'completed' : 'incomplete';
+      const resolvedCompleted = resolvedStatus === 'skipped' ? false : Boolean(log.completed);
+      const resolvedValue = resolvedStatus === 'skipped' ? 0 : log.value;
+      return {
+        habit_id: log.habit_id,
+        user_id: user.id,
+        date: log.date,
+        completed: resolvedCompleted,
+        value: resolvedValue,
+        status: resolvedStatus,
+        updated_at: nowIso,
+      };
+    });
+
+    const { error } = await supabase
+      .from('habit_logs')
+      .upsert(rows, { onConflict: 'habit_id,date' });
+    if (error) throw error;
+    return { success: true };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err, 'Failed to save habit logs') };
+  }
+}
+
 export async function reorderHabitsAction(
   orderedHabits: Habit[],
   expectedUserId?: string
@@ -734,7 +674,7 @@ export async function saveDayNoteAction(
       return { success: false, error: 'Invalid date format.' };
     }
 
-    await purgeExpiredDayNotes(supabase, user.id);
+    void purgeExpiredDayNotes(supabase, user.id).catch(() => {});
 
     const cleanContent = typeof content === 'string' ? content.slice(0, 50_000) : '';
     if (!cleanContent.trim() || isPlannerNoteExpired(date)) {
@@ -840,16 +780,8 @@ export async function saveProjectAction(
       return { success: false, error: 'Invalid subtasks.' };
     }
 
-    if (groupId !== null) {
-      if (!isValidUuid(groupId)) return { success: false, error: 'Invalid organization.' };
-      const { data: group, error: groupErr } = await supabase
-        .from('project_groups')
-        .select('id')
-        .eq('id', groupId)
-        .eq('user_id', user.id)
-        .maybeSingle();
-      if (groupErr) throw groupErr;
-      if (!group) return { success: false, error: 'Organization / person not found.' };
+    if (groupId !== null && !isValidUuid(groupId)) {
+      return { success: false, error: 'Invalid organization.' };
     }
 
     const tasks: ProjectTask[] = project.tasks.map((t) => ({
@@ -858,13 +790,27 @@ export async function saveProjectAction(
       done: Boolean(t?.done),
     }));
 
-    const { data: existing, error: lookupError } = await supabase
-      .from('projects')
-      .select('id')
-      .eq('id', project.id)
-      .eq('user_id', user.id)
-      .maybeSingle();
-    if (lookupError) throw lookupError;
+    const [groupRes, existingRes] = await Promise.all([
+      groupId !== null
+        ? supabase
+            .from('project_groups')
+            .select('id')
+            .eq('id', groupId)
+            .eq('user_id', user.id)
+            .maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
+      supabase
+        .from('projects')
+        .select('id')
+        .eq('id', project.id)
+        .eq('user_id', user.id)
+        .maybeSingle(),
+    ]);
+    if (groupRes.error) throw groupRes.error;
+    if (groupId !== null && !groupRes.data) {
+      return { success: false, error: 'Organization / person not found.' };
+    }
+    if (existingRes.error) throw existingRes.error;
 
     const projectPayload = {
       id: project.id,
@@ -877,14 +823,8 @@ export async function saveProjectAction(
       sort_order: Number.isFinite(project.order) ? Math.trunc(project.order) : 0,
     };
 
-    const { error } = existing
-      ? await supabase
-          .from('projects')
-          .update(projectPayload)
-          .eq('id', project.id)
-          .eq('user_id', user.id)
-      : await supabase.from('projects').insert(projectPayload);
-    if (error) throw error;
+    const existing = existingRes.data;
+    await upsertOwnedRecord(supabase, 'projects', project.id, user.id, projectPayload, existing);
     return { success: true };
   } catch (err: unknown) {
     return { success: false, error: getErrorMessage(err, 'Failed to save project') };
@@ -911,14 +851,6 @@ export async function saveProjectGroupAction(
         ? group.color.trim()
         : '#A83B24';
 
-    const { data: existing, error: lookupError } = await supabase
-      .from('project_groups')
-      .select('id')
-      .eq('id', group.id)
-      .eq('user_id', user.id)
-      .maybeSingle();
-    if (lookupError) throw lookupError;
-
     const groupPayload = {
       id: group.id,
       user_id: user.id,
@@ -927,14 +859,7 @@ export async function saveProjectGroupAction(
       color: cleanColor,
     };
 
-    const { error } = existing
-      ? await supabase
-          .from('project_groups')
-          .update(groupPayload)
-          .eq('id', group.id)
-          .eq('user_id', user.id)
-      : await supabase.from('project_groups').insert(groupPayload);
-    if (error) throw error;
+    await upsertOwnedRecord(supabase, 'project_groups', group.id, user.id, groupPayload);
     return { success: true };
   } catch (err: unknown) {
     return { success: false, error: getErrorMessage(err, 'Failed to save organization') };
@@ -945,38 +870,24 @@ export async function deleteProjectGroupAction(
   groupId: string,
   expectedUserId?: string
 ): Promise<{ success: boolean; error?: string }> {
-  try {
-    const { supabase, user } = await requireExpectedAccount(expectedUserId);
-    if (!isValidUuid(groupId)) return { success: false, error: 'Invalid id.' };
-
-    const { error } = await supabase
-      .from('project_groups')
-      .delete()
-      .eq('id', groupId)
-      .eq('user_id', user.id);
-    if (error) throw error;
-    return { success: true };
-  } catch (err: unknown) {
-    return { success: false, error: getErrorMessage(err, 'Failed to delete organization') };
-  }
+  return deleteOwnedRecord(
+    'project_groups',
+    groupId,
+    expectedUserId,
+    'Invalid id.',
+    'Failed to delete organization'
+  );
 }
 
 export async function deleteProjectAction(
   projectId: string,
   expectedUserId?: string
 ): Promise<{ success: boolean; error?: string }> {
-  try {
-    const { supabase, user } = await requireExpectedAccount(expectedUserId);
-    if (!isValidUuid(projectId)) return { success: false, error: 'Invalid project id.' };
-
-    const { error } = await supabase
-      .from('projects')
-      .delete()
-      .eq('id', projectId)
-      .eq('user_id', user.id);
-    if (error) throw error;
-    return { success: true };
-  } catch (err: unknown) {
-    return { success: false, error: getErrorMessage(err, 'Failed to delete project') };
-  }
+  return deleteOwnedRecord(
+    'projects',
+    projectId,
+    expectedUserId,
+    'Invalid project id.',
+    'Failed to delete project'
+  );
 }
