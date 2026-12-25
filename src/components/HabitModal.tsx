@@ -26,6 +26,7 @@ export interface HabitFormData {
   target_unit?: string;
   frequency: HabitFrequency;
   custom_days?: number[];
+  weekly_target?: number;
 }
 
 export interface HabitModalProps {
@@ -56,6 +57,8 @@ const DAYS_OF_WEEK = [
   { day: 6, short: 'S', label: 'Saturday' },
   { day: 0, short: 'S', label: 'Sunday' },
 ];
+
+const WEEKLY_TARGETS = [1, 2, 3, 4, 5, 6, 7] as const;
 
 const WEANING_PROTOCOLS: { id: WeaningProtocolType; title: string; desc: string }[] = [
   { id: 'exponential', title: 'Exponential', desc: '1d, 2d, 4d, 7d, 14d, 21d, 30d' },
@@ -104,9 +107,21 @@ function HabitModalDialog({
   const [type, setType] = useState<HabitType>(editingHabit?.type || 'boolean');
   const [targetValue, setTargetValue] = useState<string>(String(editingHabit?.target_value ?? 1));
   const [targetUnit, setTargetUnit] = useState(editingHabit?.target_unit || '');
-  const [frequency, setFrequency] = useState<HabitFrequency>(editingHabit?.frequency || 'daily');
+  const [frequency, setFrequency] = useState<HabitFrequency>(
+    defaultNat === 'dont' && editingHabit?.frequency === 'weekly'
+      ? 'daily'
+      : editingHabit?.frequency || 'daily'
+  );
   const [customDays, setCustomDays] = useState<number[]>(
     editingHabit?.custom_days || [1, 2, 3, 4, 5]
+  );
+  const [weeklyTarget, setWeeklyTarget] = useState<number>(
+    editingHabit?.weekly_target &&
+      Number.isInteger(editingHabit.weekly_target) &&
+      editingHabit.weekly_target >= 1 &&
+      editingHabit.weekly_target <= 7
+      ? editingHabit.weekly_target
+      : 3
   );
 
   const [titleError, setTitleError] = useState<string | null>(null);
@@ -141,6 +156,9 @@ function HabitModalDialog({
 
     if (hasError) return;
 
+    const effectiveFrequency: HabitFrequency =
+      nature === 'dont' && frequency === 'weekly' ? 'daily' : frequency;
+
     onSave({
       nature,
       weaning:
@@ -160,8 +178,9 @@ function HabitModalDialog({
       type,
       target_value: type === 'number' ? parsedTarget : 1,
       target_unit: type === 'number' ? targetUnit.trim() : undefined,
-      frequency,
-      custom_days: frequency === 'custom' ? customDays : undefined,
+      frequency: effectiveFrequency,
+      custom_days: effectiveFrequency === 'custom' ? customDays : undefined,
+      weekly_target: effectiveFrequency === 'weekly' ? weeklyTarget : undefined,
     });
     onClose();
   };
@@ -236,6 +255,9 @@ function HabitModalDialog({
               onClick={() => {
                 setNature('dont');
                 setIcon('ShieldOff');
+                if (frequency === 'weekly') {
+                  setFrequency('daily');
+                }
               }}
               className={`min-h-[60px] rounded-[8px] border p-3 text-left transition-colors ${
                 nature === 'dont'
@@ -585,13 +607,21 @@ function HabitModalDialog({
         <div className="space-y-3 border-t border-subtle pt-4">
           <fieldset className="space-y-2">
             <legend className="text-xs font-medium text-sub">Frequency</legend>
-            <div className="grid grid-cols-3 gap-2">
-              {(
-                [
-                  { id: 'daily', label: 'Daily' },
-                  { id: 'weekdays', label: 'Weekdays' },
-                  { id: 'custom', label: 'Custom' },
-                ] as const
+            <div
+              className={`grid gap-2 ${nature === 'do' ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'}`}
+            >
+              {(nature === 'do'
+                ? ([
+                    { id: 'daily', label: 'Daily' },
+                    { id: 'weekdays', label: 'Weekdays' },
+                    { id: 'weekly', label: 'Weekly' },
+                    { id: 'custom', label: 'Custom' },
+                  ] as const)
+                : ([
+                    { id: 'daily', label: 'Daily' },
+                    { id: 'weekdays', label: 'Weekdays' },
+                    { id: 'custom', label: 'Custom' },
+                  ] as const)
               ).map((freq) => {
                 const isSelected = frequency === freq.id;
                 return (
@@ -615,6 +645,39 @@ function HabitModalDialog({
               })}
             </div>
           </fieldset>
+
+          {nature === 'do' && frequency === 'weekly' ? (
+            <fieldset className="space-y-2">
+              <legend className="text-xs font-medium text-sub">
+                Weekly target ({weeklyTarget} {weeklyTarget === 1 ? 'day' : 'days'} per week)
+              </legend>
+              <p className="text-xs text-muted">
+                Complete on any {weeklyTarget} {weeklyTarget === 1 ? 'day' : 'days'} from Monday to
+                Sunday to keep your weekly streak.
+              </p>
+              <div className="grid grid-cols-7 gap-1.5">
+                {WEEKLY_TARGETS.map((count) => {
+                  const isSelected = weeklyTarget === count;
+                  return (
+                    <button
+                      type="button"
+                      key={count}
+                      aria-label={`${count} ${count === 1 ? 'time' : 'times'} per week`}
+                      aria-pressed={isSelected}
+                      onClick={() => setWeeklyTarget(count)}
+                      className={`flex min-h-[44px] items-center justify-center rounded-[8px] border font-mono text-xs font-medium tabular-nums transition-colors ${
+                        isSelected
+                          ? 'border-accent bg-accent text-[var(--accent-fg)]'
+                          : 'border-main bg-input text-sub hover:border-strong hover:text-main'
+                      }`}
+                    >
+                      {count}
+                    </button>
+                  );
+                })}
+              </div>
+            </fieldset>
+          ) : null}
 
           {frequency === 'custom' ? (
             <fieldset className="space-y-2">

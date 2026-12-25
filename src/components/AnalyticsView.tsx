@@ -4,7 +4,7 @@ import React, { useMemo, useState } from 'react';
 import { format, getDay, subDays } from 'date-fns';
 import { Award, Check, Flame, Lock } from 'lucide-react';
 import { Habit, HabitLog } from '../lib/types';
-import { getTodayDateString, isHabitDueOnDate } from '../lib/utils/date';
+import { getTodayDateString, isHabitDueOnDate, isWeeklyQuotaHabit } from '../lib/utils/date';
 import {
   AchievementCategory,
   calculateGamificationProfile,
@@ -298,6 +298,9 @@ export function AnalyticsView({ habits, logs, profile: propProfile }: AnalyticsV
             <ul className="divide-y divide-subtle">
               {activeStreaks.map(({ habit, stats }) => {
                 const IconComp = getHabitIcon(habit.icon);
+                const isWeekly = isWeeklyQuotaHabit(habit);
+                const unitSingular = isWeekly ? 'week' : 'day';
+                const unitPlural = isWeekly ? 'weeks' : 'days';
                 return (
                   <li key={habit.id} className="py-3.5 flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2.5 min-w-0">
@@ -314,7 +317,8 @@ export function AnalyticsView({ habits, logs, profile: propProfile }: AnalyticsV
                       <div className="min-w-0">
                         <div className="text-sm font-medium text-main truncate">{habit.title}</div>
                         <div className="text-xs text-muted font-mono tabular-nums">
-                          Best: {stats.longestStreak} {stats.longestStreak === 1 ? 'day' : 'days'}
+                          Best: {stats.longestStreak}{' '}
+                          {stats.longestStreak === 1 ? unitSingular : unitPlural}
                         </div>
                       </div>
                     </div>
@@ -322,7 +326,8 @@ export function AnalyticsView({ habits, logs, profile: propProfile }: AnalyticsV
                     <div className="inline-flex items-center gap-1.5 text-sm font-mono tabular-nums font-medium text-accent flex-shrink-0">
                       <Flame className="w-3.5 h-3.5" aria-hidden="true" />
                       <span>
-                        {stats.currentStreak} {stats.currentStreak === 1 ? 'day' : 'days'}
+                        {stats.currentStreak}{' '}
+                        {stats.currentStreak === 1 ? unitSingular : unitPlural}
                       </span>
                     </div>
                   </li>

@@ -192,3 +192,34 @@ test('confetti.ts disables web worker (CSP-safe) and respects reduced motion', (
   assert.ok(confettiSource.includes('useWorker: false'));
   assert.ok(confettiSource.includes('disableForReducedMotion: true'));
 });
+
+test('weekly quota migration and schema.sql allow weekly frequency and validate weekly_target (1..7)', () => {
+  const weeklyMigrationSql = readFileSync(
+    new URL(
+      '../supabase/migrations/20261225000000_add_weekly_quota_frequency.sql',
+      import.meta.url
+    ),
+    'utf8'
+  );
+
+  for (const [label, sql] of [
+    ['weekly quota migration', weeklyMigrationSql],
+    ['schema.sql', schemaSql],
+  ]) {
+    assert.match(
+      sql,
+      /frequency IN \('daily', 'weekdays', 'weekends', 'custom', 'weekly'\)/,
+      `${label} must allow 'weekly' frequency`
+    );
+    assert.match(
+      sql,
+      /weekly_target\s+INTEGER[\s\S]*?weekly_target BETWEEN 1 AND 7/,
+      `${label} must define validated weekly_target (1..7)`
+    );
+    assert.match(
+      sql,
+      /frequency <> 'weekly' OR weekly_target BETWEEN 1 AND 7/,
+      `${label} must require weekly_target between 1 and 7 for weekly habits`
+    );
+  }
+});

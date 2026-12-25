@@ -100,13 +100,15 @@ CREATE TABLE public.habits (
     type TEXT NOT NULL DEFAULT 'boolean' CHECK (type IN ('boolean', 'number')),
     target_value NUMERIC NOT NULL DEFAULT 1 CHECK (target_value > 0 AND target_value <= 1000000),
     target_unit TEXT NOT NULL DEFAULT '' CHECK (char_length(target_unit) <= 50),
-    frequency TEXT NOT NULL DEFAULT 'daily' CHECK (frequency IN ('daily', 'weekdays', 'weekends', 'custom')),
+    frequency TEXT NOT NULL DEFAULT 'daily' CHECK (frequency IN ('daily', 'weekdays', 'weekends', 'custom', 'weekly')),
     custom_days INTEGER[] NOT NULL DEFAULT '{}',
+    weekly_target INTEGER CHECK (weekly_target IS NULL OR (weekly_target BETWEEN 1 AND 7)),
     replacement_habit_id UUID REFERENCES public.habits(id) ON DELETE SET NULL,
     archived BOOLEAN NOT NULL DEFAULT FALSE,
     sort_order INTEGER NOT NULL DEFAULT 0 CHECK (sort_order >= 0),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT habits_weekly_target_required CHECK (frequency <> 'weekly' OR weekly_target BETWEEN 1 AND 7)
 );
 
 CREATE INDEX idx_habits_user_archived ON public.habits(user_id, archived, sort_order);

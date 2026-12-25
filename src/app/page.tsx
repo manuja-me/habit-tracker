@@ -10,7 +10,11 @@ import {
   setCurrentUser,
 } from '../lib/store';
 import { Habit } from '../lib/types';
-import { calculateHabitStats, isDaySuccessful } from '../lib/utils/streaks';
+import {
+  calculateHabitStats,
+  isDaySuccessful,
+  isWeeklyHabitSatisfiedForWeek,
+} from '../lib/utils/streaks';
 import { getTodayDateString, isHabitDueOnDate } from '../lib/utils/date';
 import { calculateGamificationProfile } from '../lib/utils/gamification';
 import { getCurrentUserAction, signOutAction, type AppUser } from '../lib/server/auth';
@@ -303,8 +307,13 @@ export default function HabitTrackerPage() {
   }, [habits, logs]);
 
   const { completedCount, totalCount } = useMemo(() => {
-    const total = dueHabits.length;
-    const completed = dueHabits.filter((h) => {
+    const effectiveDue = dueHabits.filter(
+      (h) =>
+        !isWeeklyHabitSatisfiedForWeek(h, selectedDate, logs) ||
+        isDaySuccessful(h, selectedDate, logs)
+    );
+    const total = effectiveDue.length;
+    const completed = effectiveDue.filter((h) => {
       return isDaySuccessful(h, selectedDate, logs);
     }).length;
     return { completedCount: completed, totalCount: total };
@@ -328,7 +337,10 @@ export default function HabitTrackerPage() {
         const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
         if (hhmm < reminderTime) return;
         const pendingToday = habits.filter(
-          (h) => isHabitDueOnDate(h, todayStr) && !isDaySuccessful(h, todayStr, logs, todayStr)
+          (h) =>
+            isHabitDueOnDate(h, todayStr) &&
+            !isDaySuccessful(h, todayStr, logs, todayStr) &&
+            !isWeeklyHabitSatisfiedForWeek(h, todayStr, logs, todayStr)
         );
         if (pendingToday.length > 0) {
           localStorage.setItem('zenith_reminder_last_date', todayStr);

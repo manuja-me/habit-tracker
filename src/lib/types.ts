@@ -1,7 +1,7 @@
 export type HabitCategory =
   'productivity' | 'health' | 'fitness' | 'mindfulness' | 'learning' | 'finance' | 'lifestyle';
 
-export type HabitFrequency = 'daily' | 'weekdays' | 'weekends' | 'custom';
+export type HabitFrequency = 'daily' | 'weekdays' | 'weekends' | 'custom' | 'weekly';
 
 export type HabitType = 'boolean' | 'number';
 
@@ -28,6 +28,7 @@ export interface Habit {
   target_unit?: string;
   frequency: HabitFrequency;
   custom_days?: number[]; // [0, 1, 2, 3, 4, 5, 6] where 0=Sun, 1=Mon...
+  weekly_target?: number; // 1..7 completions per Monday-to-Sunday week (for frequency === 'weekly')
   archived: boolean;
   order: number;
   created_at: string;

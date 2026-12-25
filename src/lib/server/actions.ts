@@ -35,6 +35,7 @@ interface DbHabitRecord {
   target_unit?: string | null;
   frequency: HabitFrequency;
   custom_days?: number[] | null;
+  weekly_target?: number | null;
   replacement_habit_id?: string | null;
   archived?: boolean | null;
   sort_order?: number | null;
@@ -126,6 +127,7 @@ const VALID_HABIT_FREQUENCIES = new Set<HabitFrequency>([
   'weekdays',
   'weekends',
   'custom',
+  'weekly',
 ]);
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
 const ICON_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -277,6 +279,7 @@ export async function getHabitsAndLogsAction(expectedUserId?: string): Promise<{
         target_unit: h.target_unit || '',
         frequency: h.frequency,
         custom_days: h.custom_days || [],
+        weekly_target: typeof h.weekly_target === 'number' ? h.weekly_target : undefined,
         archived: Boolean(h.archived),
         order: h.sort_order || 0,
         created_at: h.created_at,
@@ -359,6 +362,24 @@ export async function saveHabitAction(
     }
     if (!VALID_HABIT_FREQUENCIES.has(habit.frequency)) {
       return { success: false, error: 'Invalid habit frequency.' };
+    }
+    if (habit.frequency === 'weekly' && habit.nature === 'dont') {
+      return { success: false, error: 'Weekly frequency is only supported for build habits.' };
+    }
+    if (habit.frequency === 'weekly') {
+      if (
+        !Number.isInteger(habit.weekly_target) ||
+        (habit.weekly_target as number) < 1 ||
+        (habit.weekly_target as number) > 7
+      ) {
+        return { success: false, error: 'Weekly target must be an integer between 1 and 7.' };
+      }
+    } else if (
+      habit.weekly_target !== undefined &&
+      habit.weekly_target !== null &&
+      (!Number.isInteger(habit.weekly_target) || habit.weekly_target < 1 || habit.weekly_target > 7)
+    ) {
+      return { success: false, error: 'Weekly target must be an integer between 1 and 7.' };
     }
     if (
       habit.custom_days !== undefined &&
@@ -445,7 +466,8 @@ export async function saveHabitAction(
       target_unit:
         typeof habit.target_unit === 'string' ? habit.target_unit.trim().slice(0, 50) : '',
       frequency: habit.frequency,
-      custom_days: cleanCustomDays,
+      custom_days: habit.frequency === 'custom' ? cleanCustomDays : [],
+      weekly_target: habit.frequency === 'weekly' ? (habit.weekly_target as number) : null,
       archived: Boolean(habit.archived),
       sort_order: cleanOrder,
       replacement_habit_id: replacementId,

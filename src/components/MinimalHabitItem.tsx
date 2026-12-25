@@ -15,6 +15,8 @@ import {
 } from 'lucide-react';
 import { Habit, HabitLog, HabitStats } from '../lib/types';
 import { AVAILABLE_ICONS } from '../lib/utils/icons';
+import { isWeeklyQuotaHabit } from '../lib/utils/date';
+import { getWeeklyQuotaProgress } from '../lib/utils/streaks';
 import {
   getHabitStep,
   getSteppedLog,
@@ -70,6 +72,8 @@ export function MinimalHabitItem({
   const [numericDraft, setNumericDraft] = useState<string | null>(null);
 
   const isDont = habit.nature === 'dont';
+  const isWeekly = isWeeklyQuotaHabit(habit);
+  const weeklyProgress = isWeekly ? getWeeklyQuotaProgress(habit, allLogs, dateStr) : null;
   const isCompleted = isHabitChecked(habit, log);
   const isSlippedUp = isDont && !isCompleted;
 
@@ -259,10 +263,24 @@ export function MinimalHabitItem({
                 </span>
               )}
 
+              {weeklyProgress && (
+                <span
+                  aria-label={`${weeklyProgress.completed} of ${weeklyProgress.target} completed this week`}
+                  className={`inline-flex items-center rounded-[4px] px-1.5 py-0.5 font-mono text-xs tabular-nums font-medium ${
+                    weeklyProgress.isMet ? 'bg-positive-soft text-positive' : 'bg-subtle text-sub'
+                  }`}
+                >
+                  {weeklyProgress.completed}/{weeklyProgress.target} this week
+                </span>
+              )}
+
               {stats.currentStreak > 0 && (
                 <span className="inline-flex items-center gap-1 font-mono text-xs tabular-nums text-sub">
                   <Flame className="w-3.5 h-3.5 text-accent" aria-hidden="true" />
-                  <span>{stats.currentStreak}d streak</span>
+                  <span>
+                    {stats.currentStreak}
+                    {isWeekly ? 'w' : 'd'} streak
+                  </span>
                 </span>
               )}
             </div>

@@ -94,6 +94,16 @@ test('actions.ts validates UUIDs, numeric bounds, cross-row ownership, and suppr
     saveHabit.includes('replacementId === habit.id'),
     'saveHabitAction must forbid self-replacement'
   );
+  assert.ok(actionsSource.includes("'weekly'"), 'actions.ts must allow weekly frequency');
+  assert.match(
+    saveHabit,
+    /Number\.isInteger\(habit\.weekly_target\)[\s\S]*?<\s*1[\s\S]*?>\s*7/,
+    'saveHabitAction must validate weekly_target is an integer between 1 and 7'
+  );
+  assert.ok(
+    saveHabit.includes("habit.frequency === 'weekly' && habit.nature === 'dont'"),
+    'saveHabitAction must reject weekly frequency on quit habits'
+  );
 
   const saveLog = extractExportedFunction(actionsSource, 'saveHabitLogAction');
   assert.ok(saveLog.includes('isValidUuid(log.habit_id)'));

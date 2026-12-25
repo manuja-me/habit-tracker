@@ -1,7 +1,7 @@
 import { subDays, format, parseISO, differenceInCalendarDays } from 'date-fns';
 import type { Habit, HabitLog, HabitStats } from '../types';
 import { getTodayDateString, getHabitCreatedDateString, isHabitDueOnDate } from './date';
-import { isDaySuccessful, calculateHabitStats } from './streaks';
+import { isDaySuccessful, calculateHabitStats, isWeeklyHabitSatisfiedForWeek } from './streaks';
 
 /* ==========================================================================
    1. PRESTIGE TIERS & LEVEL FORMULA
@@ -167,10 +167,25 @@ export function generateDailyQuests(
   logs: Record<string, HabitLog>,
   dateStr: string = getTodayDateString()
 ): DailyQuest[] {
-  const dueHabits = habits.filter((h) => !h.archived && isHabitDueOnDate(h, dateStr));
-  const completedDue = dueHabits.filter((h) => isDaySuccessful(h, dateStr, logs));
+  const todayStr = getTodayDateString();
+  const effectiveTodayStr = dateStr > todayStr ? dateStr : todayStr;
+  const dueHabits = habits.filter((h) => {
+    if (h.archived || !isHabitDueOnDate(h, dateStr)) return false;
+    if (
+      isWeeklyHabitSatisfiedForWeek(h, dateStr, logs, effectiveTodayStr) &&
+      !isDaySuccessful(h, dateStr, logs, effectiveTodayStr)
+    ) {
+      return false;
+    }
+    return true;
+  });
+  const completedDue = dueHabits.filter((h) =>
+    isDaySuccessful(h, dateStr, logs, effectiveTodayStr)
+  );
   const dontHabits = dueHabits.filter((h) => h.nature === 'dont');
-  const cleanDontCount = dontHabits.filter((h) => isDaySuccessful(h, dateStr, logs)).length;
+  const cleanDontCount = dontHabits.filter((h) =>
+    isDaySuccessful(h, dateStr, logs, effectiveTodayStr)
+  ).length;
   const numberHabits = dueHabits.filter((h) => h.type === 'number');
 
   const totalDue = dueHabits.length;
