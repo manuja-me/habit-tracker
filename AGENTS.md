@@ -25,18 +25,18 @@ npx lefthook install
 npx lefthook run pre-commit
 ```
 
-### Lint, Format, and Test Commands (CI Parity)
-
-Run these commands from the repository root before opening a pull request:
-
-```bash
-npm run lint
-npm run format:check
-npm test
-```
-
 To auto-format files locally:
 
 ```bash
 npm run format
 ```
+
+## Verification Commands
+
+Run the same checks executed in GitHub Actions (`.github/workflows/ci.yml`) locally before pushing:
+
+- `npm run lint` — Run ESLint checks
+- `npm run format:check` — Check formatting with Prettier
+- `npm run typecheck` — Run strict TypeScript typechecking (`tsc --noEmit`)
+- `npm test` — Run all automated tests (`node --experimental-strip-types --test tests/*.test.mjs`)
+- `npm run build` — Build the production Next.js bundle
