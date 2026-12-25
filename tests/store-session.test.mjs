@@ -96,7 +96,7 @@ registerHooks({
     }
     if (specifier === './server/actions') {
       return {
-        url: 'data:text/javascript,export const getHabitsAndLogsAction = globalThis.getTestHabits; export const getHistoricalHabitLogsAction = globalThis.getTestHistoricalLogs; export const saveHabitAction = () => ({ success: true }), deleteHabitAction = () => ({ success: true }), saveHabitLogAction = globalThis.writeTestLog, reorderHabitsAction = () => ({ success: true }), saveDayNoteAction = globalThis.writeTestNote;',
+        url: 'data:text/javascript,export const getHabitsAndLogsAction = globalThis.getTestHabits; export const getHistoricalHabitLogsAction = globalThis.getTestHistoricalLogs; export const saveHabitAction = () => ({ success: true }), deleteHabitAction = () => ({ success: true }), saveHabitLogAction = globalThis.writeTestLog, saveHabitLogsBatchAction = globalThis.writeTestLog, reorderHabitsAction = () => ({ success: true }), saveDayNoteAction = globalThis.writeTestNote;',
         shortCircuit: true,
       };
     }
