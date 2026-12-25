@@ -85,7 +85,7 @@ export async function getCurrentUserAction(): Promise<AppUser | null> {
   }
 }
 
-export async function requireAuth(): Promise<{
+export async function requireAuth(options?: { includeProfile?: boolean }): Promise<{
   supabase: SupabaseClient;
   user: AppUser;
   profile: ProfileRow | null;
@@ -103,13 +103,17 @@ export async function requireAuth(): Promise<{
     throw new Error('Unauthorized: Valid session required.');
   }
 
-  const { data: profileRow } = await supabase
-    .from('profiles')
-    .select('display_name, avatar_url, last_seen_at, updated_at')
-    .eq('id', authUser.id)
-    .maybeSingle();
+  let profileRow: ProfileRow | null = null;
+  if (options?.includeProfile) {
+    const { data } = await supabase
+      .from('profiles')
+      .select('display_name, avatar_url, last_seen_at, updated_at')
+      .eq('id', authUser.id)
+      .maybeSingle();
+    profileRow = (data as ProfileRow | null) ?? null;
+  }
 
-  const profile = (profileRow as ProfileRow | null) ?? null;
+  const profile = profileRow;
 
   return {
     supabase,
@@ -294,7 +298,7 @@ export async function updateProfileAction(
       return { success: false, error: nameCheck.error };
     }
 
-    const { supabase, user } = await requireAuth();
+    const { supabase, user } = await requireAuth({ includeProfile: true });
     const cleanName = displayName.trim();
 
     const { error: profileError } = await supabase

@@ -8,6 +8,7 @@ import {
   saveHabitAction,
   deleteHabitAction,
   saveHabitLogAction,
+  saveHabitLogsBatchAction,
   reorderHabitsAction,
   saveDayNoteAction,
 } from './server/actions';
@@ -305,7 +306,14 @@ function updateStoreSnapshot() {
 }
 
 type CloudWrite = () => Promise<{ success: boolean; error?: string }>;
-const pendingWrites = new Map<string, CloudWrite>();
+interface PendingWriteEntry {
+  run: CloudWrite;
+  log?: HabitLog;
+  userId?: string;
+}
+const MAX_CONCURRENT_WRITES = 4;
+const pendingWrites = new Map<string, PendingWriteEntry>();
+const pendingReorderedHabitIds = new Set<string>();
 let activeWritePromise: Promise<boolean> | null = null;
 let lastLocalMutationTime = 0;
 let localRevision = 0;
@@ -351,25 +359,48 @@ function rehydratePendingWrites(userId: string) {
         const logKey = key.slice(4);
         const log = globalLogs[logKey];
         if (log) {
-          pendingWrites.set(key, () => saveHabitLogAction(log, userId));
+          pendingWrites.set(key, {
+            run: () => saveHabitLogAction(log, userId),
+            log,
+            userId,
+          });
         }
       } else if (key.startsWith('habit:')) {
         const habitId = key.slice(6);
         const habit = globalHabits.find((h) => h.id === habitId);
         if (habit) {
-          pendingWrites.set(key, () => saveHabitAction(habit, userId));
+          pendingWrites.set(key, { run: () => saveHabitAction(habit, userId), userId });
         } else {
-          pendingWrites.set(key, () => deleteHabitAction(habitId, userId));
+          pendingWrites.set(key, { run: () => deleteHabitAction(habitId, userId), userId });
         }
       } else if (key.startsWith('note:')) {
         const dateStr = key.slice(5);
         const content = globalDayNotes[dateStr] || '';
-        pendingWrites.set(key, () => saveDayNoteAction(dateStr, content, userId));
+        pendingWrites.set(key, {
+          run: () => saveDayNoteAction(dateStr, content, userId),
+          userId,
+        });
       } else if (key === 'order') {
-        pendingWrites.set('order', () => reorderHabitsAction(globalHabits, userId));
+        pendingWrites.set('order', {
+          run: () => reorderHabitsAction(globalHabits, userId),
+          userId,
+        });
       }
     }
   } catch {}
+}
+
+async function runWithConcurrency(tasks: Array<() => Promise<void>>, limit: number) {
+  let cursor = 0;
+  const workerCount = Math.min(limit, tasks.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (cursor < tasks.length) {
+        const index = cursor++;
+        await tasks[index]();
+      }
+    })
+  );
 }
 
 function flushPendingWrites() {
@@ -379,26 +410,81 @@ function flushPendingWrites() {
   const generation = sessionGeneration;
   activeWritePromise = (async () => {
     let failure = '';
-    const attempted = new Set<CloudWrite>();
+    const attempted = new Set<PendingWriteEntry>();
     while (generation === sessionGeneration && isUnlocked()) {
-      const next = [...pendingWrites].find(([, write]) => !attempted.has(write));
-      if (!next) break;
-      const [key, write] = next;
-      attempted.add(write);
-      let result;
-      try {
-        result = await write();
-      } catch {
-        result = { success: false, error: 'Could not save changes. Sync to retry.' };
+      const unattempted = [...pendingWrites.entries()].filter(([, entry]) => !attempted.has(entry));
+      if (!unattempted.length) break;
+
+      const unattemptedHabitIds = new Set(
+        unattempted.filter(([key]) => key.startsWith('habit:')).map(([key]) => key.slice(6))
+      );
+
+      const readyLogEntries: Array<[string, PendingWriteEntry]> = [];
+      const independentEntries: Array<[string, PendingWriteEntry]> = [];
+
+      for (const item of unattempted) {
+        const [key, entry] = item;
+        if (key.startsWith('log:') && entry.log) {
+          if (!unattemptedHabitIds.has(entry.log.habit_id)) {
+            readyLogEntries.push(item);
+          }
+        } else {
+          independentEntries.push(item);
+        }
       }
-      if (generation !== sessionGeneration) return false;
-      if (pendingWrites.get(key) !== write) continue;
-      if (result.success) {
-        pendingWrites.delete(key);
-        if (globalCurrentUser) removePendingKey(globalCurrentUser.id, key);
-      } else {
-        failure = result.error || 'Could not save changes. Sync to retry.';
+
+      const tasks: Array<() => Promise<void>> = [];
+
+      if (readyLogEntries.length > 0) {
+        for (const [, entry] of readyLogEntries) {
+          attempted.add(entry);
+        }
+        const batchLogs = readyLogEntries.map(([, entry]) => entry.log!);
+        const batchUserId = readyLogEntries[0][1].userId ?? globalCurrentUser?.id;
+
+        tasks.push(async () => {
+          let result: { success: boolean; error?: string };
+          try {
+            result = await saveHabitLogsBatchAction(batchLogs, batchUserId);
+          } catch {
+            result = { success: false, error: 'Could not save changes. Sync to retry.' };
+          }
+          if (generation !== sessionGeneration) return;
+          for (const [key, entry] of readyLogEntries) {
+            if (pendingWrites.get(key) !== entry) continue;
+            if (result.success) {
+              pendingWrites.delete(key);
+              if (globalCurrentUser) removePendingKey(globalCurrentUser.id, key);
+            } else {
+              failure = result.error || 'Could not save changes. Sync to retry.';
+            }
+          }
+        });
       }
+
+      for (const [key, entry] of independentEntries) {
+        attempted.add(entry);
+        tasks.push(async () => {
+          let result: { success: boolean; error?: string };
+          try {
+            result = await entry.run();
+          } catch {
+            result = { success: false, error: 'Could not save changes. Sync to retry.' };
+          }
+          if (generation !== sessionGeneration) return;
+          if (pendingWrites.get(key) !== entry) return;
+          if (result.success) {
+            pendingWrites.delete(key);
+            if (key === 'order') pendingReorderedHabitIds.clear();
+            if (globalCurrentUser) removePendingKey(globalCurrentUser.id, key);
+          } else {
+            failure = result.error || 'Could not save changes. Sync to retry.';
+          }
+        });
+      }
+
+      if (!tasks.length) break;
+      await runWithConcurrency(tasks, MAX_CONCURRENT_WRITES);
     }
     if (generation !== sessionGeneration) return false;
     globalSyncError = failure || null;
@@ -410,10 +496,18 @@ function flushPendingWrites() {
   return activeWritePromise;
 }
 
-function queueCloudWrite(key: string, write: CloudWrite) {
+function queueCloudWrite(
+  key: string,
+  write: CloudWrite,
+  meta?: { log?: HabitLog; userId?: string }
+) {
   lastLocalMutationTime = Date.now();
   localRevision++;
-  pendingWrites.set(key, write);
+  pendingWrites.set(key, {
+    run: write,
+    log: meta?.log,
+    userId: meta?.userId ?? globalCurrentUser?.id,
+  });
   if (globalCurrentUser) recordPendingKey(globalCurrentUser.id, key);
   queueMicrotask(() => {
     void flushPendingWrites();
@@ -570,6 +664,7 @@ export function clearLocalUserData() {
   globalLastAccountActiveAt = null;
   lastLocalMutationTime = 0;
   pendingWrites.clear();
+  pendingReorderedHabitIds.clear();
   isStorageLoaded = false;
   isInitialSyncDone = false;
   if (typeof window !== 'undefined') {
@@ -1076,10 +1171,56 @@ export function useHabitStore(initialSnapshot?: HabitStoreState) {
       };
 
       globalLogs = { ...globalLogs, [key]: updatedLog };
-      queueCloudWrite(`log:${key}`, () => saveHabitLogAction(updatedLog, sessionId));
+      queueCloudWrite(`log:${key}`, () => saveHabitLogAction(updatedLog, sessionId), {
+        log: updatedLog,
+        userId: sessionId,
+      });
       schedulePersistLocalData(globalHabits, globalLogs, sessionId);
       updateStoreSnapshot();
       broadcastLogDelta({ [key]: updatedLog });
+    },
+    [hasSession, sessionId]
+  );
+
+  const saveHabitLogsBatch = useCallback(
+    async (
+      entries: Array<{ habitId: string; dateStr: string; completed?: boolean; value?: number }>
+    ) => {
+      if (!hasSession() || entries.length === 0) return;
+      const now = new Date().toISOString();
+      const nextLogs = { ...globalLogs };
+      const deltaLogs: Record<string, HabitLog> = {};
+      let hasUpdates = false;
+
+      for (const { habitId, dateStr, completed, value } of entries) {
+        const habit = globalHabits.find((h) => h.id === habitId);
+        if (!habit) continue;
+        const key = `${habitId}_${dateStr}`;
+        const currentLog = nextLogs[key];
+        const newCompleted = completed ?? !currentLog?.completed;
+        const updatedLog: HabitLog = {
+          id: currentLog?.id || generateId(),
+          habit_id: habitId,
+          date: dateStr,
+          completed: newCompleted,
+          value: value ?? (newCompleted ? habit.target_value || 1 : 0),
+          created_at: currentLog?.created_at || now,
+          updated_at: now,
+        };
+        nextLogs[key] = updatedLog;
+        deltaLogs[key] = updatedLog;
+        queueCloudWrite(`log:${key}`, () => saveHabitLogAction(updatedLog, sessionId), {
+          log: updatedLog,
+          userId: sessionId,
+        });
+        hasUpdates = true;
+      }
+
+      if (!hasUpdates) return;
+      globalLogs = nextLogs;
+      schedulePersistLocalData(globalHabits, globalLogs, sessionId);
+      updateStoreSnapshot();
+      broadcastLogDelta(deltaLogs);
     },
     [hasSession, sessionId]
   );
@@ -1138,11 +1279,18 @@ export function useHabitStore(initialSnapshot?: HabitStoreState) {
     async (orderedHabits: Habit[]) => {
       if (!hasSession()) return;
       const order = new Map(orderedHabits.map((habit, index) => [habit.id, index]));
+      const changedIds: string[] = [];
       globalHabits = globalHabits.map((habit) => {
         const index = order.get(habit.id);
-        return index === undefined ? habit : { ...habit, order: index };
+        if (index === undefined || habit.order === index) return habit;
+        changedIds.push(habit.id);
+        return { ...habit, order: index };
       });
-      const changed = globalHabits.filter((habit) => order.has(habit.id));
+      if (changedIds.length === 0) return;
+      for (const id of changedIds) {
+        pendingReorderedHabitIds.add(id);
+      }
+      const changed = globalHabits.filter((habit) => pendingReorderedHabitIds.has(habit.id));
       queueCloudWrite('order', () => reorderHabitsAction(changed, sessionId));
       persistHabitsAndLogs();
     },
@@ -1183,6 +1331,7 @@ export function useHabitStore(initialSnapshot?: HabitStoreState) {
     syncError: store.syncError,
     isCloudReady: store.isCloudReady,
     toggleHabit,
+    saveHabitLogsBatch,
     addHabit,
     updateHabit,
     deleteHabit,

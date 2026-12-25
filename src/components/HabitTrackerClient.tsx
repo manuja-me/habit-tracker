@@ -160,6 +160,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     isInitialSyncDone,
     isHistoryLoaded,
     toggleHabit,
+    saveHabitLogsBatch,
     addHabit,
     updateHabit,
     deleteHabit,
@@ -287,9 +288,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
   const handleSaveAbsenceLogs = (
     batch: Array<{ habitId: string; dateStr: string; completed: boolean; value: number }>
   ) => {
-    batch.forEach(({ habitId, dateStr, completed, value }) => {
-      toggleHabit(habitId, dateStr, completed, value);
-    });
+    void saveHabitLogsBatch(batch);
     recordCurrentVisit(currentUser?.id, true);
   };
 

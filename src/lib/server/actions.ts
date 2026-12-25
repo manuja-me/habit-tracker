@@ -2,7 +2,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { requireAuth } from './auth';
-import { isValidUuid } from '../auth/validation';
+import { isValidUuid, safeAvatarUrl } from '../auth/validation';
 import { getPublicSupabaseConfig } from '../supabase/config';
 import {
   MAX_HISTORY_DAYS,
@@ -13,11 +13,11 @@ import {
   purgeExpiredDayNotes,
   readLogs,
   resolveWatermarkIso,
-  toActionUserSummary,
   type ActionUserSummary,
   type DbDayNoteRecord,
   type DbHabitRecord,
   type DbLogRecord,
+  type ProfileRow,
 } from './habit-data';
 import type {
   Habit,
@@ -117,15 +117,20 @@ async function upsertOwnedRecord(
   table: OwnedTable,
   id: string,
   userId: string,
-  payload: Record<string, unknown>
+  payload: Record<string, unknown>,
+  existingRecord?: { id: string } | null
 ): Promise<void> {
-  const { data: existing, error: lookupError } = await supabase
-    .from(table)
-    .select('id')
-    .eq('id', id)
-    .eq('user_id', userId)
-    .maybeSingle();
-  if (lookupError) throw lookupError;
+  let existing = existingRecord;
+  if (existing === undefined) {
+    const { data, error: lookupError } = await supabase
+      .from(table)
+      .select('id')
+      .eq('id', id)
+      .eq('user_id', userId)
+      .maybeSingle();
+    if (lookupError) throw lookupError;
+    existing = data;
+  }
 
   const { error } = existing
     ? await supabase.from(table).update(payload).eq('id', id).eq('user_id', userId)
@@ -155,8 +160,7 @@ export async function getHabitsAndLogsAction(
   user?: ActionUserSummary;
 }> {
   try {
-    const { supabase, user, profile } = await requireExpectedAccount(expectedUserId);
-    const userSummary = toActionUserSummary(user);
+    const { supabase, user } = await requireExpectedAccount(expectedUserId);
 
     const now = new Date();
     const requestedWindowDays =
@@ -171,7 +175,7 @@ export async function getHabitsAndLogsAction(
 
     void purgeExpiredDayNotes(supabase, user.id, now).catch(() => {});
 
-    const [habitsRes, logsRes, notesRes] = await Promise.all([
+    const [habitsRes, logsRes, notesRes, profileRes] = await Promise.all([
       supabase
         .from('habits')
         .select('*')
@@ -203,17 +207,34 @@ export async function getHabitsAndLogsAction(
         .select('date, content, created_at, updated_at')
         .eq('user_id', user.id)
         .gt('date', plannerCutoffDateStr),
+      supabase
+        .from('profiles')
+        .select('display_name, avatar_url, last_seen_at, updated_at')
+        .eq('id', user.id)
+        .maybeSingle(),
     ]);
 
     if (habitsRes.error) throw habitsRes.error;
     if (logsRes.error) throw logsRes.error;
     if (notesRes.error) throw notesRes.error;
 
+    const profileRow = (!profileRes.error ? (profileRes.data as ProfileRow | null) : null) ?? null;
+    const profileDisplayName = profileRow?.display_name?.trim() || '';
+    const profileAvatarUrl =
+      profileRow?.avatar_url != null ? safeAvatarUrl(profileRow.avatar_url) : user.avatarUrl;
+    const userSummary: ActionUserSummary = {
+      id: user.id,
+      username: profileDisplayName || user.displayName,
+      email: user.email,
+      avatarUrl: profileAvatarUrl,
+      provider: user.provider,
+    };
+
     const payload = buildHabitDashboardPayload({
       habitsRows: habitsRes.data as DbHabitRecord[] | null,
       logsRows: logsRes.data as DbLogRecord[] | null,
       notesRows: notesRes.data as DbDayNoteRecord[] | null,
-      profileRow: profile,
+      profileRow,
       now,
     });
 
@@ -406,17 +427,21 @@ export async function saveHabitAction(
       return { success: false, error: 'A habit cannot replace itself.' };
     }
 
-    if (replacementId) {
-      const { data: repHabit, error: repError } = await supabase
-        .from('habits')
-        .select('id')
-        .eq('id', replacementId)
-        .eq('user_id', user.id)
-        .maybeSingle();
-      if (repError) throw repError;
-      if (!repHabit) {
-        return { success: false, error: 'Replacement habit not found.' };
-      }
+    const [existingHabitRes, repHabitRes] = await Promise.all([
+      supabase.from('habits').select('id').eq('id', habit.id).eq('user_id', user.id).maybeSingle(),
+      replacementId
+        ? supabase
+            .from('habits')
+            .select('id')
+            .eq('id', replacementId)
+            .eq('user_id', user.id)
+            .maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
+    ]);
+    if (existingHabitRes.error) throw existingHabitRes.error;
+    if (repHabitRes.error) throw repHabitRes.error;
+    if (replacementId && !repHabitRes.data) {
+      return { success: false, error: 'Replacement habit not found.' };
     }
 
     const storedDesc = serializeHabitDescription({
@@ -445,7 +470,8 @@ export async function saveHabitAction(
       updated_at: new Date().toISOString(),
     };
 
-    await upsertOwnedRecord(supabase, 'habits', habit.id, user.id, habitPayload);
+    const existingHabit = existingHabitRes.data;
+    await upsertOwnedRecord(supabase, 'habits', habit.id, user.id, habitPayload, existingHabit);
     return { success: true };
   } catch (err: unknown) {
     return { success: false, error: getErrorMessage(err, 'Failed to save habit') };
@@ -511,6 +537,67 @@ export async function saveHabitLogAction(
   }
 }
 
+export async function saveHabitLogsBatchAction(
+  logs: HabitLog[],
+  expectedUserId?: string
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const { supabase, user } = await requireExpectedAccount(expectedUserId);
+    if (!Array.isArray(logs) || logs.length > 500) {
+      return { success: false, error: 'Invalid habit logs payload.' };
+    }
+    if (logs.length === 0) {
+      return { success: true };
+    }
+
+    const dedupedByKey = new Map<string, HabitLog>();
+    for (const log of logs) {
+      if (!log || typeof log !== 'object' || !isValidUuid(log.habit_id)) {
+        return { success: false, error: 'Invalid habit ID.' };
+      }
+      if (!log.date || typeof log.date !== 'string' || !DATE_RE.test(log.date)) {
+        return { success: false, error: 'Invalid date format.' };
+      }
+      if (!Number.isFinite(log.value) || log.value < 0 || log.value > 1_000_000) {
+        return { success: false, error: 'Invalid log value.' };
+      }
+      dedupedByKey.set(`${log.habit_id}_${log.date}`, log);
+    }
+
+    const dedupedLogs = [...dedupedByKey.values()];
+    const uniqueHabitIds = [...new Set(dedupedLogs.map((log) => log.habit_id))];
+    const { data: ownedHabits, error: parentError } = await supabase
+      .from('habits')
+      .select('id')
+      .in('id', uniqueHabitIds)
+      .eq('user_id', user.id);
+    if (parentError) throw parentError;
+
+    const ownedHabitIds = new Set((ownedHabits ?? []).map((h: { id: string }) => h.id));
+    if (uniqueHabitIds.some((id) => !ownedHabitIds.has(id))) {
+      return { success: false, error: 'Habit not found.' };
+    }
+
+    const nowIso = new Date().toISOString();
+    const rows = dedupedLogs.map((log) => ({
+      habit_id: log.habit_id,
+      user_id: user.id,
+      date: log.date,
+      completed: Boolean(log.completed),
+      value: log.value,
+      updated_at: nowIso,
+    }));
+
+    const { error } = await supabase
+      .from('habit_logs')
+      .upsert(rows, { onConflict: 'habit_id,date' });
+    if (error) throw error;
+    return { success: true };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err, 'Failed to save habit logs') };
+  }
+}
+
 export async function reorderHabitsAction(
   orderedHabits: Habit[],
   expectedUserId?: string
@@ -562,7 +649,7 @@ export async function saveDayNoteAction(
       return { success: false, error: 'Invalid date format.' };
     }
 
-    await purgeExpiredDayNotes(supabase, user.id);
+    void purgeExpiredDayNotes(supabase, user.id).catch(() => {});
 
     const cleanContent = typeof content === 'string' ? content.slice(0, 50_000) : '';
     if (!cleanContent.trim() || isPlannerNoteExpired(date)) {
@@ -668,16 +755,8 @@ export async function saveProjectAction(
       return { success: false, error: 'Invalid subtasks.' };
     }
 
-    if (groupId !== null) {
-      if (!isValidUuid(groupId)) return { success: false, error: 'Invalid organization.' };
-      const { data: group, error: groupErr } = await supabase
-        .from('project_groups')
-        .select('id')
-        .eq('id', groupId)
-        .eq('user_id', user.id)
-        .maybeSingle();
-      if (groupErr) throw groupErr;
-      if (!group) return { success: false, error: 'Organization / person not found.' };
+    if (groupId !== null && !isValidUuid(groupId)) {
+      return { success: false, error: 'Invalid organization.' };
     }
 
     const tasks: ProjectTask[] = project.tasks.map((t) => ({
@@ -685,6 +764,28 @@ export async function saveProjectAction(
       title: String(t?.title ?? '').slice(0, 500),
       done: Boolean(t?.done),
     }));
+
+    const [groupRes, existingRes] = await Promise.all([
+      groupId !== null
+        ? supabase
+            .from('project_groups')
+            .select('id')
+            .eq('id', groupId)
+            .eq('user_id', user.id)
+            .maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
+      supabase
+        .from('projects')
+        .select('id')
+        .eq('id', project.id)
+        .eq('user_id', user.id)
+        .maybeSingle(),
+    ]);
+    if (groupRes.error) throw groupRes.error;
+    if (groupId !== null && !groupRes.data) {
+      return { success: false, error: 'Organization / person not found.' };
+    }
+    if (existingRes.error) throw existingRes.error;
 
     const projectPayload = {
       id: project.id,
@@ -697,7 +798,8 @@ export async function saveProjectAction(
       sort_order: Number.isFinite(project.order) ? Math.trunc(project.order) : 0,
     };
 
-    await upsertOwnedRecord(supabase, 'projects', project.id, user.id, projectPayload);
+    const existing = existingRes.data;
+    await upsertOwnedRecord(supabase, 'projects', project.id, user.id, projectPayload, existing);
     return { success: true };
   } catch (err: unknown) {
     return { success: false, error: getErrorMessage(err, 'Failed to save project') };

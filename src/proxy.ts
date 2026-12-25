@@ -195,38 +195,34 @@ export async function proxy(request: NextRequest) {
     return applySecurityHeaders(response, csp);
   }
 
-  if (isServerAction) {
-    return applySecurityHeaders(response, csp);
-  }
-
-  let hasUser = false;
-  try {
-    const supabase = createServerClient(supabaseConfig.url, supabaseConfig.anonKey, {
-      cookies: {
-        getAll() {
-          return request.cookies.getAll();
-        },
-        setAll(cookiesToSet) {
-          for (const { name, value } of cookiesToSet) {
-            request.cookies.set(name, value);
-          }
-          response = NextResponse.next({
-            request: { headers: requestHeaders },
-          });
-          for (const { name, value, options } of cookiesToSet) {
-            response.cookies.set(name, value, options);
-          }
-        },
-      },
-    });
-
-    const { data, error } = await supabase.auth.getUser();
-    hasUser = !error && Boolean(data.user);
-  } catch {
-    hasUser = false;
-  }
-
   if (isNavigationMethod && !isServerAction) {
+    let hasUser = false;
+    try {
+      const supabase = createServerClient(supabaseConfig.url, supabaseConfig.anonKey, {
+        cookies: {
+          getAll() {
+            return request.cookies.getAll();
+          },
+          setAll(cookiesToSet) {
+            for (const { name, value } of cookiesToSet) {
+              request.cookies.set(name, value);
+            }
+            response = NextResponse.next({
+              request: { headers: requestHeaders },
+            });
+            for (const { name, value, options } of cookiesToSet) {
+              response.cookies.set(name, value, options);
+            }
+          },
+        },
+      });
+
+      const { data, error } = await supabase.auth.getUser();
+      hasUser = !error && Boolean(data.user);
+    } catch {
+      hasUser = false;
+    }
+
     if (!hasUser && pathname === '/') {
       const loginUrl = request.nextUrl.clone();
       loginUrl.pathname = '/login';
