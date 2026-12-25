@@ -389,8 +389,8 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
   }, [dueHabits, logs, selectedDate]);
 
   const gamificationProfile = useMemo(() => {
-    return calculateGamificationProfile(habits, logs, selectedDate, statsMap);
-  }, [habits, logs, selectedDate, statsMap]);
+    return calculateGamificationProfile(habits, logs, getTodayDateString(), statsMap);
+  }, [habits, logs, statsMap]);
 
   // Daily browser reminder notification check (once per day after configured HH:MM when habits remain incomplete)
   useEffect(() => {
@@ -604,10 +604,17 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
           />
         )}
 
-        {activeTab === 'heatmap' && <MinimalHeatmap habits={habits} logs={logs} />}
+        {activeTab === 'heatmap' && (
+          <MinimalHeatmap habits={habits} logs={logs} statsMap={statsMap} />
+        )}
 
         {activeTab === 'analytics' && (
-          <AnalyticsView habits={habits} logs={logs} profile={gamificationProfile} />
+          <AnalyticsView
+            habits={habits}
+            logs={logs}
+            profile={gamificationProfile}
+            statsMap={statsMap}
+          />
         )}
       </main>
 
