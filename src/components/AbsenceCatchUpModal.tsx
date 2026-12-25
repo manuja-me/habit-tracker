@@ -14,6 +14,7 @@ import { ModalShell } from './ui/ModalShell';
 
 interface AbsenceCatchUpModalProps {
   isOpen: boolean;
+  userId: string;
   absence: AbsenceDetectionResult;
   habits: Habit[];
   logs: Record<string, HabitLog>;
@@ -30,6 +31,7 @@ export function AbsenceCatchUpModal(props: AbsenceCatchUpModalProps) {
 
 function AbsenceCatchUpModalDialog({
   isOpen,
+  userId,
   absence,
   habits,
   logs,
@@ -87,12 +89,12 @@ function AbsenceCatchUpModalDialog({
       onSaveLogs(logBatch);
     }
 
-    acknowledgeAbsence();
+    acknowledgeAbsence(userId);
     onClose();
   };
 
   const handleDismiss = () => {
-    acknowledgeAbsence();
+    acknowledgeAbsence(userId);
     onClose();
   };
 

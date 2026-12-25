@@ -53,8 +53,15 @@ export interface HabitStats {
   todayValue: number;
 }
 
+export interface HeatmapCalendarDay {
+  date: string;
+  dayOfWeek: number;
+  displayDate: string;
+}
+
 export interface HeatmapDay {
   date: string;
+  displayDate: string;
   count: number;
   total: number;
   level: 0 | 1 | 2 | 3 | 4;

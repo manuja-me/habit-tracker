@@ -56,6 +56,7 @@ export interface InitialHabitStoreData {
 export interface HabitStoreState {
   habits: Habit[];
   activeHabits: Habit[];
+  archivedHabits: Habit[];
   logs: Record<string, HabitLog>;
   dayNotes: Record<string, string>;
   currentUser: StoreUser | null;
@@ -71,11 +72,13 @@ export interface HabitStoreState {
 
 const INITIAL_HABITS: Habit[] = [];
 const INITIAL_ACTIVE_HABITS: Habit[] = [];
+const INITIAL_ARCHIVED_HABITS: Habit[] = [];
 
 export function createHabitStoreSnapshot(data: InitialHabitStoreData): HabitStoreState {
   return {
     habits: data.habits,
     activeHabits: data.habits.filter((h) => !h.archived).sort((a, b) => a.order - b.order),
+    archivedHabits: data.habits.filter((h) => h.archived).sort((a, b) => a.order - b.order),
     logs: data.logs,
     dayNotes: data.dayNotes,
     currentUser: data.user,
@@ -136,6 +139,12 @@ function areLogRecordsEqual(a: HabitLog | undefined, b: HabitLog): boolean {
   );
 }
 
+function getLogsCutoffDateString(now: Date = new Date()): string {
+  const cutoffDate = new Date(now);
+  cutoffDate.setDate(cutoffDate.getDate() - 370);
+  return cutoffDate.toISOString().split('T')[0];
+}
+
 function mergeServerLogs(
   currentLogs: Record<string, HabitLog>,
   serverLogs: Record<string, HabitLog>,
@@ -150,26 +159,21 @@ function mergeServerLogs(
   deletedKeys: string[];
 } {
   const serverEntries = Object.entries(serverLogs);
+  const cutoffDateStr = getLogsCutoffDateString();
 
   if (mode === 'delta') {
-    if (serverEntries.length === 0 && !habitsRemoved) {
-      return { logs: currentLogs, changed: false, deltaLogs: {}, deletedKeys: [] };
-    }
-
     const deltaLogs: Record<string, HabitLog> = {};
     for (const [key, log] of serverEntries) {
-      if (!activeHabitIds.has(log.habit_id)) continue;
+      if (!activeHabitIds.has(log.habit_id) || log.date < cutoffDateStr) continue;
       if (!areLogRecordsEqual(currentLogs[key], log)) {
         deltaLogs[key] = log;
       }
     }
 
     const deletedKeys: string[] = [];
-    if (habitsRemoved) {
-      for (const [key, log] of Object.entries(currentLogs)) {
-        if (!activeHabitIds.has(log.habit_id)) {
-          deletedKeys.push(key);
-        }
+    for (const [key, log] of Object.entries(currentLogs)) {
+      if ((habitsRemoved && !activeHabitIds.has(log.habit_id)) || log.date < cutoffDateStr) {
+        deletedKeys.push(key);
       }
     }
 
@@ -225,6 +229,7 @@ function mergeServerLogs(
 const INITIAL_STATE: HabitStoreState = {
   habits: INITIAL_HABITS,
   activeHabits: INITIAL_ACTIVE_HABITS,
+  archivedHabits: INITIAL_ARCHIVED_HABITS,
   logs: {},
   dayNotes: {},
   currentUser: null,
@@ -241,14 +246,25 @@ const INITIAL_STATE: HabitStoreState = {
 let storeSnapshot: HabitStoreState = INITIAL_STATE;
 let cachedHabitsSource: Habit[] = INITIAL_HABITS;
 let cachedActiveHabits: Habit[] = INITIAL_ACTIVE_HABITS;
+let cachedArchivedHabits: Habit[] = INITIAL_ARCHIVED_HABITS;
 
-function getActiveHabits(habits: Habit[]): Habit[] {
+function ensureHabitsCache(habits: Habit[]) {
   if (habits === cachedHabitsSource) {
-    return cachedActiveHabits;
+    return;
   }
   cachedHabitsSource = habits;
   cachedActiveHabits = habits.filter((h) => !h.archived).sort((a, b) => a.order - b.order);
+  cachedArchivedHabits = habits.filter((h) => h.archived).sort((a, b) => a.order - b.order);
+}
+
+function getActiveHabits(habits: Habit[]): Habit[] {
+  ensureHabitsCache(habits);
   return cachedActiveHabits;
+}
+
+function getArchivedHabits(habits: Habit[]): Habit[] {
+  ensureHabitsCache(habits);
+  return cachedArchivedHabits;
 }
 
 function isSameStoreUser(a: StoreUser | null, b: StoreUser | null): boolean {
@@ -265,11 +281,13 @@ function isSameStoreUser(a: StoreUser | null, b: StoreUser | null): boolean {
 
 function updateStoreSnapshot() {
   const nextActiveHabits = getActiveHabits(globalHabits);
+  const nextArchivedHabits = getArchivedHabits(globalHabits);
   const nextIsLoading = !isStorageLoaded;
 
   if (
     storeSnapshot.habits === globalHabits &&
     storeSnapshot.activeHabits === nextActiveHabits &&
+    storeSnapshot.archivedHabits === nextArchivedHabits &&
     storeSnapshot.logs === globalLogs &&
     storeSnapshot.dayNotes === globalDayNotes &&
     storeSnapshot.currentUser === globalCurrentUser &&
@@ -288,6 +306,7 @@ function updateStoreSnapshot() {
   storeSnapshot = {
     habits: globalHabits,
     activeHabits: nextActiveHabits,
+    archivedHabits: nextArchivedHabits,
     logs: globalLogs,
     dayNotes: globalDayNotes,
     currentUser: globalCurrentUser,
@@ -633,7 +652,6 @@ function ensurePersistenceLifecycleListeners() {
 }
 
 ensurePersistenceLifecycleListeners();
-
 export function clearLocalUserData() {
   const prevUserId = globalCurrentUser?.id;
   const shouldPurgeVaultCache = Boolean(
@@ -766,6 +784,7 @@ export function hydrateHabitStore(data: InitialHabitStoreData): void {
   storeSnapshot = {
     habits: globalHabits,
     activeHabits: getActiveHabits(globalHabits),
+    archivedHabits: getArchivedHabits(globalHabits),
     logs: globalLogs,
     dayNotes: globalDayNotes,
     currentUser: globalCurrentUser,
@@ -1003,9 +1022,13 @@ async function executeCloudSync(isBackground = false): Promise<void> {
       const serverLogs = res.logs || {};
       const serverNotes = pruneExpiredDayNotes(res.dayNotes || {}).dayNotes;
       const initializedKey = `${INITIALIZED_KEY}_${user.id}`;
-      localStorage.setItem(initializedKey, 'true');
+      try {
+        if (localStorage.getItem(initializedKey) !== 'true') {
+          localStorage.setItem(initializedKey, 'true');
+        }
+      } catch {}
 
-      const nextWatermark = normalizeValidWatermark(res.syncedAt);
+      const nextWatermark = normalizeValidWatermark(res.syncedAt ?? res.logsCursor);
       if (nextWatermark) {
         globalLogsWatermark = nextWatermark;
         try {
@@ -1018,7 +1041,8 @@ async function executeCloudSync(isBackground = false): Promise<void> {
 
       const activeHabitIds = new Set(serverHabits.map((h) => h.id));
       const habitsRemoved = globalHabits.some((h) => !activeHabitIds.has(h.id));
-      const syncMode: 'window' | 'delta' = res.syncMode ?? (validWatermark ? 'delta' : 'window');
+      const syncMode: 'window' | 'delta' =
+        res.syncMode ?? (res.logsMode === 'delta' ? 'delta' : validWatermark ? 'delta' : 'window');
 
       const habitsChanged = JSON.stringify(serverHabits) !== JSON.stringify(globalHabits);
       const notesChanged = JSON.stringify(serverNotes) !== JSON.stringify(globalDayNotes);
@@ -1256,6 +1280,20 @@ export function useHabitStore(initialSnapshot?: HabitStoreState) {
     [hasSession, persistHabitsAndLogs, sessionId]
   );
 
+  const archiveHabit = useCallback(
+    async (habitId: string) => {
+      await updateHabit(habitId, { archived: true });
+    },
+    [updateHabit]
+  );
+
+  const restoreHabit = useCallback(
+    async (habitId: string) => {
+      await updateHabit(habitId, { archived: false });
+    },
+    [updateHabit]
+  );
+
   const deleteHabit = useCallback(
     async (habitId: string) => {
       if (!hasSession()) return;
@@ -1377,6 +1415,7 @@ export function useHabitStore(initialSnapshot?: HabitStoreState) {
 
   return {
     habits: store.activeHabits,
+    archivedHabits: store.archivedHabits,
     allHabits: store.habits,
     logs: store.logs,
     dayNotes: store.dayNotes,
@@ -1393,6 +1432,8 @@ export function useHabitStore(initialSnapshot?: HabitStoreState) {
     saveHabitLogsBatch,
     addHabit,
     updateHabit,
+    archiveHabit,
+    restoreHabit,
     deleteHabit,
     reorderHabits,
     syncWithCloud,

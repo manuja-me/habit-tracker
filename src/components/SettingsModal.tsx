@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Archive,
   Bell,
   Check,
   Clock,
@@ -16,9 +17,11 @@ import {
   LogOut,
   Moon,
   RefreshCw,
+  RotateCcw,
   Share2,
   Sun,
   Upload,
+  Trash2,
   User,
 } from 'lucide-react';
 import { GithubIcon } from './ui/GithubIcon';
@@ -35,6 +38,8 @@ export interface SettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
   onOpenShortcutsModal?: () => void;
+  enableSingleKeyShortcuts?: boolean;
+  onToggleSingleKeyShortcuts?: (enabled: boolean) => void;
   onOpenShareModal?: () => void;
   onOpenNotificationModal?: () => void;
   onOpenImportModal?: () => void;
@@ -77,6 +82,8 @@ function SettingsModalDialog({
   isOpen,
   onClose,
   onOpenShortcutsModal,
+  enableSingleKeyShortcuts = true,
+  onToggleSingleKeyShortcuts,
   onOpenShareModal,
   onOpenNotificationModal,
   onOpenImportModal,
@@ -88,6 +95,9 @@ function SettingsModalDialog({
     allHabits,
     logs,
     dayNotes,
+    archivedHabits,
+    restoreHabit,
+    deleteHabit,
     isSyncing,
     isCloudReady,
     currentUser,
@@ -95,6 +105,7 @@ function SettingsModalDialog({
     syncError,
   } = useHabitStore();
   const { theme, setTheme, accent, setAccent } = useTheme();
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [justSynced, setJustSynced] = useState(false);
   const showSynced = justSynced && !syncError;
   const syncTimerRef = useRef<number | null>(null);
@@ -486,7 +497,10 @@ function SettingsModalDialog({
         </section>
 
         {/* Tools & Reminders */}
-        {onOpenNotificationModal || onOpenShareModal || onOpenShortcutsModal ? (
+        {onOpenNotificationModal ||
+        onOpenShareModal ||
+        onOpenShortcutsModal ||
+        onToggleSingleKeyShortcuts ? (
           <section className="space-y-2 border-t border-subtle pt-5">
             <h3 className="text-xs font-medium text-sub">Tools and reminders</h3>
             <div className="divide-y divide-[var(--border-subtle)] rounded-[8px] border border-subtle bg-main/60">
@@ -524,6 +538,51 @@ function SettingsModalDialog({
                 </button>
               ) : null}
 
+              {onToggleSingleKeyShortcuts ? (
+                <div className="flex min-h-[52px] items-center justify-between gap-3 px-3.5 py-2.5">
+                  <div className="min-w-0 flex-1">
+                    <div
+                      id="settings-single-key-shortcuts-label"
+                      className="text-sm font-medium text-main"
+                    >
+                      Enable single-key shortcuts
+                    </div>
+                    <div id="settings-single-key-shortcuts-desc" className="text-xs text-sub">
+                      {enableSingleKeyShortcuts
+                        ? 'Letter, number, and symbol shortcuts are active outside text inputs.'
+                        : 'Single-key shortcuts are turned off. Esc still closes dialogs.'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={enableSingleKeyShortcuts}
+                    aria-labelledby="settings-single-key-shortcuts-label"
+                    aria-describedby="settings-single-key-shortcuts-desc"
+                    onClick={() => onToggleSingleKeyShortcuts(!enableSingleKeyShortcuts)}
+                    className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-end gap-2 rounded-[8px] px-1.5 transition-colors hover:bg-subtle"
+                  >
+                    <span className="text-xs font-medium text-sub">
+                      {enableSingleKeyShortcuts ? 'On' : 'Off'}
+                    </span>
+                    <span
+                      aria-hidden="true"
+                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
+                        enableSingleKeyShortcuts
+                          ? 'border-accent bg-accent'
+                          : 'border-strong bg-subtle'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 rounded-full bg-[var(--bg-card)] shadow-sm transition-transform ${
+                          enableSingleKeyShortcuts ? 'translate-x-5' : 'translate-x-1'
+                        }`}
+                      />
+                    </span>
+                  </button>
+                </div>
+              ) : null}
+
               {onOpenShortcutsModal ? (
                 <button
                   type="button"
@@ -537,11 +596,17 @@ function SettingsModalDialog({
                   <div className="min-w-0 flex-1">
                     <div className="text-sm font-medium text-main">Keyboard shortcuts</div>
                     <div className="text-xs text-sub">
-                      Press{' '}
-                      <kbd className="rounded-[4px] border border-main bg-card px-1.5 py-0.5 font-mono text-[11px] text-main">
-                        ?
-                      </kbd>{' '}
-                      anytime to open
+                      {enableSingleKeyShortcuts ? (
+                        <>
+                          Press{' '}
+                          <kbd className="rounded-[4px] border border-main bg-card px-1.5 py-0.5 font-mono text-[11px] text-main">
+                            ?
+                          </kbd>{' '}
+                          anytime to open · Esc always closes dialogs
+                        </>
+                      ) : (
+                        'Single-key shortcuts are disabled · Esc still closes dialogs'
+                      )}
                     </div>
                   </div>
                 </button>
@@ -576,6 +641,99 @@ function SettingsModalDialog({
               </button>
             ) : null}
           </div>
+        </section>
+
+        {/* Archived habits */}
+        <section className="space-y-2 border-t border-subtle pt-5">
+          <div className="flex items-baseline justify-between gap-2">
+            <h3 className="text-xs font-medium text-sub">Archived habits</h3>
+            {archivedHabits.length > 0 ? (
+              <span className="font-mono text-xs tabular-nums text-muted">
+                {archivedHabits.length}
+              </span>
+            ) : null}
+          </div>
+
+          {archivedHabits.length === 0 ? (
+            <div className="flex items-start gap-2.5 rounded-[8px] border border-subtle bg-main/60 p-3.5">
+              <Archive className="mt-0.5 h-4 w-4 shrink-0 text-muted" aria-hidden="true" />
+              <div>
+                <div className="text-sm font-medium text-main">No archived habits</div>
+                <p className="text-xs text-sub">
+                  Archived habits stay hidden from active views while keeping their completion
+                  history.
+                </p>
+              </div>
+            </div>
+          ) : (
+            <div
+              role="list"
+              className="divide-y divide-[var(--border-subtle)] rounded-[8px] border border-subtle bg-main/60"
+            >
+              {archivedHabits.map((habit) => {
+                const isConfirming = confirmDeleteId === habit.id;
+                const natureLabel = habit.nature === 'dont' ? 'Quit' : 'Build';
+                return (
+                  <div
+                    key={habit.id}
+                    role="listitem"
+                    className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-sm font-medium text-main">{habit.title}</div>
+                      <div className="text-xs capitalize text-sub">
+                        {natureLabel} · {habit.category}
+                      </div>
+                    </div>
+
+                    {isConfirming ? (
+                      <div className="flex items-center gap-1.5 rounded-[8px] border border-[var(--destructive)]/40 bg-destructive-soft px-2 py-1">
+                        <span className="text-xs font-medium text-destructive">Delete?</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void deleteHabit(habit.id);
+                            setConfirmDeleteId(null);
+                          }}
+                          className="min-h-[32px] rounded-[6px] bg-destructive px-2 text-xs font-medium text-[var(--destructive-fg)] transition-opacity hover:opacity-90"
+                        >
+                          Delete
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="min-h-[32px] rounded-[6px] px-2 text-xs font-medium text-sub transition-colors hover:bg-subtle hover:text-main"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => void restoreHabit(habit.id)}
+                          aria-label={`Restore ${habit.title}`}
+                          className="btn-secondary min-h-[40px] sm:min-h-[36px] px-2.5 py-1.5 text-xs"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Restore</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(habit.id)}
+                          aria-label={`Delete ${habit.title}`}
+                          title={`Delete ${habit.title}`}
+                          className="flex h-10 w-10 min-h-[40px] min-w-[40px] sm:h-9 sm:w-9 sm:min-h-[36px] sm:min-w-[36px] items-center justify-center rounded-[8px] text-muted transition-colors hover:bg-destructive-soft hover:text-destructive"
+                        >
+                          <Trash2 className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </section>
 
         {/* Account */}

@@ -11,12 +11,9 @@ import {
   formatCutoffDate,
   mapDbLogsToRecord,
   purgeExpiredDayNotes,
-  readLogs,
-  resolveWatermarkIso,
   type ActionUserSummary,
   type DbDayNoteRecord,
   type DbHabitRecord,
-  type DbLogRecord,
   type ProfileRow,
 } from './habit-data';
 import type {
@@ -39,6 +36,16 @@ import {
   MAX_IMPORT_LOG_ROWS,
   type ImportDuplicateMode,
 } from '../utils/export-import';
+import {
+  buildFullLogKeysetFilter,
+  fetchActiveHabitLogs,
+  parseIsoTimestamp,
+  readLogs,
+  type DbLogRecord,
+  type FullLogCursor,
+  type LogPage,
+  type LogsSyncMode,
+} from './log-sync';
 
 interface DbProjectRecord {
   id: string;
@@ -51,6 +58,18 @@ interface DbProjectRecord {
   created_at: string;
 }
 
+const MAX_FUTURE_WATERMARK_SKEW_MS = 5 * 60 * 1000;
+
+function resolveValidSinceIso(sinceUpdatedAt: string | null | undefined, now: Date): string | null {
+  const parsedMs = parseIsoTimestamp(sinceUpdatedAt);
+  if (parsedMs === null) return null;
+  const nowMs = now.getTime();
+  const oldestAllowedMs = nowMs - MAX_HISTORY_DAYS * 24 * 60 * 60 * 1000;
+  if (parsedMs < oldestAllowedMs || parsedMs > nowMs + MAX_FUTURE_WATERMARK_SKEW_MS) {
+    return null;
+  }
+  return new Date(parsedMs).toISOString();
+}
 const SAFE_CLIENT_ERRORS = new Set([
   'Unauthorized: Valid session required.',
   'The signed-in account changed. Please sign in again.',
@@ -148,6 +167,7 @@ async function upsertOwnedRecord(
 
 export interface GetHabitsAndLogsOptions {
   sinceUpdatedAt?: string | null;
+  logsSince?: string | null;
   windowDays?: number;
 }
 
@@ -159,6 +179,8 @@ export async function getHabitsAndLogsAction(
   isConfigured: boolean;
   habits?: Habit[];
   logs?: Record<string, HabitLog>;
+  logsMode?: LogsSyncMode;
+  logsCursor?: string | null;
   dayNotes?: Record<string, string>;
   lastActiveAt?: string | null;
   syncMode?: 'window' | 'delta';
@@ -177,8 +199,8 @@ export async function getHabitsAndLogsAction(
         : RECENT_LOG_WINDOW_DAYS;
     const maxHistoryCutoffDateStr = formatCutoffDate(now, MAX_HISTORY_DAYS);
     const windowStartDateStr = formatCutoffDate(now, requestedWindowDays);
-    const watermarkIso = resolveWatermarkIso(options?.sinceUpdatedAt, now);
-    const isDelta = watermarkIso !== null;
+    const validSinceIso = resolveValidSinceIso(options?.sinceUpdatedAt ?? options?.logsSince, now);
+    const isDelta = validSinceIso !== null;
     const plannerCutoffDateStr = getPlannerCutoffDateString(now);
 
     void purgeExpiredDayNotes(supabase, user.id, now).catch(() => {});
@@ -188,28 +210,14 @@ export async function getHabitsAndLogsAction(
         .from('habits')
         .select('*')
         .eq('user_id', user.id)
-        .eq('archived', false)
         .order('sort_order', { ascending: true }),
-      readLogs((start, end) =>
-        isDelta
-          ? supabase
-              .from('habit_logs')
-              .select('id, habit_id, date, completed, value, created_at, updated_at')
-              .eq('user_id', user.id)
-              .gte('date', maxHistoryCutoffDateStr)
-              .gte('updated_at', watermarkIso)
-              .order('updated_at', { ascending: false })
-              .order('id')
-              .range(start, end)
-          : supabase
-              .from('habit_logs')
-              .select('id, habit_id, date, completed, value, created_at, updated_at')
-              .eq('user_id', user.id)
-              .gte('date', windowStartDateStr)
-              .order('date', { ascending: false })
-              .order('id')
-              .range(start, end)
-      ),
+      fetchActiveHabitLogs({
+        supabase,
+        userId: user.id,
+        cutoffDateStr: isDelta ? maxHistoryCutoffDateStr : windowStartDateStr,
+        logsSince: validSinceIso ?? undefined,
+        now,
+      }),
       supabase
         .from('day_notes')
         .select('date, content, created_at, updated_at')
@@ -251,6 +259,8 @@ export async function getHabitsAndLogsAction(
       isConfigured: true,
       habits: payload.habits,
       logs: payload.logs,
+      logsMode: logsRes.logsMode,
+      logsCursor: logsRes.logsCursor,
       dayNotes: payload.dayNotes,
       lastActiveAt: payload.lastActiveAt,
       syncMode: isDelta ? 'delta' : 'window',
@@ -306,17 +316,13 @@ export async function getHistoricalHabitLogsAction(
 
     const [habitsRes, logsRes] = await Promise.all([
       supabase.from('habits').select('id').eq('user_id', user.id).eq('archived', false),
-      readLogs((start, end) =>
-        supabase
-          .from('habit_logs')
-          .select('id, habit_id, date, completed, value, created_at, updated_at')
-          .eq('user_id', user.id)
-          .gte('date', minCutoffDateStr)
-          .lt('date', upperDateStr)
-          .order('date', { ascending: false })
-          .order('id')
-          .range(start, end)
-      ),
+      fetchActiveHabitLogs({
+        supabase,
+        userId: user.id,
+        cutoffDateStr: minCutoffDateStr,
+        beforeDateStr: upperDateStr,
+        now,
+      }),
     ]);
 
     if (habitsRes.error) throw habitsRes.error;
@@ -894,14 +900,23 @@ export async function exportFullHistoryAction(expectedUserId?: string): Promise<
         .select('*')
         .eq('user_id', user.id)
         .order('sort_order', { ascending: true }),
-      readLogs((start, end) =>
-        supabase
-          .from('habit_logs')
-          .select('id, habit_id, date, completed, value, created_at, updated_at')
-          .eq('user_id', user.id)
-          .order('date', { ascending: false })
-          .order('id')
-          .range(start, end)
+      readLogs<FullLogCursor>(
+        (cursor, pageSize) => {
+          let query = supabase
+            .from('habit_logs')
+            .select('id, habit_id, date, completed, value, created_at, updated_at')
+            .eq('user_id', user.id);
+
+          if (cursor) {
+            query = query.or(buildFullLogKeysetFilter(cursor));
+          }
+
+          return query
+            .order('date', { ascending: false })
+            .order('id', { ascending: true })
+            .limit(pageSize) as unknown as PromiseLike<LogPage>;
+        },
+        (lastRow) => ({ date: lastRow.date, id: lastRow.id })
       ),
       supabase
         .from('day_notes')

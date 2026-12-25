@@ -502,12 +502,12 @@ test('actions.ts preserves bounded dashboard sync window and enforces RLS/auth i
   const dashboardSync = extractExportedFunction(actionsSource, 'getHabitsAndLogsAction');
   assert.ok(dashboardSync.includes('MAX_HISTORY_DAYS'));
   assert.ok(dashboardSync.includes('RECENT_LOG_WINDOW_DAYS'));
-  assert.ok(dashboardSync.includes(".eq('archived', false)"));
+  assert.ok(dashboardSync.includes('fetchActiveHabitLogs('));
 
   const exportFull = extractExportedFunction(actionsSource, 'exportFullHistoryAction');
   assert.ok(exportFull.includes('await requireExpectedAccount(expectedUserId)'));
   assert.ok(exportFull.includes(".eq('user_id', user.id)"));
-  assert.ok(exportFull.includes('readLogs('));
+  assert.ok(exportFull.includes('readLogs<FullLogCursor>('));
   assert.equal(exportFull.includes(".eq('archived', false)"), false);
   assert.equal(exportFull.includes('MAX_HISTORY_DAYS'), false);
   assert.equal(exportFull.includes('RECENT_LOG_WINDOW_DAYS'), false);
