@@ -5,8 +5,6 @@ import dynamic from 'next/dynamic';
 import {
   Archive,
   Check,
-  ChevronDown,
-  ChevronUp,
   Flame,
   Edit3,
   Trash2,
@@ -64,10 +62,6 @@ export interface MinimalHabitItemProps {
   isDraggable?: boolean;
   onRegisterToggleButton?: (habitId: string, el: HTMLButtonElement | null) => void;
   onFocusRow?: (habitId: string) => void;
-  canMoveUp?: boolean;
-  canMoveDown?: boolean;
-  onMoveUp?: (habit: Habit) => void;
-  onMoveDown?: (habit: Habit) => void;
   onToggle: (
     habitId: string,
     dateStr: string,
@@ -98,10 +92,6 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
   isDraggable = true,
   onRegisterToggleButton,
   onFocusRow,
-  canMoveUp = false,
-  canMoveDown = false,
-  onMoveUp,
-  onMoveDown,
   onToggle,
   onEdit,
   onArchive,
@@ -227,7 +217,6 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
   const daysRemaining = weaningStatus
     ? Math.max(0, weaningStatus.targetDaysClean - weaningStatus.daysClean)
     : 0;
-  const showReorderControls = Boolean((onMoveUp || onMoveDown) && (canMoveUp || canMoveDown));
 
   return (
     <div
@@ -419,40 +408,6 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
             </div>
           ) : (
             <>
-              {showReorderControls && (
-                <>
-                  <button
-                    type="button"
-                    disabled={!canMoveUp}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onMoveUp?.(habit);
-                    }}
-                    aria-label={`Move ${habit.title} up`}
-                    title={`Move ${habit.title} up`}
-                    data-reorder-habit-id={habit.id}
-                    data-reorder-direction="up"
-                    className="w-10 h-10 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-[8px] text-muted hover:text-main hover:bg-subtle disabled:opacity-35 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-muted transition-colors touch-manipulation"
-                  >
-                    <ChevronUp className="w-4 h-4" aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!canMoveDown}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onMoveDown?.(habit);
-                    }}
-                    aria-label={`Move ${habit.title} down`}
-                    title={`Move ${habit.title} down`}
-                    data-reorder-habit-id={habit.id}
-                    data-reorder-direction="down"
-                    className="w-10 h-10 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-[8px] text-muted hover:text-main hover:bg-subtle disabled:opacity-35 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-muted transition-colors touch-manipulation"
-                  >
-                    <ChevronDown className="w-4 h-4" aria-hidden="true" />
-                  </button>
-                </>
-              )}
               <button
                 type="button"
                 disabled={!canSkipDate}
