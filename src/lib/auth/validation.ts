@@ -73,3 +73,21 @@ export function safeAvatarUrl(url: string | null | undefined): string | null {
     return null;
   }
 }
+
+/**
+ * Checks whether a verified JWT `amr` claim includes a password recovery method.
+ * Supports both Supabase AMREntry[] (`{ method: 'recovery', timestamp }`) and RFC-8176 string[].
+ */
+export function hasRecoveryAmr(amr: unknown): boolean {
+  if (!Array.isArray(amr)) return false;
+  return amr.some((entry) => {
+    if (typeof entry === 'string') {
+      return entry.toLowerCase() === 'recovery';
+    }
+    if (entry && typeof entry === 'object' && 'method' in entry) {
+      const method = (entry as { method?: unknown }).method;
+      return typeof method === 'string' && method.toLowerCase() === 'recovery';
+    }
+    return false;
+  });
+}

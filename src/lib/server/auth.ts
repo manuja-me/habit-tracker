@@ -4,6 +4,7 @@ import { headers } from 'next/headers';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createServerSupabaseClient } from '../supabase/server';
 import {
+  hasRecoveryAmr,
   isValidEmail,
   isValidUuid,
   safeAvatarUrl,
@@ -264,6 +265,64 @@ export async function requestPasswordResetAction(
   }
 }
 
+async function revokeOtherSessions(supabase: SupabaseClient, context: string): Promise<void> {
+  try {
+    const { error } = await supabase.auth.signOut({ scope: 'others' });
+    if (error) {
+      console.error(`${context} signOut others error:`, error.message);
+    }
+  } catch (err) {
+    console.error(`${context} signOut others exception:`, err);
+  }
+}
+
+export async function changePasswordAction(
+  currentPassword: string,
+  newPassword: string
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    if (typeof currentPassword !== 'string' || currentPassword.length === 0) {
+      return { success: false, error: 'Current password is required.' };
+    }
+    if (currentPassword.length > 128) {
+      return { success: false, error: 'Current password is incorrect.' };
+    }
+
+    const passwordCheck = validatePassword(newPassword);
+    if (!passwordCheck.valid) {
+      return { success: false, error: passwordCheck.error };
+    }
+
+    const { supabase, user } = await requireAuth();
+    const cleanEmail = user.email.trim().toLowerCase();
+    if (!isValidEmail(cleanEmail)) {
+      return { success: false, error: 'Current password is incorrect.' };
+    }
+
+    const { error: verifyError } = await supabase.auth.signInWithPassword({
+      email: cleanEmail,
+      password: currentPassword,
+    });
+    if (verifyError) {
+      return { success: false, error: 'Current password is incorrect.' };
+    }
+
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    if (error) {
+      console.error('changePasswordAction error:', error.message);
+      return { success: false, error: 'Could not update password. Please try again.' };
+    }
+
+    await revokeOtherSessions(supabase, 'changePasswordAction');
+    return { success: true };
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith('Unauthorized:')) {
+      return { success: false, error: 'Your session has expired. Please sign in again.' };
+    }
+    return { success: false, error: 'Could not update password. Please try again.' };
+  }
+}
+
 export async function updatePasswordAction(
   newPassword: string
 ): Promise<{ success: boolean; error?: string }> {
@@ -274,12 +333,21 @@ export async function updatePasswordAction(
     }
 
     const { supabase } = await requireAuth();
+    const { data: claimsData, error: claimsError } = await supabase.auth.getClaims();
+    if (claimsError || !claimsData?.claims || !hasRecoveryAmr(claimsData.claims.amr)) {
+      return {
+        success: false,
+        error: 'A password recovery link is required to reset your password. Request a new link.',
+      };
+    }
+
     const { error } = await supabase.auth.updateUser({ password: newPassword });
     if (error) {
       console.error('updatePasswordAction error:', error.message);
       return { success: false, error: 'Could not update password. Please try again.' };
     }
 
+    await revokeOtherSessions(supabase, 'updatePasswordAction');
     return { success: true };
   } catch (err) {
     if (err instanceof Error && err.message.startsWith('Unauthorized:')) {

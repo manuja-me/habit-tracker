@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
 import test from 'node:test';
 
 const {
+  hasRecoveryAmr,
   isValidUuid,
   isValidEmail,
   validatePassword,
@@ -11,6 +14,112 @@ const {
 } = await import('../src/lib/auth/validation.ts');
 const { getPublicSupabaseConfig, isSupabaseConfigured } =
   await import('../src/lib/supabase/config.ts');
+
+let mockSupabaseClient = null;
+
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === 'next/headers') {
+      return { url: 'mock://next-headers', shortCircuit: true };
+    }
+    if (specifier === '../supabase/server' && context.parentURL?.includes('/src/')) {
+      return { url: 'mock://supabase-server', shortCircuit: true };
+    }
+    if (
+      (specifier.startsWith('./') || specifier.startsWith('../')) &&
+      !/\.[a-z0-9]+$/i.test(specifier) &&
+      context.parentURL?.includes('/src/')
+    ) {
+      return nextResolve(`${specifier}.ts`, context);
+    }
+    return nextResolve(specifier, context);
+  },
+  load(url, context, nextLoad) {
+    if (url === 'mock://next-headers') {
+      return {
+        format: 'module',
+        shortCircuit: true,
+        source:
+          'export async function headers() { return new Headers(); }\nexport async function cookies() { return { getAll: () => [], set: () => {} }; }',
+      };
+    }
+    if (url === 'mock://supabase-server') {
+      return {
+        format: 'module',
+        shortCircuit: true,
+        source:
+          'export async function createServerSupabaseClient() { return globalThis.__mockAuthSupabaseClient ?? null; }',
+      };
+    }
+    return nextLoad(url, context);
+  },
+});
+
+const { changePasswordAction, updatePasswordAction } = await import('../src/lib/server/auth.ts');
+
+function setMockSupabase(client) {
+  mockSupabaseClient = client;
+  globalThis.__mockAuthSupabaseClient = mockSupabaseClient;
+}
+
+const TEST_USER_ID = '550e8400-e29b-41d4-a716-446655440000';
+const TEST_AUTH_USER = {
+  id: TEST_USER_ID,
+  email: 'alice@example.com',
+  app_metadata: { provider: 'email' },
+  user_metadata: { display_name: 'Alice' },
+};
+
+function createMockSupabase({
+  user = TEST_AUTH_USER,
+  claims = { sub: TEST_USER_ID, amr: [{ method: 'password', timestamp: 1700000000 }] },
+  claimsError = null,
+  signInError = null,
+  updateUserError = null,
+  signOutError = null,
+} = {}) {
+  const calls = [];
+  return {
+    calls,
+    auth: {
+      async getUser() {
+        calls.push(['getUser']);
+        if (!user) {
+          return { data: { user: null }, error: { message: 'No session' } };
+        }
+        return { data: { user }, error: null };
+      },
+      async getClaims() {
+        calls.push(['getClaims']);
+        if (claimsError) {
+          return { data: null, error: claimsError };
+        }
+        return { data: claims ? { claims } : null, error: null };
+      },
+      async signInWithPassword(credentials) {
+        calls.push(['signInWithPassword', credentials]);
+        if (signInError) {
+          return { data: { user: null, session: null }, error: signInError };
+        }
+        return { data: { user, session: { access_token: 'fresh' } }, error: null };
+      },
+      async updateUser(attrs) {
+        calls.push(['updateUser', attrs]);
+        if (updateUserError) {
+          return { data: { user: null }, error: updateUserError };
+        }
+        return { data: { user }, error: null };
+      },
+      async signOut(options) {
+        calls.push(['signOut', options]);
+        if (signOutError) {
+          return { error: signOutError };
+        }
+        return { error: null };
+      },
+    },
+  };
+}
 
 function withEnv(overrides, fn) {
   const keys = [
@@ -208,5 +317,178 @@ test('getPublicSupabaseConfig validates scheme, credentials, loopback, and norma
         anonKey: 'anon-key-789',
       });
     }
+  );
+});
+
+test('hasRecoveryAmr detects recovery AMR entries and rejects non-recovery methods', () => {
+  assert.equal(hasRecoveryAmr([{ method: 'recovery', timestamp: 1700000000 }]), true);
+  assert.equal(
+    hasRecoveryAmr([
+      { method: 'password', timestamp: 1700000000 },
+      { method: 'recovery', timestamp: 1700000001 },
+    ]),
+    true
+  );
+  assert.equal(hasRecoveryAmr(['recovery']), true);
+  assert.equal(hasRecoveryAmr(['RECOVERY']), true);
+
+  assert.equal(hasRecoveryAmr([{ method: 'password', timestamp: 1700000000 }]), false);
+  assert.equal(hasRecoveryAmr([{ method: 'mfa/recovery_code', timestamp: 1700000000 }]), false);
+  assert.equal(hasRecoveryAmr(['password', 'otp', 'mfa/recovery_code']), false);
+  assert.equal(hasRecoveryAmr([]), false);
+  assert.equal(hasRecoveryAmr(null), false);
+  assert.equal(hasRecoveryAmr(undefined), false);
+  assert.equal(hasRecoveryAmr('recovery'), false);
+});
+
+test('changePasswordAction rejects missing, oversized, or incorrect current password without updating password', async () => {
+  const mock = createMockSupabase();
+  setMockSupabase(mock);
+
+  const missingResult = await changePasswordAction('', 'ValidNewPass123!');
+  assert.deepEqual(missingResult, { success: false, error: 'Current password is required.' });
+  assert.equal(mock.calls.length, 0);
+
+  const oversizedResult = await changePasswordAction('x'.repeat(129), 'ValidNewPass123!');
+  assert.deepEqual(oversizedResult, { success: false, error: 'Current password is incorrect.' });
+  assert.equal(mock.calls.length, 0);
+
+  const wrongPasswordMock = createMockSupabase({
+    signInError: { message: 'Invalid login credentials' },
+  });
+  setMockSupabase(wrongPasswordMock);
+
+  const wrongResult = await changePasswordAction('WrongPass123!', 'ValidNewPass123!');
+  assert.deepEqual(wrongResult, { success: false, error: 'Current password is incorrect.' });
+  assert.deepEqual(
+    wrongPasswordMock.calls.map(([name]) => name),
+    ['getUser', 'signInWithPassword']
+  );
+  assert.deepEqual(wrongPasswordMock.calls[1][1], {
+    email: 'alice@example.com',
+    password: 'WrongPass123!',
+  });
+});
+
+test('changePasswordAction re-authenticates, updates password, and revokes other sessions', async () => {
+  const mock = createMockSupabase();
+  setMockSupabase(mock);
+
+  const result = await changePasswordAction('CurrentPass123!', 'BrandNewPass456!');
+  assert.deepEqual(result, { success: true });
+  assert.deepEqual(mock.calls, [
+    ['getUser'],
+    ['signInWithPassword', { email: 'alice@example.com', password: 'CurrentPass123!' }],
+    ['updateUser', { password: 'BrandNewPass456!' }],
+    ['signOut', { scope: 'others' }],
+  ]);
+
+  // If signOut({ scope: 'others' }) fails after updateUser succeeds, still report success cleanly.
+  const signOutErrMock = createMockSupabase({
+    signOutError: { message: 'Transient revoke error' },
+  });
+  setMockSupabase(signOutErrMock);
+  const originalConsoleError = console.error;
+  const logged = [];
+  console.error = (...args) => logged.push(args);
+  try {
+    const partialResult = await changePasswordAction('CurrentPass123!', 'BrandNewPass789!');
+    assert.deepEqual(partialResult, { success: true });
+    assert.ok(
+      signOutErrMock.calls.some(([name, opts]) => name === 'signOut' && opts?.scope === 'others')
+    );
+    assert.ok(logged.length >= 1, 'should log signOut error server-side');
+  } finally {
+    console.error = originalConsoleError;
+  }
+});
+
+test('updatePasswordAction rejects non-recovery sessions and never calls updateUser', async () => {
+  const normalSessionMock = createMockSupabase({
+    claims: { sub: TEST_USER_ID, amr: [{ method: 'password', timestamp: 1700000000 }] },
+  });
+  setMockSupabase(normalSessionMock);
+
+  const normalResult = await updatePasswordAction('ValidTestPass123!');
+  assert.equal(normalResult.success, false);
+  assert.match(normalResult.error ?? '', /new link/i);
+  assert.deepEqual(
+    normalSessionMock.calls.map(([name]) => name),
+    ['getUser', 'getClaims']
+  );
+
+  const mfaRecoveryMock = createMockSupabase({
+    claims: { sub: TEST_USER_ID, amr: [{ method: 'mfa/recovery_code', timestamp: 1700000000 }] },
+  });
+  setMockSupabase(mfaRecoveryMock);
+  const mfaResult = await updatePasswordAction('ValidTestPass123!');
+  assert.equal(mfaResult.success, false);
+  assert.deepEqual(
+    mfaRecoveryMock.calls.map(([name]) => name),
+    ['getUser', 'getClaims']
+  );
+
+  const claimsErrorMock = createMockSupabase({
+    claimsError: { message: 'Invalid JWT' },
+  });
+  setMockSupabase(claimsErrorMock);
+  const claimsErrResult = await updatePasswordAction('ValidTestPass123!');
+  assert.equal(claimsErrResult.success, false);
+  assert.deepEqual(
+    claimsErrorMock.calls.map(([name]) => name),
+    ['getUser', 'getClaims']
+  );
+});
+
+test('updatePasswordAction allows recovery sessions and revokes other sessions after update', async () => {
+  const recoveryMock = createMockSupabase({
+    claims: { sub: TEST_USER_ID, amr: [{ method: 'recovery', timestamp: 1700000000 }] },
+  });
+  setMockSupabase(recoveryMock);
+
+  const result = await updatePasswordAction('RecoveredPass123!');
+  assert.deepEqual(result, { success: true });
+  assert.deepEqual(recoveryMock.calls, [
+    ['getUser'],
+    ['getClaims'],
+    ['updateUser', { password: 'RecoveredPass123!' }],
+    ['signOut', { scope: 'others' }],
+  ]);
+
+  const signOutErrMock = createMockSupabase({
+    claims: { sub: TEST_USER_ID, amr: ['recovery'] },
+    signOutError: { message: 'Network blip' },
+  });
+  setMockSupabase(signOutErrMock);
+  const originalConsoleError = console.error;
+  console.error = () => {};
+  try {
+    const partialResult = await updatePasswordAction('RecoveredPass456!');
+    assert.deepEqual(partialResult, { success: true });
+    assert.ok(
+      signOutErrMock.calls.some(([name, opts]) => name === 'signOut' && opts?.scope === 'others')
+    );
+  } finally {
+    console.error = originalConsoleError;
+  }
+});
+
+test('SettingsModal requires current password and submits to changePasswordAction', () => {
+  const settingsSource = readFileSync(
+    new URL('../src/components/SettingsModal.tsx', import.meta.url),
+    'utf8'
+  );
+  assert.ok(
+    settingsSource.includes('autoComplete="current-password"'),
+    'SettingsModal must render a current-password input'
+  );
+  assert.ok(
+    settingsSource.includes('changePasswordAction(currentPasswordInput, newPasswordInput)'),
+    'SettingsModal must submit current and new password to changePasswordAction'
+  );
+  assert.equal(
+    settingsSource.includes('updatePasswordAction'),
+    false,
+    'SettingsModal must not call recovery-only updatePasswordAction'
   );
 });
