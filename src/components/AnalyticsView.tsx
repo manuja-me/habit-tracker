@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { format, getDay, subDays } from 'date-fns';
 import { Award, Check, Flame, Lock } from 'lucide-react';
 import { useHabitStore } from '../lib/store';

@@ -1,6 +1,5 @@
 'use client';
 
-import React from 'react';
 import { GithubIcon } from './ui/GithubIcon';
 
 interface AppFooterProps {

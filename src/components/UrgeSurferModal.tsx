@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { Play, Pause, ShieldCheck, ArrowRight, Check } from 'lucide-react';
 import { Habit } from '../lib/types';
 import { triggerDailyCelebration } from '../lib/utils/confetti';
