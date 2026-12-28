@@ -4,7 +4,7 @@ pre-commit:
     eslint:
       glob: '*.{js,mjs,cjs,ts,tsx,jsx}'
       exclude: '(^|/)scripts/'
-      run: npx eslint {staged_files}
+      run: npx eslint --max-warnings=0 {staged_files}
     prettier:
       glob: '*.{js,mjs,cjs,ts,tsx,jsx,json,css,md,yml,yaml}'
       run: npx prettier --check --ignore-unknown {staged_files}
