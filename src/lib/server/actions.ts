@@ -21,7 +21,6 @@ import type {
   HabitCategory,
   HabitFrequency,
   HabitLog,
-  HabitLogStatus,
   Project,
   ProjectGroup,
   ProjectStatus,
@@ -37,6 +36,11 @@ import {
   MAX_IMPORT_LOG_ROWS,
   type ImportDuplicateMode,
 } from '../utils/export-import';
+import {
+  buildHabitLogUpsertRow,
+  validateHabitLogInput,
+  type HabitLogUpsertRow,
+} from './habit-log-validation';
 import {
   buildFullLogKeysetFilter,
   fetchActiveHabitLogs,
@@ -93,7 +97,6 @@ const VALID_HABIT_FREQUENCIES = new Set<HabitFrequency>([
   'custom',
   'weekly',
 ]);
-const VALID_LOG_STATUSES = new Set<HabitLogStatus>(['completed', 'incomplete', 'skipped']);
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
 const ICON_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -533,17 +536,9 @@ export async function saveHabitLogAction(
 ): Promise<{ success: boolean; error?: string }> {
   try {
     const { supabase, user } = await requireExpectedAccount(expectedUserId);
-    if (!log || !isValidUuid(log.habit_id)) {
-      return { success: false, error: 'Invalid habit ID.' };
-    }
-    if (!log.date || typeof log.date !== 'string' || !DATE_RE.test(log.date)) {
-      return { success: false, error: 'Invalid date format.' };
-    }
-    if (!Number.isFinite(log.value) || log.value < 0 || log.value > 1_000_000) {
-      return { success: false, error: 'Invalid log value.' };
-    }
-    if (log.status !== undefined && !VALID_LOG_STATUSES.has(log.status)) {
-      return { success: false, error: 'Invalid log status.' };
+    const validation = validateHabitLogInput(log, 'format');
+    if (!validation.valid) {
+      return { success: false, error: validation.error };
     }
 
     const { data: parentHabit, error: parentError } = await supabase
@@ -557,23 +552,9 @@ export async function saveHabitLogAction(
       return { success: false, error: 'Habit not found.' };
     }
 
-    const resolvedStatus: HabitLogStatus =
-      log.status === 'skipped' ? 'skipped' : log.completed ? 'completed' : 'incomplete';
-    const resolvedCompleted = resolvedStatus === 'skipped' ? false : Boolean(log.completed);
-    const resolvedValue = resolvedStatus === 'skipped' ? 0 : log.value;
-
-    const { error } = await supabase.from('habit_logs').upsert(
-      {
-        habit_id: log.habit_id,
-        user_id: user.id,
-        date: log.date,
-        completed: resolvedCompleted,
-        value: resolvedValue,
-        status: resolvedStatus,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'habit_id,date' }
-    );
+    const { error } = await supabase
+      .from('habit_logs')
+      .upsert(buildHabitLogUpsertRow(log, user.id), { onConflict: 'habit_id,date' });
 
     if (error) throw error;
     return { success: true };
@@ -597,17 +578,9 @@ export async function saveHabitLogsBatchAction(
 
     const dedupedByKey = new Map<string, HabitLog>();
     for (const log of logs) {
-      if (!log || typeof log !== 'object' || !isValidUuid(log.habit_id)) {
-        return { success: false, error: 'Invalid habit ID.' };
-      }
-      if (!log.date || typeof log.date !== 'string' || !DATE_RE.test(log.date)) {
-        return { success: false, error: 'Invalid date format.' };
-      }
-      if (!Number.isFinite(log.value) || log.value < 0 || log.value > 1_000_000) {
-        return { success: false, error: 'Invalid log value.' };
-      }
-      if (log.status !== undefined && !VALID_LOG_STATUSES.has(log.status)) {
-        return { success: false, error: 'Invalid log status.' };
+      const validation = validateHabitLogInput(log, 'format');
+      if (!validation.valid) {
+        return { success: false, error: validation.error };
       }
       dedupedByKey.set(`${log.habit_id}_${log.date}`, log);
     }
@@ -627,19 +600,7 @@ export async function saveHabitLogsBatchAction(
     }
 
     const nowIso = new Date().toISOString();
-    const rows = dedupedLogs.map((log) => {
-      const resolvedStatus: HabitLogStatus =
-        log.status === 'skipped' ? 'skipped' : log.completed ? 'completed' : 'incomplete';
-      return {
-        habit_id: log.habit_id,
-        user_id: user.id,
-        date: log.date,
-        completed: resolvedStatus === 'skipped' ? false : Boolean(log.completed),
-        value: resolvedStatus === 'skipped' ? 0 : log.value,
-        status: resolvedStatus,
-        updated_at: nowIso,
-      };
-    });
+    const rows = dedupedLogs.map((log) => buildHabitLogUpsertRow(log, user.id, nowIso));
 
     const { error } = await supabase
       .from('habit_logs')
@@ -1273,48 +1234,19 @@ export async function bulkImportDataAction(
     }
 
     // Batch upsert habit_logs (onConflict: 'habit_id,date')
-    const dedupedValidLogs = new Map<
-      string,
-      {
-        habit_id: string;
-        user_id: string;
-        date: string;
-        completed: boolean;
-        value: number;
-        status: HabitLogStatus;
-        updated_at: string;
-      }
-    >();
+    const dedupedValidLogs = new Map<string, HabitLogUpsertRow>();
     let invalidLogsSkipped = 0;
 
     for (const log of logs) {
-      if (
-        !log ||
-        !isValidUuid(log.habit_id) ||
-        !ownedHabitIds.has(log.habit_id) ||
-        !isValidCalendarDate(log.date) ||
-        !Number.isFinite(log.value) ||
-        log.value < 0 ||
-        log.value > 1_000_000
-      ) {
+      const validation = validateHabitLogInput(log, 'calendar');
+      if (!validation.valid || !ownedHabitIds.has(log.habit_id)) {
         invalidLogsSkipped++;
         continue;
       }
-      if (log.status !== undefined && !VALID_LOG_STATUSES.has(log.status)) {
-        invalidLogsSkipped++;
-        continue;
-      }
-      const resolvedStatus: HabitLogStatus =
-        log.status === 'skipped' ? 'skipped' : log.completed ? 'completed' : 'incomplete';
-      dedupedValidLogs.set(`${log.habit_id}_${log.date}`, {
-        habit_id: log.habit_id,
-        user_id: user.id,
-        date: log.date,
-        completed: resolvedStatus === 'skipped' ? false : Boolean(log.completed),
-        value: resolvedStatus === 'skipped' ? 0 : log.value,
-        status: resolvedStatus,
-        updated_at: nowIso,
-      });
+      dedupedValidLogs.set(
+        `${log.habit_id}_${log.date}`,
+        buildHabitLogUpsertRow(log, user.id, nowIso)
+      );
     }
 
     const logRows = [...dedupedValidLogs.values()];

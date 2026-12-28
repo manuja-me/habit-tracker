@@ -174,15 +174,48 @@ test('actions.ts validates UUIDs, numeric bounds, cross-row ownership, and suppr
   );
 
   const saveLog = extractExportedFunction(actionsSource, 'saveHabitLogAction');
-  assert.ok(saveLog.includes('isValidUuid(log.habit_id)'));
-  assert.match(saveLog, /log\.value\s*<\s*0\s*\|\|\s*log\.value\s*>\s*1_000_000/);
-  assert.ok(saveLog.includes('VALID_LOG_STATUSES.has(log.status)'));
-  assert.ok(saveLog.includes('status: resolvedStatus'));
+  assert.ok(
+    saveLog.includes('validateHabitLogInput('),
+    'saveHabitLogAction must delegate log validation to validateHabitLogInput'
+  );
+  assert.ok(
+    saveLog.includes('buildHabitLogUpsertRow('),
+    'saveHabitLogAction must delegate row normalization to buildHabitLogUpsertRow'
+  );
   assert.match(
     saveLog,
     /\.from\('habits'\)[\s\S]*?\.eq\('id',\s*log\.habit_id\)[\s\S]*?\.eq\('user_id',\s*user\.id\)/,
     'saveHabitLogAction must verify parent habit belongs to user.id'
   );
+
+  const saveLogsBatch = extractExportedFunction(actionsSource, 'saveHabitLogsBatchAction');
+  assert.ok(
+    saveLogsBatch.includes('validateHabitLogInput('),
+    'saveHabitLogsBatchAction must delegate log validation to validateHabitLogInput'
+  );
+  assert.ok(
+    saveLogsBatch.includes('buildHabitLogUpsertRow('),
+    'saveHabitLogsBatchAction must delegate row normalization to buildHabitLogUpsertRow'
+  );
+
+  const bulkImport = extractExportedFunction(actionsSource, 'bulkImportDataAction');
+  assert.ok(
+    bulkImport.includes('validateHabitLogInput('),
+    'bulkImportDataAction must delegate log validation to validateHabitLogInput'
+  );
+  assert.ok(
+    bulkImport.includes('buildHabitLogUpsertRow('),
+    'bulkImportDataAction must delegate row normalization to buildHabitLogUpsertRow'
+  );
+
+  const habitLogValidationSource = readFileSync(
+    new URL('../src/lib/server/habit-log-validation.ts', import.meta.url),
+    'utf8'
+  );
+  assert.ok(habitLogValidationSource.includes('isValidUuid(log.habit_id)'));
+  assert.match(habitLogValidationSource, /log\.value\s*<\s*0\s*\|\|\s*log\.value\s*>\s*1_000_000/);
+  assert.ok(habitLogValidationSource.includes('VALID_LOG_STATUSES.has(log.status)'));
+  assert.ok(habitLogValidationSource.includes('status: resolvedStatus'));
 
   const getHabitsAndLogs = extractExportedFunction(actionsSource, 'getHabitsAndLogsAction');
   assert.ok(
