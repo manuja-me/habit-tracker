@@ -30,7 +30,7 @@ import { useHabitStore } from '../lib/store';
 import { AccentId, Theme, useTheme } from '../lib/theme';
 import { formatLastVisitReadable, getLastVisitKey } from '../lib/utils/presence';
 import { validateDisplayName, validatePassword } from '../lib/auth/validation';
-import { updatePasswordAction, updateProfileAction, type AppUser } from '../lib/server/auth';
+import { changePasswordAction, updateProfileAction, type AppUser } from '../lib/server/auth';
 import { exportFullHistoryAction } from '../lib/server/actions';
 import { buildCsvExport, buildJsonBackup, getExportFilename } from '../lib/utils/export-import';
 
@@ -125,6 +125,7 @@ function SettingsModalDialog({
   const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [profileMsg, setProfileMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
+  const [currentPasswordInput, setCurrentPasswordInput] = useState('');
   const [newPasswordInput, setNewPasswordInput] = useState('');
   const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
   const [isSavingPassword, setIsSavingPassword] = useState(false);
@@ -179,6 +180,10 @@ function SettingsModalDialog({
     e.preventDefault();
     if (isSavingPassword) return;
     setPasswordMsg(null);
+    if (!currentPasswordInput) {
+      setPasswordMsg({ type: 'err', text: 'Current password is required.' });
+      return;
+    }
     const check = validatePassword(newPasswordInput);
     if (!check.valid) {
       setPasswordMsg({ type: 'err', text: check.error || 'Enter a valid password.' });
@@ -190,11 +195,15 @@ function SettingsModalDialog({
     }
     setIsSavingPassword(true);
     try {
-      const res = await updatePasswordAction(newPasswordInput);
+      const res = await changePasswordAction(currentPasswordInput, newPasswordInput);
       if (res.success) {
+        setCurrentPasswordInput('');
         setNewPasswordInput('');
         setConfirmPasswordInput('');
-        setPasswordMsg({ type: 'ok', text: 'Password updated.' });
+        setPasswordMsg({
+          type: 'ok',
+          text: 'Password updated. Other sessions have been signed out.',
+        });
       } else {
         setPasswordMsg({ type: 'err', text: res.error || 'Could not update password.' });
       }
@@ -818,6 +827,27 @@ function SettingsModalDialog({
                 noValidate
               >
                 <div className="text-xs font-medium text-sub">Change password</div>
+                <div>
+                  <label
+                    htmlFor="settings-current-password"
+                    className="mb-1.5 block text-xs font-medium text-sub"
+                  >
+                    Current password
+                  </label>
+                  <input
+                    id="settings-current-password"
+                    type="password"
+                    autoComplete="current-password"
+                    required
+                    maxLength={128}
+                    value={currentPasswordInput}
+                    onChange={(e) => {
+                      setCurrentPasswordInput(e.target.value);
+                      if (passwordMsg) setPasswordMsg(null);
+                    }}
+                    className="input-editorial"
+                  />
+                </div>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
                     <label
