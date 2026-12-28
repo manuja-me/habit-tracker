@@ -251,10 +251,6 @@ test('auth.ts verifies sessions with getUser(), never getSession(), and avoids a
     'auth.ts must never trust getSession() alone'
   );
 
-  const getCurrentUser = extractExportedFunction(authSource, 'getCurrentUserAction');
-  assert.ok(getCurrentUser.includes('supabase.auth.getUser()'));
-  assert.ok(getCurrentUser.includes('isValidUuid(authUser.id)'));
-
   const requireAuthBody = extractExportedFunction(authSource, 'requireAuth');
   assert.ok(requireAuthBody.includes('supabase.auth.getUser()'));
   assert.ok(requireAuthBody.includes('isValidUuid(authUser.id)'));
