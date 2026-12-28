@@ -63,3 +63,124 @@ NEXT_PUBLIC_APP_URL=https://habits.yourdomain.com
 - **Supabase Auth + `@supabase/ssr`**: Email/password and optional Google OAuth with SSR cookie sessions and full password reset (`/forgot-password` → `/auth/callback?next=/reset-password` → `/reset-password`).
 - **Strict RLS**: Every table scopes access to `auth.uid()`. No `service_role` key anywhere in the app.
 - **Proxy & Headers**: `src/proxy.ts` guards app routes, refreshes auth sessions, and sets per-request nonce-based CSP along with `X-Content-Type-Options`, `Referrer-Policy`, and `Permissions-Policy`.
+
+---
+
+## 6. Release Protection & CI Gating
+
+Keep production stable without adding Vercel API tokens or custom deployment scripts to GitHub Actions secrets. This setup preserves the **\$0/month** Vercel Hobby workflow and keeps automatic Preview deployments enabled for open pull requests.
+
+### Required CI Status Checks
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every `push` and `pull_request` targeting `main` and defines three required status checks. Keep these job names stable so the GitHub ruleset continues matching them:
+
+- `Lint, Format & Typecheck` (`lint-typecheck`)
+- `Test` (`test`)
+- `Build` (`build`)
+
+### 1. GitHub `main` Branch Ruleset
+
+Configure an active repository ruleset targeting `main` (**Settings → Rules → Rulesets → New branch ruleset**):
+
+- **Enforcement status**: `Active`
+- **Target branches**: Include default branch (`main` / `~DEFAULT_BRANCH`)
+- **Restrict deletions**: Enabled (blocks deleting `main`)
+- **Block force pushes**: Enabled (`non_fast_forward`)
+- **Require a pull request before merging**: Enabled (blocks direct pushes to `main`; set required approvals to `0` for solo maintenance or `1+` for multi-maintainer teams)
+- **Require status checks to pass**: Enabled
+  - **Require branches to be up to date before merging**: Enabled (`strict_required_status_checks_policy: true`)
+  - **Required checks** (source: GitHub Actions, integration ID `15368`):
+    - `Lint, Format & Typecheck`
+    - `Test`
+    - `Build`
+
+Reproducible setup with the GitHub CLI (`gh`):
+
+```bash
+gh api --method POST repos/manuja-me/habit-tracker/rulesets --input - <<'EOF'
+{
+  "name": "Protect main",
+  "target": "branch",
+  "enforcement": "active",
+  "conditions": {
+    "ref_name": {
+      "include": ["~DEFAULT_BRANCH"],
+      "exclude": []
+    }
+  },
+  "rules": [
+    { "type": "deletion" },
+    { "type": "non_fast_forward" },
+    {
+      "type": "pull_request",
+      "parameters": {
+        "required_approving_review_count": 0,
+        "dismiss_stale_reviews_on_push": false,
+        "require_code_owner_review": false,
+        "require_last_push_approval": false,
+        "required_review_thread_resolution": false
+      }
+    },
+    {
+      "type": "required_status_checks",
+      "parameters": {
+        "strict_required_status_checks_policy": true,
+        "do_not_enforce_on_create": false,
+        "required_status_checks": [
+          { "context": "Lint, Format & Typecheck", "integration_id": 15368 },
+          { "context": "Test", "integration_id": 15368 },
+          { "context": "Build", "integration_id": 15368 }
+        ]
+      }
+    }
+  ]
+}
+EOF
+```
+
+### 2. GitHub `Production` Environment Policy
+
+Restrict the `Production` environment so only `main` can deploy (**Settings → Environments → `Production` → Deployment branches and tags → Selected branches and tags → Add `main`**):
+
+```bash
+gh api --method PUT repos/manuja-me/habit-tracker/environments/Production --input - <<'EOF'
+{
+  "deployment_branch_policy": {
+    "protected_branches": false,
+    "custom_branch_policies": true
+  }
+}
+EOF
+
+gh api --method POST repos/manuja-me/habit-tracker/environments/Production/deployment-branch-policies \
+  -f name="main" \
+  -f type="branch"
+```
+
+### 3. Vercel GitHub Deployment Checks
+
+Configure Vercel so Production waits for the required GitHub Actions checks before promoting a release, while Preview deployments remain automatic for open pull requests:
+
+1. In the Vercel dashboard, open the project and go to **Settings → Git**.
+2. Confirm **Production Branch** is set to `main` and automatic Preview deployments remain enabled for pull requests.
+3. Under **GitHub Deployment Checks** (or **Settings → Environments → Production → Deployment Checks** / **Wait for GitHub Checks**), enable waiting for GitHub status checks before promoting Production deployments.
+4. **Plan eligibility note**: Verify whether the project's Vercel plan supports Deployment Checks on Production before finalizing—Vercel Hobby plan limits can restrict check gating on Production deployments. Do **not** work around this by adding long-lived Vercel API tokens or custom deploy scripts to GitHub Actions secrets; the `main` branch ruleset still prevents unverified code from merging.
+
+### 4. Verification
+
+Verify the live GitHub configuration with `gh api`:
+
+```bash
+# Confirm an active ruleset targets main with PR, non-fast-forward, deletion, and required checks
+gh api repos/manuja-me/habit-tracker/rulesets
+
+# Confirm the Production environment has a non-null deployment_branch_policy restricted to main
+gh api repos/manuja-me/habit-tracker/environments/Production --jq '.deployment_branch_policy'
+gh api repos/manuja-me/habit-tracker/environments/Production/deployment-branch-policies
+```
+
+End-to-end checks:
+
+- Opening a pull request with a failing `Lint, Format & Typecheck`, `Test`, or `Build` check disables merging to `main`.
+- Direct pushes and force pushes to `main` are rejected by GitHub.
+- After merging a passing pull request to `main`, Vercel does not promote the Production deployment until all three CI checks succeed on the merged commit (when Vercel Deployment Checks are enabled on the project's plan).
