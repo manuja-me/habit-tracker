@@ -576,10 +576,10 @@ test('DailyHabitsList: moving focusedIndex triggers zero tapering scans and only
   const rows0 = collectRowElements(tree0);
   assert.equal(rows0.length, 20);
 
-  // Verify MinimalHabitItem receives allLogs (for weekly quota progress) without allHabits
+  // Verify MinimalHabitItem never receives allLogs or allHabits
   // and quit habits still receive precomputed weaningStatus
   for (const row of rows0) {
-    assert.equal(row.props.allLogs, logsProxy, 'MinimalHabitItem must receive allLogs');
+    assert.equal('allLogs' in row.props, false, 'MinimalHabitItem must not receive allLogs');
     assert.equal('allHabits' in row.props, false, 'MinimalHabitItem must not receive allHabits');
     if (row.props.habit.nature === 'dont') {
       assert.ok(row.props.weaningStatus, 'Quit habit row must receive precomputed weaningStatus');
@@ -607,6 +607,350 @@ test('DailyHabitsList: moving focusedIndex triggers zero tapering scans and only
     ['do-0', 'do-1'],
     `Focus move should only re-render the 2 affected rows, but changed: ${rerenderedIds.join(', ')}`
   );
+});
+
+test('MinimalHabitItem renders live weekly-quota badge and met styling from primitive props without reading allLogs', () => {
+  const weeklyHabit = makeHabit({
+    id: 'weekly-run',
+    title: 'Go for a Run',
+    nature: 'do',
+    frequency: 'weekly',
+    weekly_target: 3,
+  });
+
+  let logReads = 0;
+  const trapLogs = new Proxy(
+    {},
+    {
+      ownKeys() {
+        logReads++;
+        return [];
+      },
+      get(target, prop, receiver) {
+        logReads++;
+        return Reflect.get(target, prop, receiver);
+      },
+    }
+  );
+
+  const todayStr = format(new Date(), 'yyyy-MM-dd');
+
+  const unmetHtml = renderToStaticMarkup(
+    React.createElement(MinimalHabitItem, {
+      habit: weeklyHabit,
+      stats: makeStats(),
+      weeklyQuotaCompleted: 2,
+      weeklyQuotaTarget: 3,
+      replacementHabit: null,
+      isReplacementCompleted: false,
+      allLogs: trapLogs,
+      dateStr: todayStr,
+      isFocused: false,
+      onToggle: () => {},
+      onEdit: () => {},
+      onDelete: () => {},
+    })
+  );
+
+  assert.ok(unmetHtml.includes('2/3 this week'), 'Unmet badge should display 2/3 this week');
+  assert.ok(
+    unmetHtml.includes('aria-label="2 of 3 completed this week"'),
+    'Unmet badge should include live aria-label'
+  );
+  assert.ok(
+    unmetHtml.includes('bg-subtle text-sub'),
+    'Unmet weekly badge should use neutral bg-subtle text-sub styling'
+  );
+  assert.equal(
+    logReads,
+    0,
+    'MinimalHabitItem must not read allLogs when weeklyQuotaCompleted and weeklyQuotaTarget are supplied'
+  );
+
+  const metHtml = renderToStaticMarkup(
+    React.createElement(MinimalHabitItem, {
+      habit: weeklyHabit,
+      stats: makeStats(),
+      weeklyQuotaCompleted: 3,
+      weeklyQuotaTarget: 3,
+      replacementHabit: null,
+      isReplacementCompleted: false,
+      allLogs: trapLogs,
+      dateStr: todayStr,
+      isFocused: false,
+      onToggle: () => {},
+      onEdit: () => {},
+      onDelete: () => {},
+    })
+  );
+
+  assert.ok(metHtml.includes('3/3 this week'), 'Met badge should display 3/3 this week');
+  assert.ok(
+    metHtml.includes('bg-positive-soft text-positive'),
+    'Met weekly badge should use bg-positive-soft text-positive styling'
+  );
+  assert.equal(
+    logReads,
+    0,
+    'MinimalHabitItem must not read allLogs when weekly quota is met via primitive props'
+  );
+});
+
+test('DailyHabitsList passes live primitive weekly-quota props while preserving React.memo and zero focus-move log scans', () => {
+  const now = new Date();
+  const todayStr = format(now, 'yyyy-MM-dd');
+  const createdStr = format(subDays(now, 30), 'yyyy-MM-dd');
+  // Use a fixed mid-week reference date so Monday..Wednesday are all in the same Monday-to-Sunday week
+  const monday = '2026-06-08';
+  const tuesday = '2026-06-09';
+  const wednesday = '2026-06-10';
+  const fixedCreated = '2026-05-01';
+
+  const weeklyHabitA = makeHabit({
+    id: 'weekly-a',
+    title: 'Strength Training',
+    nature: 'do',
+    frequency: 'weekly',
+    weekly_target: 2,
+    created_at: fixedCreated,
+    order: 0,
+  });
+  const weeklyHabitB = makeHabit({
+    id: 'weekly-b',
+    title: 'Read Book',
+    nature: 'do',
+    frequency: 'weekly',
+    weekly_target: 3,
+    created_at: fixedCreated,
+    order: 1,
+  });
+  const dailyHabit = makeHabit({
+    id: 'daily-c',
+    title: 'Meditate',
+    nature: 'do',
+    frequency: 'daily',
+    created_at: fixedCreated,
+    order: 2,
+  });
+  const quitHabit = makeHabit({
+    id: 'quit-d',
+    title: 'No Soda',
+    nature: 'dont',
+    frequency: 'daily',
+    created_at: createdStr,
+    weaning: { enabled: true, protocol: 'exponential' },
+    order: 3,
+  });
+
+  const habits = [weeklyHabitA, weeklyHabitB, dailyHabit, quitHabit];
+  const doHabits = [weeklyHabitA, weeklyHabitB, dailyHabit];
+  const dontHabits = [quitHabit];
+  const statsMap = Object.fromEntries(habits.map((h) => [h.id, makeStats()]));
+
+  const initialLogs = {
+    [`weekly-a_${monday}`]: {
+      id: `weekly-a_${monday}`,
+      habit_id: 'weekly-a',
+      date: monday,
+      completed: true,
+      value: 1,
+      created_at: monday,
+      updated_at: monday,
+    },
+    [`weekly-b_${monday}`]: {
+      id: `weekly-b_${monday}`,
+      habit_id: 'weekly-b',
+      date: monday,
+      completed: true,
+      value: 1,
+      created_at: monday,
+      updated_at: monday,
+    },
+  };
+
+  let logScans = 0;
+  const wrapLogs = (rawLogs) =>
+    new Proxy(rawLogs, {
+      ownKeys(target) {
+        logScans++;
+        return Reflect.ownKeys(target);
+      },
+    });
+
+  const stableHandlers = {
+    onSelectFilterCategory: () => {},
+    onToggleHabit: () => {},
+    onEditHabit: () => {},
+    onArchiveHabit: () => {},
+    onDeleteHabit: () => {},
+    onReorderHabits: () => {},
+    onOpenAddModal: () => {},
+  };
+
+  const hookStates = [];
+  let hookIdx = 0;
+  const depsEqual = (a, b) =>
+    a !== undefined &&
+    b !== undefined &&
+    a.length === b.length &&
+    a.every((val, i) => Object.is(val, b[i]));
+
+  const dispatcher = {
+    useMemo(factory, deps) {
+      const idx = hookIdx++;
+      const prev = hookStates[idx];
+      if (prev && depsEqual(prev.deps, deps)) {
+        return prev.value;
+      }
+      const value = factory();
+      hookStates[idx] = { value, deps };
+      return value;
+    },
+    useCallback(fn, deps) {
+      return dispatcher.useMemo(() => fn, deps);
+    },
+    useRef(initialValue) {
+      const idx = hookIdx++;
+      if (!hookStates[idx]) {
+        hookStates[idx] = { current: initialValue };
+      }
+      return hookStates[idx];
+    },
+    useEffect() {
+      hookIdx++;
+    },
+    useState(initialValue) {
+      const idx = hookIdx++;
+      if (!hookStates[idx]) {
+        hookStates[idx] = [
+          typeof initialValue === 'function' ? initialValue() : initialValue,
+          () => {},
+        ];
+      }
+      return hookStates[idx];
+    },
+  };
+
+  function collectRowElements(node, out = []) {
+    if (!node || typeof node !== 'object') return out;
+    if (Array.isArray(node)) {
+      for (const child of node) collectRowElements(child, out);
+      return out;
+    }
+    if (node.type === MinimalHabitItem) {
+      out.push(node);
+      return out;
+    }
+    if (node.props && node.props.children) {
+      collectRowElements(node.props.children, out);
+    }
+    return out;
+  }
+
+  function shallowPropsEqual(prevProps, nextProps) {
+    const prevKeys = Object.keys(prevProps);
+    const nextKeys = Object.keys(nextProps);
+    if (prevKeys.length !== nextKeys.length) return false;
+    for (const key of prevKeys) {
+      if (!Object.is(prevProps[key], nextProps[key])) return false;
+    }
+    return true;
+  }
+
+  const internals = React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+  const prevDispatcher = internals.H;
+
+  function renderList(currentLogs, focusedIndex, selectedDate = wednesday) {
+    hookIdx = 0;
+    internals.H = dispatcher;
+    try {
+      return DailyHabitsList({
+        habits,
+        displayedDailyHabits: habits,
+        doHabits,
+        dontHabits,
+        filterCategory: 'all',
+        logs: currentLogs,
+        statsMap,
+        selectedDate,
+        safeFocusedIndex: focusedIndex,
+        ...stableHandlers,
+      });
+    } finally {
+      internals.H = prevDispatcher;
+    }
+  }
+
+  const logsProxy0 = wrapLogs(initialLogs);
+  const tree0 = renderList(logsProxy0, 0);
+  assert.equal(logScans, 1, 'Initial render should scan logs at most once (for weaningStatusMap)');
+
+  const rows0 = collectRowElements(tree0);
+  const rowMap0 = Object.fromEntries(rows0.map((r) => [r.props.habit.id, r]));
+
+  for (const row of rows0) {
+    assert.equal('allLogs' in row.props, false, 'MinimalHabitItem must not receive allLogs');
+    assert.equal('allHabits' in row.props, false, 'MinimalHabitItem must not receive allHabits');
+  }
+
+  assert.equal(rowMap0['weekly-a'].props.weeklyQuotaCompleted, 1);
+  assert.equal(rowMap0['weekly-a'].props.weeklyQuotaTarget, 2);
+  assert.equal(rowMap0['weekly-b'].props.weeklyQuotaCompleted, 1);
+  assert.equal(rowMap0['weekly-b'].props.weeklyQuotaTarget, 3);
+  assert.equal(rowMap0['daily-c'].props.weeklyQuotaCompleted, undefined);
+  assert.equal(rowMap0['daily-c'].props.weeklyQuotaTarget, undefined);
+  assert.equal(rowMap0['quit-d'].props.weeklyQuotaCompleted, undefined);
+  assert.equal(rowMap0['quit-d'].props.weeklyQuotaTarget, undefined);
+
+  // Move focus 0 -> 1: zero log scans and only the 2 focused rows change props
+  logScans = 0;
+  const treeFocus = renderList(logsProxy0, 1);
+  assert.equal(logScans, 0, 'Focus move must trigger zero log scans');
+  const rowsFocus = collectRowElements(treeFocus);
+  const focusChangedIds = rows0
+    .filter((r, i) => !shallowPropsEqual(r.props, rowsFocus[i].props))
+    .map((r) => r.props.habit.id);
+  assert.deepEqual(
+    focusChangedIds,
+    ['weekly-a', 'weekly-b'],
+    'Focus move should only re-render the 2 affected rows'
+  );
+
+  // Check in weekly-a on Tuesday: weekly-a reaches 2/2 (met), weekly-b props stay shallow-equal
+  const updatedLogs = wrapLogs({
+    ...initialLogs,
+    [`weekly-a_${tuesday}`]: {
+      id: `weekly-a_${tuesday}`,
+      habit_id: 'weekly-a',
+      date: tuesday,
+      completed: true,
+      value: 1,
+      created_at: tuesday,
+      updated_at: tuesday,
+    },
+  });
+  const treeUpdated = renderList(updatedLogs, 1);
+  const rowsUpdated = collectRowElements(treeUpdated);
+  const rowMapUpdated = Object.fromEntries(rowsUpdated.map((r) => [r.props.habit.id, r]));
+
+  assert.equal(rowMapUpdated['weekly-a'].props.weeklyQuotaCompleted, 2);
+  assert.equal(rowMapUpdated['weekly-a'].props.weeklyQuotaTarget, 2);
+  assert.equal(
+    shallowPropsEqual(
+      rowsFocus.find((r) => r.props.habit.id === 'weekly-b').props,
+      rowMapUpdated['weekly-b'].props
+    ),
+    true,
+    'Unaffected weekly-quota row must stay shallow-equal when another habit is logged'
+  );
+
+  // Verify rendered HTML from updated weekly-a props shows live met badge
+  const renderedHtml = renderToStaticMarkup(
+    React.createElement(MinimalHabitItem, rowMapUpdated['weekly-a'].props)
+  );
+  assert.ok(renderedHtml.includes('2/2 this week'));
+  assert.ok(renderedHtml.includes('bg-positive-soft text-positive'));
+  assert.ok(todayStr.length === 10);
 });
 
 test('Benchmark: single-pass calculateWeaningStatusMap outperforms legacy per-habit filter/map/sort on 20 habits, 5 quit habits, 370 days', () => {

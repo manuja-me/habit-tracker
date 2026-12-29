@@ -49,10 +49,11 @@ const {
   isValidCalendarDate,
   normalizeImportedDate,
   parseCompletedFlag,
+  parseLogStatus,
+  validateHabitRecord,
   previewJsonImport,
   previewCsvImport,
   planTwoPassHabitImport,
-  resolveLogDuplicates,
 } = await import('../src/lib/utils/export-import.ts');
 
 const { calculateHabitStats } = await import('../src/lib/utils/streaks.ts');
@@ -436,17 +437,6 @@ test('previewCsvImport creates missing habits, matches existing habits, flags ma
   // CSV import must not overwrite existing matched habit metadata
   assert.equal(res.preview.habitsToImport.length, 1);
   assert.equal(res.preview.habitsToImport[0].title, 'Read Books');
-
-  // Duplicate resolution: skip vs overwrite
-  const existingKeys = new Set(Object.keys(existingLogs));
-  const skipped = resolveLogDuplicates(res.preview.logsToImport, existingKeys, 'skip');
-  assert.equal(skipped.skippedCount, 1);
-  assert.equal(skipped.logsToWrite.length, 3);
-
-  const overwritten = resolveLogDuplicates(res.preview.logsToImport, existingKeys, 'overwrite');
-  assert.equal(overwritten.skippedCount, 0);
-  assert.equal(overwritten.overwrittenCount, 1);
-  assert.equal(overwritten.logsToWrite.length, 4);
 });
 
 test('planTwoPassHabitImport clears replacement_habit_id in Pass 1 and links only valid owned targets in Pass 2', () => {
@@ -549,6 +539,249 @@ test('actions.ts preserves bounded dashboard sync window and enforces RLS/auth i
     false,
     'bulkImportDataAction must never delete habits'
   );
+  assert.ok(
+    bulkImport.includes('validateWeeklyTarget: true'),
+    'bulkImportDataAction must validate weekly_target via validateHabitFields'
+  );
+  assert.ok(
+    actionsSource.includes(
+      "weekly_target: h.frequency === 'weekly' ? (h.weekly_target as number) : null"
+    ),
+    'buildImportHabitUpdatePayload must persist weekly_target for weekly habits and null otherwise'
+  );
+});
+
+test('parseLogStatus distinguishes skipped tokens (skipped, skip, Loop 3) while parseCompletedFlag stays boolean', () => {
+  assert.equal(parseLogStatus('skipped'), 'skipped');
+  assert.equal(parseLogStatus('SKIP'), 'skipped');
+  assert.equal(parseLogStatus('3'), 'skipped'); // Loop Habit Tracker SKIP
+  assert.equal(parseLogStatus('completed'), 'completed');
+  assert.equal(parseLogStatus('2'), 'completed'); // Loop YES_MANUAL
+  assert.equal(parseLogStatus('true'), 'completed');
+  assert.equal(parseLogStatus('missed'), 'incomplete');
+  assert.equal(parseLogStatus('incomplete'), 'incomplete');
+  assert.equal(parseLogStatus('false'), 'incomplete');
+  assert.equal(parseLogStatus('not-a-status'), null);
+  assert.equal(parseLogStatus(''), null);
+
+  // parseCompletedFlag remains boolean | null for callers like archivedFlag
+  assert.equal(parseCompletedFlag('skipped'), false);
+  assert.equal(parseCompletedFlag('skip'), false);
+  assert.equal(parseCompletedFlag('3'), false);
+  assert.equal(parseCompletedFlag('true'), true);
+});
+
+test('buildJsonBackup and previewJsonImport round-trip weekly habits, weekly_target, and skipped logs', () => {
+  const weeklyHabitId = '44444444-4444-4444-8444-444444444444';
+  const habits = [
+    {
+      id: weeklyHabitId,
+      title: 'Strength Training',
+      description: '3x per week',
+      category: 'fitness',
+      color: '#2A5C43',
+      icon: 'Dumbbell',
+      type: 'boolean',
+      nature: 'do',
+      target_value: 1,
+      target_unit: '',
+      frequency: 'weekly',
+      custom_days: [],
+      weekly_target: 3,
+      archived: false,
+      order: 0,
+      created_at: '2026-01-01T00:00:00.000Z',
+    },
+  ];
+  const logs = [
+    {
+      id: 'dddd1111-1111-4111-8111-111111111111',
+      habit_id: weeklyHabitId,
+      date: '2026-06-01',
+      completed: true,
+      value: 1,
+      status: 'completed',
+      created_at: '2026-06-01T09:00:00.000Z',
+      updated_at: '2026-06-01T09:00:00.000Z',
+    },
+    {
+      id: 'dddd2222-2222-4222-8222-222222222222',
+      habit_id: weeklyHabitId,
+      date: '2026-06-02',
+      completed: false,
+      value: 0,
+      status: 'skipped',
+      created_at: '2026-06-02T09:00:00.000Z',
+      updated_at: '2026-06-02T09:00:00.000Z',
+    },
+  ];
+
+  const backup = buildJsonBackup({ habits, logs, dayNotes: {} });
+  assert.equal(backup.habits[0].frequency, 'weekly');
+  assert.equal(backup.habits[0].weekly_target, 3);
+  assert.equal(backup.logs[1].status, 'skipped');
+
+  const res = previewJsonImport(JSON.stringify(backup), [], {});
+  assert.equal(res.ok, true);
+  assert.equal(res.preview.invalidRows.length, 0);
+  assert.equal(res.preview.habitsToImport.length, 1);
+  assert.equal(res.preview.habitsToImport[0].frequency, 'weekly');
+  assert.equal(res.preview.habitsToImport[0].weekly_target, 3);
+
+  const completedLog = res.preview.logsToImport.find((l) => l.date === '2026-06-01');
+  const skippedLog = res.preview.logsToImport.find((l) => l.date === '2026-06-02');
+  assert.ok(completedLog);
+  assert.ok(skippedLog);
+  assert.equal(completedLog.status, 'completed');
+  assert.equal(completedLog.completed, true);
+  assert.equal(completedLog.value, 1);
+  assert.equal(skippedLog.status, 'skipped');
+  assert.equal(skippedLog.completed, false);
+  assert.equal(skippedLog.value, 0);
+});
+
+test('validateHabitRecord rejects weekly quit habits and invalid weekly_target values', () => {
+  const quitWeekly = validateHabitRecord({
+    id: HABIT_DONT_ID,
+    title: 'No Soda',
+    nature: 'dont',
+    frequency: 'weekly',
+    weekly_target: 3,
+  });
+  assert.equal(quitWeekly.valid, false);
+
+  for (const badTarget of [undefined, 0, 8, 2.5, 'abc', true]) {
+    const res = validateHabitRecord({
+      id: HABIT_DO_ID,
+      title: 'Weekly Run',
+      nature: 'do',
+      frequency: 'weekly',
+      weekly_target: badTarget,
+    });
+    assert.equal(res.valid, false, `Expected weekly_target=${String(badTarget)} to be rejected`);
+  }
+
+  const validWeekly = validateHabitRecord({
+    id: HABIT_DO_ID,
+    title: 'Weekly Run',
+    nature: 'do',
+    frequency: 'weekly',
+    weekly_target: 4,
+  });
+  assert.equal(validWeekly.valid, true);
+  assert.equal(validWeekly.habit.frequency, 'weekly');
+  assert.equal(validWeekly.habit.weekly_target, 4);
+});
+
+test('buildCsvExport and previewCsvImport round-trip weekly habits, weekly_target, and skipped logs', () => {
+  const weeklyHabitId = '55555555-5555-4555-8555-555555555555';
+  const habits = [
+    {
+      id: weeklyHabitId,
+      title: 'Swim Laps',
+      description: '',
+      category: 'fitness',
+      color: '#2F566B',
+      icon: 'Waves',
+      type: 'number',
+      nature: 'do',
+      target_value: 20,
+      target_unit: 'laps',
+      frequency: 'weekly',
+      custom_days: [],
+      weekly_target: 4,
+      archived: false,
+      order: 0,
+      created_at: '2026-01-01T00:00:00.000Z',
+    },
+  ];
+  const logs = [
+    {
+      id: 'eeee1111-1111-4111-8111-111111111111',
+      habit_id: weeklyHabitId,
+      date: '2026-06-03',
+      completed: true,
+      value: 20,
+      status: 'completed',
+      created_at: '2026-06-03T08:00:00.000Z',
+      updated_at: '2026-06-03T08:00:00.000Z',
+    },
+    {
+      id: 'eeee2222-2222-4222-8222-222222222222',
+      habit_id: weeklyHabitId,
+      date: '2026-06-04',
+      completed: false,
+      value: 0,
+      status: 'skipped',
+      created_at: '2026-06-04T08:00:00.000Z',
+      updated_at: '2026-06-04T08:00:00.000Z',
+    },
+  ];
+
+  const csv = buildCsvExport(habits, logs);
+  const parsed = parseCsv(csv);
+  assert.ok(parsed.headers.includes('weekly_target'));
+  assert.ok(parsed.headers.includes('status'));
+
+  const mapping = detectCsvColumnMapping(parsed.headers);
+  assert.equal(mapping.weeklyTarget, 'weekly_target');
+  assert.equal(mapping.status, 'status');
+  assert.equal(mapping.completed, 'completed');
+
+  const res = previewCsvImport(parsed, mapping, [], {});
+  assert.equal(res.ok, true);
+  assert.equal(res.preview.invalidRows.length, 0);
+  assert.equal(res.preview.newHabits.length, 1);
+  assert.equal(res.preview.newHabits[0].frequency, 'weekly');
+  assert.equal(res.preview.newHabits[0].weekly_target, 4);
+
+  const completedLog = res.preview.logsToImport.find((l) => l.date === '2026-06-03');
+  const skippedLog = res.preview.logsToImport.find((l) => l.date === '2026-06-04');
+  assert.ok(completedLog);
+  assert.ok(skippedLog);
+  assert.equal(completedLog.status, 'completed');
+  assert.equal(completedLog.completed, true);
+  assert.equal(completedLog.value, 20);
+  assert.equal(skippedLog.status, 'skipped');
+  assert.equal(skippedLog.completed, false);
+  assert.equal(skippedLog.value, 0);
+});
+
+test('previewCsvImport preserves Loop 3, skip, and skipped tokens without a status column and defaults missing weekly_target to 1', () => {
+  const csvText = [
+    'Habit,Date,Checkmarks,NumRepetitions,Frequency,Nature',
+    'Yoga,2026-06-01,2,1,weekly,do', // Loop YES_MANUAL + weekly without weekly_target -> defaults to 1
+    'Yoga,2026-06-02,3,5,weekly,do', // Loop SKIP -> status: skipped, completed: false, value: 0
+    'Yoga,2026-06-03,skip,1,weekly,do',
+    'Yoga,2026-06-04,skipped,1,weekly,do',
+    'No Sugar,2026-06-01,2,1,weekly,dont', // invalid: weekly quit habit rejected
+  ].join('\n');
+
+  const parsed = parseCsv(csvText);
+  const mapping = detectCsvColumnMapping(parsed.headers);
+  assert.equal(mapping.status, null);
+  assert.equal(mapping.completed, 'Checkmarks');
+
+  const res = previewCsvImport(parsed, mapping, [], {});
+  assert.equal(res.ok, true);
+  assert.equal(res.preview.newHabits.length, 1);
+  assert.equal(res.preview.newHabits[0].title, 'Yoga');
+  assert.equal(res.preview.newHabits[0].frequency, 'weekly');
+  assert.equal(res.preview.newHabits[0].weekly_target, 1);
+  assert.equal(res.preview.invalidRows.length, 1);
+
+  const byDate = new Map(res.preview.logsToImport.map((l) => [l.date, l]));
+  assert.equal(byDate.get('2026-06-01')?.status, 'completed');
+  assert.equal(byDate.get('2026-06-01')?.completed, true);
+  assert.equal(byDate.get('2026-06-01')?.value, 1);
+
+  for (const skippedDate of ['2026-06-02', '2026-06-03', '2026-06-04']) {
+    const log = byDate.get(skippedDate);
+    assert.ok(log, `Expected log for ${skippedDate}`);
+    assert.equal(log.status, 'skipped');
+    assert.equal(log.completed, false);
+    assert.equal(log.value, 0);
+  }
 });
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

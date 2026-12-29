@@ -3,9 +3,9 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { Loader2 } from 'lucide-react';
-import { AuthAlert, AuthCard } from '@/components/AuthCard';
+import { AuthAlert, AuthCard, EmailField } from '@/components/AuthCard';
 import { requestPasswordResetAction } from '@/lib/server/auth';
-import { isValidEmail } from '@/lib/auth/validation';
+import { validateEmail } from '@/lib/auth/validation';
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState('');
@@ -17,15 +17,15 @@ export default function ForgotPasswordPage() {
     e.preventDefault();
     setError(null);
 
-    const cleanEmail = email.trim().toLowerCase();
-    if (!isValidEmail(cleanEmail)) {
-      setError('Please enter a valid email address.');
+    const emailCheck = validateEmail(email);
+    if (!emailCheck.valid) {
+      setError(emailCheck.error);
       return;
     }
 
     setIsSubmitting(true);
     try {
-      const result = await requestPasswordResetAction(cleanEmail);
+      const result = await requestPasswordResetAction(emailCheck.email);
       if (!result.success) {
         setError(result.error ?? 'Could not request a reset link. Please try again.');
         setIsSubmitting(false);
@@ -62,24 +62,7 @@ export default function ForgotPasswordPage() {
         <form onSubmit={handleSubmit} className="space-y-4" noValidate>
           {error && <AuthAlert variant="error">{error}</AuthAlert>}
 
-          <div className="space-y-1.5">
-            <label htmlFor="forgot-email" className="block text-sm font-medium text-main">
-              Email
-            </label>
-            <input
-              id="forgot-email"
-              name="email"
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              autoComplete="email"
-              inputMode="email"
-              placeholder="you@example.com"
-              required
-              disabled={isSubmitting}
-              className="input-editorial"
-            />
-          </div>
+          <EmailField id="forgot-email" value={email} onChange={setEmail} disabled={isSubmitting} />
 
           <button type="submit" disabled={isSubmitting} className="btn-primary w-full min-h-[44px]">
             {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}

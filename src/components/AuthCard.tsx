@@ -1,19 +1,10 @@
 'use client';
 
-import React, { useState, useSyncExternalStore } from 'react';
+import React, { useState } from 'react';
 import { Sun, Moon, Eye, EyeOff, AlertCircle, CheckCircle2, Info, Loader2 } from 'lucide-react';
+import { useIsHydrated } from '@/lib/hooks/useIsHydrated';
 import { useTheme } from '@/lib/theme';
 import { formatDisplayDate, getTodayDateString } from '@/lib/utils/date';
-
-const emptySubscribe = () => () => {};
-
-function useIsHydrated(): boolean {
-  return useSyncExternalStore(
-    emptySubscribe,
-    () => true,
-    () => false
-  );
-}
 
 interface AuthCardProps {
   title: string;
@@ -160,6 +151,62 @@ export function AuthAlert({ variant, children }: AuthAlertProps) {
     >
       <Icon className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
       <div className="min-w-0 flex-1">{children}</div>
+    </div>
+  );
+}
+
+interface AuthDividerProps {
+  ariaLabel: string;
+  label?: string;
+}
+
+export function AuthDivider({ ariaLabel, label = 'or with email' }: AuthDividerProps) {
+  return (
+    <div className="flex items-center gap-3" role="separator" aria-label={ariaLabel}>
+      <div className="h-px flex-1 bg-border-subtle" />
+      <span className="text-xs text-muted whitespace-nowrap">{label}</span>
+      <div className="h-px flex-1 bg-border-subtle" />
+    </div>
+  );
+}
+
+interface EmailFieldProps {
+  id: string;
+  label?: string;
+  value: string;
+  onChange: (value: string) => void;
+  placeholder?: string;
+  required?: boolean;
+  disabled?: boolean;
+}
+
+export function EmailField({
+  id,
+  label = 'Email',
+  value,
+  onChange,
+  placeholder = 'you@example.com',
+  required = true,
+  disabled = false,
+}: EmailFieldProps) {
+  return (
+    <div className="space-y-1.5">
+      <label htmlFor={id} className="block text-sm font-medium text-main">
+        {label}
+      </label>
+      <input
+        id={id}
+        name="email"
+        type="email"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        autoComplete="email"
+        inputMode="email"
+        placeholder={placeholder}
+        required={required}
+        disabled={disabled}
+        className="input-editorial"
+      />
     </div>
   );
 }

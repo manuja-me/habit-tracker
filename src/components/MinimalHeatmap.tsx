@@ -2,8 +2,9 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Flame, LucideIcon } from 'lucide-react';
-import { loadHistoricalLogs } from '../lib/store';
+import { loadHistoricalLogs, shallowEqual, useHabitStoreSelector } from '../lib/store';
 import { Habit, HabitLog, HabitStats, HeatmapCalendarDay, HeatmapDay } from '../lib/types';
+import { getRecentHistoryWindowStartDate, hasHabitsOlderThanRecentWindow } from '../lib/utils/date';
 import { getHabitIcon } from '../lib/utils/icons';
 import {
   buildHeatmapCalendarWindow,
@@ -11,6 +12,7 @@ import {
   formatHabitStreak,
   generateHeatmapData,
 } from '../lib/utils/streaks';
+import { HistoryLoadErrorBanner } from './HistoryLoadErrorBanner';
 
 interface MinimalHeatmapProps {
   habits: Habit[];
@@ -43,11 +45,11 @@ const HEATMAP_LEVEL_VARS = [
 ] as const;
 
 const HEATMAP_LEVEL_CLASSES = [
-  'bg-[var(--heatmap-0)] border-subtle',
-  'bg-[var(--heatmap-1)] border-transparent',
-  'bg-[var(--heatmap-2)] border-transparent',
-  'bg-[var(--heatmap-3)] border-transparent',
-  'bg-[var(--heatmap-4)] border-transparent',
+  'bg-(--heatmap-0) border-subtle',
+  'bg-(--heatmap-1) border-transparent',
+  'bg-(--heatmap-2) border-transparent',
+  'bg-(--heatmap-3) border-transparent',
+  'bg-(--heatmap-4) border-transparent',
 ] as const;
 
 function getCellLevelClass(level: number): string {
@@ -177,6 +179,8 @@ interface HeatmapGridProps {
   variant: 'overall' | 'habit';
   onSelectDay: (day: HeatmapDay, scopeLabel: string) => void;
   scrollPaddingClass?: string;
+  isLoadingOlderDays?: boolean;
+  recentWindowStartDate?: string;
 }
 
 const HeatmapGrid = React.memo(function HeatmapGrid({
@@ -187,6 +191,8 @@ const HeatmapGrid = React.memo(function HeatmapGrid({
   variant,
   onSelectDay,
   scrollPaddingClass = 'pb-2',
+  isLoadingOlderDays = false,
+  recentWindowStartDate,
 }: HeatmapGridProps) {
   const [activeIndex, setActiveIndex] = useState<number>(() => Math.max(0, days.length - 1));
   const gridRef = useRef<HTMLDivElement | null>(null);
@@ -283,6 +289,7 @@ const HeatmapGrid = React.memo(function HeatmapGrid({
         ref={gridRef}
         role="grid"
         aria-label={gridLabel}
+        aria-busy={isLoadingOlderDays || undefined}
         onClick={handleGridClick}
         onFocus={handleGridFocus}
         onKeyDown={handleGridKeyDown}
@@ -292,8 +299,14 @@ const HeatmapGrid = React.memo(function HeatmapGrid({
           <div key={rowIdx} role="row" className="flex gap-0">
             {row.map(({ day, index }) => {
               const isSelected = selectedDate === day.date;
-              const ariaText =
-                variant === 'overall'
+              const isLoadingCell = Boolean(
+                isLoadingOlderDays && recentWindowStartDate && day.date < recentWindowStartDate
+              );
+              const ariaText = isLoadingCell
+                ? variant === 'overall'
+                  ? `${day.displayDate}: Loading history`
+                  : `${scopeLabel}, ${day.displayDate}: Loading history`
+                : variant === 'overall'
                   ? day.total === 0
                     ? day.skippedCount > 0
                       ? `${day.displayDate}: ${day.skippedCount} ${day.skippedCount === 1 ? 'habit' : 'habits'} skipped`
@@ -315,15 +328,17 @@ const HeatmapGrid = React.memo(function HeatmapGrid({
                     tabIndex={index === safeActiveIndex ? 0 : -1}
                     aria-label={ariaText}
                     aria-pressed={isSelected}
-                    className="min-w-6 min-h-6 w-6 h-6 p-0 flex items-center justify-center rounded-[4px] bg-transparent border-0 cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-inset"
+                    className="min-w-6 min-h-6 w-6 h-6 p-0 flex items-center justify-center rounded-[4px] bg-transparent border-0 cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--accent) focus-visible:ring-inset"
                   >
                     <span
                       aria-hidden="true"
-                      className={`block w-3.5 h-3.5 rounded-[3px] border transition-transform duration-100 ${getCellLevelClass(
-                        day.level
-                      )}${
+                      className={`block w-3.5 h-3.5 rounded-[3px] border transition-transform duration-100 ${
+                        isLoadingCell
+                          ? 'border-subtle bg-subtle animate-pulse'
+                          : getCellLevelClass(day.level)
+                      }${
                         isSelected
-                          ? ' ring-2 ring-[var(--accent)] ring-offset-1 ring-offset-[var(--bg-card)]'
+                          ? ' ring-2 ring-(--accent) ring-offset-1 ring-offset-(--bg-card)'
                           : ''
                       }`}
                     />
@@ -348,6 +363,9 @@ interface HabitHeatmapRowProps {
   isIntersecting: boolean;
   onSelectDay: (day: HeatmapDay, scopeLabel: string) => void;
   onRegisterRow?: (habitId: string, node: HTMLDivElement | null) => void;
+  isLoadingHistory?: boolean;
+  isLimitedTo60Days?: boolean;
+  recentWindowStartDate?: string;
 }
 
 function areHabitHeatmapRowPropsEqual(
@@ -363,6 +381,9 @@ function areHabitHeatmapRowPropsEqual(
     prev.isIntersecting === next.isIntersecting &&
     prev.onSelectDay === next.onSelectDay &&
     prev.onRegisterRow === next.onRegisterRow &&
+    prev.isLoadingHistory === next.isLoadingHistory &&
+    prev.isLimitedTo60Days === next.isLimitedTo60Days &&
+    prev.recentWindowStartDate === next.recentWindowStartDate &&
     prev.stats.currentStreak === next.stats.currentStreak &&
     prev.stats.completionRate30Days === next.stats.completionRate30Days &&
     prev.stats.totalCompletions === next.stats.totalCompletions
@@ -379,6 +400,9 @@ const HabitHeatmapRow = React.memo(function HabitHeatmapRow({
   isIntersecting,
   onSelectDay,
   onRegisterRow,
+  isLoadingHistory = false,
+  isLimitedTo60Days = false,
+  recentWindowStartDate,
 }: HabitHeatmapRowProps) {
   const [isFocused, setIsFocused] = useState(false);
   const shouldMountGrid = isIntersecting || isFocused || selectedDate !== null;
@@ -440,7 +464,17 @@ const HabitHeatmapRow = React.memo(function HabitHeatmapRow({
             {formatHabitStreak(habit, stats.currentStreak, 'short')} streak
           </span>
           <span className="text-positive font-medium">{stats.completionRate30Days}% (30d)</span>
-          <span className="text-muted">{stats.totalCompletions} logged</span>
+          {isLoadingHistory ? (
+            <span
+              role="status"
+              aria-label={`Loading ${habit.title} total completions`}
+              className="inline-block h-4 w-16 rounded-[4px] bg-subtle animate-pulse align-middle"
+            />
+          ) : (
+            <span className="text-muted">
+              {stats.totalCompletions} logged{isLimitedTo60Days ? ' (60d)' : ''}
+            </span>
+          )}
         </div>
       </div>
 
@@ -453,6 +487,8 @@ const HabitHeatmapRow = React.memo(function HabitHeatmapRow({
           variant="habit"
           onSelectDay={onSelectDay}
           scrollPaddingClass="pb-1"
+          isLoadingOlderDays={isLoadingHistory}
+          recentWindowStartDate={recentWindowStartDate}
         />
       ) : (
         <div
@@ -466,11 +502,32 @@ const HabitHeatmapRow = React.memo(function HabitHeatmapRow({
 }, areHabitHeatmapRowPropsEqual);
 
 export function MinimalHeatmap({ habits, logs, statsMap }: MinimalHeatmapProps) {
-  useEffect(() => {
-    void loadHistoricalLogs();
-  }, []);
+  const { isLoadingHistory, isHistoryLoaded, historyError, hasCloudUser } = useHabitStoreSelector(
+    (state) => ({
+      isLoadingHistory: state.isLoadingHistory,
+      isHistoryLoaded: state.isHistoryLoaded,
+      historyError: state.historyError,
+      hasCloudUser: Boolean(state.currentUser) && state.isCloudReady,
+    }),
+    shallowEqual
+  );
 
   const activeHabits = useMemo(() => habits.filter((h) => !h.archived), [habits]);
+  const hasOlderHabits = useMemo(
+    () => hasHabitsOlderThanRecentWindow(activeHabits),
+    [activeHabits]
+  );
+  const recentWindowStartDate = useMemo(() => getRecentHistoryWindowStartDate(), []);
+  const showHistoryLoading =
+    hasOlderHabits && !isHistoryLoaded && !historyError && (isLoadingHistory || hasCloudUser);
+  const isLimitedTo60Days = Boolean(historyError) && !isHistoryLoaded;
+
+  useEffect(() => {
+    if (hasOlderHabits) {
+      void loadHistoricalLogs();
+    }
+  }, [hasOlderHabits]);
+
   const calendarWindow = useMemo(() => buildHeatmapCalendarWindow(364), []);
   const [partitionLogs] = useState(() => createLogPartitioner());
   const logsByHabit = useMemo(() => partitionLogs(logs), [partitionLogs, logs]);
@@ -635,10 +692,21 @@ export function MinimalHeatmap({ habits, logs, statsMap }: MinimalHeatmapProps) 
             >
               Consistency heatmap
             </h2>
-            <p className="text-xs sm:text-sm text-sub mt-1 font-mono tabular-nums">
-              {totalCheckins.toLocaleString()} completions across {activeDays.toLocaleString()}{' '}
-              active {activeDays === 1 ? 'day' : 'days'} (past 52 weeks)
-            </p>
+            {showHistoryLoading ? (
+              <div
+                role="status"
+                aria-label="Loading 52-week completion totals"
+                className="mt-1 h-4 sm:h-5 flex items-center"
+              >
+                <div className="h-3.5 sm:h-4 w-64 max-w-full rounded-[6px] bg-subtle animate-pulse" />
+              </div>
+            ) : (
+              <p className="text-xs sm:text-sm text-sub mt-1 font-mono tabular-nums">
+                {totalCheckins.toLocaleString()} completions across {activeDays.toLocaleString()}{' '}
+                active {activeDays === 1 ? 'day' : 'days'} (
+                {isLimitedTo60Days ? 'last 60 days' : 'past 52 weeks'})
+              </p>
+            )}
           </div>
 
           <div
@@ -660,6 +728,14 @@ export function MinimalHeatmap({ habits, logs, statsMap }: MinimalHeatmapProps) 
           </div>
         </div>
 
+        {historyError && (
+          <HistoryLoadErrorBanner
+            message={historyError}
+            isRetrying={isLoadingHistory}
+            onRetry={() => void loadHistoricalLogs()}
+          />
+        )}
+
         {activeHabits.length === 0 ? (
           <div className="py-12 px-4 text-center max-w-md mx-auto">
             <h3 className="font-serif text-xl font-medium text-main">No habits to plot yet</h3>
@@ -677,6 +753,8 @@ export function MinimalHeatmap({ habits, logs, statsMap }: MinimalHeatmapProps) 
               selectedDate={overallSelectedDate}
               variant="overall"
               onSelectDay={handleSelectDay}
+              isLoadingOlderDays={showHistoryLoading}
+              recentWindowStartDate={recentWindowStartDate}
             />
 
             <div
@@ -762,6 +840,9 @@ export function MinimalHeatmap({ habits, logs, statsMap }: MinimalHeatmapProps) 
                   isIntersecting={isIntersecting}
                   onSelectDay={handleSelectDay}
                   onRegisterRow={registerRow}
+                  isLoadingHistory={showHistoryLoading}
+                  isLimitedTo60Days={isLimitedTo60Days}
+                  recentWindowStartDate={recentWindowStartDate}
                 />
               );
             })}

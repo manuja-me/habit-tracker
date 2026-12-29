@@ -8,6 +8,11 @@ let subscriberNotifications = 0;
 let subscribed = false;
 let resolveCloudSync = null;
 let noteWriteResult = { success: true };
+let historicalLogsHandler = async () => ({
+  success: true,
+  isConfigured: true,
+  logs: {},
+});
 
 globalThis.window = globalThis;
 globalThis.BroadcastChannel = class {
@@ -23,11 +28,7 @@ globalThis.__testActions = {
     new Promise((resolve) => {
       resolveCloudSync = resolve;
     }),
-  getHistoricalHabitLogsAction: async () => ({
-    success: true,
-    isConfigured: true,
-    logs: {},
-  }),
+  getHistoricalHabitLogsAction: (...args) => historicalLogsHandler(...args),
   saveHabitAction: async () => ({ success: true }),
   deleteHabitAction: async () => ({ success: true }),
   saveHabitLogAction: async () => ({ success: true }),
@@ -549,4 +550,156 @@ test('no-op toggleHabit and saveHabitLogsBatch preserve logs reference identity 
   assert.equal(useHabitStore().logs[key]?.completed, false);
   assert.equal(useHabitStore().logs[key]?.status, 'incomplete');
   assert.equal(useHabitStore().logs[key]?.value, 0);
+});
+
+test('loadHistoricalLogs emits one notification on start and one on completion/failure, and zero when already loaded', async () => {
+  clearLocalUserData();
+  storage.clear();
+
+  const user = {
+    id: '77777777-7777-4777-8777-777777777777',
+    username: 'HistoryTester',
+    email: 'history@example.com',
+    avatarUrl: null,
+    provider: 'email',
+  };
+  const today = getTodayDateString();
+  const habit = {
+    id: 'h-hist-1',
+    title: 'Walk',
+    icon: 'footprints',
+    category: 'Health',
+    type: 'boolean',
+    nature: 'do',
+    target_value: 1,
+    unit: '',
+    frequency: 'daily',
+    target_days: [0, 1, 2, 3, 4, 5, 6],
+    archived: false,
+    order: 0,
+    created_at: `${today}T08:00:00.000Z`,
+  };
+
+  useHabitStore();
+  setCurrentUser(user);
+  const initialSync = useHabitStore().syncWithCloud(false);
+  resolveCloudSync({
+    success: true,
+    isConfigured: true,
+    user: { ...user },
+    lastActiveAt: '2026-12-25T10:00:00.000Z',
+    habits: [habit],
+    logs: {},
+    dayNotes: {},
+  });
+  await initialSync;
+
+  assert.equal(useHabitStore().isLoadingHistory, false);
+  assert.equal(useHabitStore().historyError, null);
+  assert.equal(useHabitStore().isHistoryLoaded, false);
+
+  try {
+    // 1. Failed fetch (success: false) notifies on start and once on failure with historyError
+    let resolveHistory = null;
+    historicalLogsHandler = () =>
+      new Promise((resolve) => {
+        resolveHistory = resolve;
+      });
+
+    subscriberNotifications = 0;
+    const failedLoad = useHabitStore().loadHistoricalLogs();
+    assert.equal(
+      subscriberNotifications,
+      1,
+      'starting loadHistoricalLogs must emit one notification for isLoadingHistory=true'
+    );
+    assert.equal(useHabitStore().isLoadingHistory, true);
+    resolveHistory({ success: false, isConfigured: true, logs: {} });
+    await failedLoad;
+    assert.equal(
+      subscriberNotifications,
+      2,
+      'failed loadHistoricalLogs must emit one completion notification'
+    );
+    assert.equal(useHabitStore().isLoadingHistory, false);
+    assert.equal(useHabitStore().isHistoryLoaded, false);
+    assert.ok(useHabitStore().historyError);
+
+    // 2. Unconfigured fetch (isConfigured: false) notifies on start and once on completion
+    historicalLogsHandler = () =>
+      new Promise((resolve) => {
+        resolveHistory = resolve;
+      });
+
+    subscriberNotifications = 0;
+    const unconfiguredLoad = useHabitStore().loadHistoricalLogs();
+    assert.equal(subscriberNotifications, 1);
+    assert.equal(useHabitStore().historyError, null);
+    resolveHistory({ success: true, isConfigured: false, logs: {} });
+    await unconfiguredLoad;
+    assert.equal(
+      subscriberNotifications,
+      2,
+      'unconfigured loadHistoricalLogs must emit one completion notification'
+    );
+    assert.equal(useHabitStore().isLoadingHistory, false);
+    assert.equal(useHabitStore().isHistoryLoaded, false);
+    assert.ok(useHabitStore().historyError);
+
+    // 3. Rejected fetch notifies on start and once on rejection
+    let rejectHistory = null;
+    historicalLogsHandler = () =>
+      new Promise((_, reject) => {
+        rejectHistory = reject;
+      });
+
+    subscriberNotifications = 0;
+    const rejectedLoad = useHabitStore().loadHistoricalLogs();
+    assert.equal(subscriberNotifications, 1);
+    rejectHistory(new Error('network error'));
+    await rejectedLoad;
+    assert.equal(
+      subscriberNotifications,
+      2,
+      'rejected loadHistoricalLogs must emit one completion notification'
+    );
+    assert.equal(useHabitStore().isLoadingHistory, false);
+    assert.equal(useHabitStore().isHistoryLoaded, false);
+    assert.ok(useHabitStore().historyError);
+
+    // 4. Successful fetch emits one notification on start and one on completion
+    historicalLogsHandler = () =>
+      new Promise((resolve) => {
+        resolveHistory = resolve;
+      });
+
+    subscriberNotifications = 0;
+    const successLoad = useHabitStore().loadHistoricalLogs();
+    assert.equal(
+      subscriberNotifications,
+      1,
+      'in-flight loadHistoricalLogs must emit one notification for isLoadingHistory=true'
+    );
+    resolveHistory({ success: true, isConfigured: true, logs: {} });
+    await successLoad;
+    assert.equal(
+      subscriberNotifications,
+      2,
+      'successful loadHistoricalLogs must emit exactly one completion notification'
+    );
+    assert.equal(useHabitStore().isLoadingHistory, false);
+    assert.equal(useHabitStore().historyError, null);
+    assert.equal(useHabitStore().isHistoryLoaded, true);
+
+    // 5. Subsequent call once loaded is a no-op with zero notifications
+    subscriberNotifications = 0;
+    await useHabitStore().loadHistoricalLogs();
+    assert.equal(subscriberNotifications, 0);
+  } finally {
+    historicalLogsHandler = async () => ({
+      success: true,
+      isConfigured: true,
+      logs: {},
+    });
+  }
 });
