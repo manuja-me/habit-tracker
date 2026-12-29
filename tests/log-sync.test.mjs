@@ -1,5 +1,34 @@
 import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
 import test from 'node:test';
+
+const batchActionHarness = {
+  supabaseClient: null,
+};
+globalThis.__logSyncBatchHarness = batchActionHarness;
+
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === 'next/headers') {
+      return {
+        url: 'data:text/javascript,export const headers = async () => new Headers(); export const cookies = async () => ({ getAll: () => [], set: () => {} });',
+        shortCircuit: true,
+      };
+    }
+    if (specifier === '../supabase/server') {
+      return {
+        url: 'data:text/javascript,export async function createServerSupabaseClient() { return globalThis.__logSyncBatchHarness.supabaseClient; }',
+        shortCircuit: true,
+      };
+    }
+    try {
+      return nextResolve(specifier, context);
+    } catch (error) {
+      if (!specifier.startsWith('.') || specifier.endsWith('.ts')) throw error;
+      return nextResolve(`${specifier}.ts`, context);
+    }
+  },
+});
 
 const {
   DELTA_OVERLAP_MS,
@@ -10,6 +39,7 @@ const {
   parseIsoTimestamp,
   readLogs,
 } = await import('../src/lib/server/log-sync.ts');
+const { saveHabitLogsBatchAction } = await import('../src/lib/server/actions.ts');
 
 function createMockSupabase({ habits, logs }) {
   const habitsById = new Map(habits.map((h) => [h.id, h]));
@@ -465,4 +495,148 @@ test('computeLogsCursor uses latest log updated_at when ahead of server clock or
     computeLogsCursor([{ updated_at: '2026-12-25T09:00:00.000Z' }], now),
     '2026-12-25T10:00:00.000Z'
   );
+});
+
+function createBatchActionMockSupabase({ userId, ownedHabitIds, upsertError = null }) {
+  const upserts = [];
+  const ownershipQueries = [];
+
+  return {
+    upserts,
+    ownershipQueries,
+    client: {
+      auth: {
+        async getUser() {
+          return { data: { user: { id: userId, email: 'user@example.com' } }, error: null };
+        },
+      },
+      from(table) {
+        const state = { table, op: null, filters: [], payload: null };
+        const builder = {
+          select(columns) {
+            state.op = 'select';
+            state.columns = columns;
+            return builder;
+          },
+          in(column, values) {
+            state.filters.push(['in', column, values]);
+            return builder;
+          },
+          eq(column, value) {
+            state.filters.push(['eq', column, value]);
+            return builder;
+          },
+          upsert(rows, opts) {
+            state.op = 'upsert';
+            state.payload = rows;
+            state.opts = opts;
+            return builder;
+          },
+          then(resolve, reject) {
+            try {
+              if (state.table === 'habits' && state.op === 'select') {
+                ownershipQueries.push(state.filters);
+                const requestedIds = state.filters.find((f) => f[0] === 'in')?.[2] ?? [];
+                const matched = requestedIds
+                  .filter((id) => ownedHabitIds.includes(id))
+                  .map((id) => ({ id }));
+                resolve({ data: matched, error: null });
+                return;
+              }
+              if (state.table === 'habit_logs' && state.op === 'upsert') {
+                if (upsertError) {
+                  upserts.push(state.payload);
+                  resolve({ data: null, error: upsertError });
+                  return;
+                }
+                const hasUnowned = state.payload.some(
+                  (row) => !ownedHabitIds.includes(row.habit_id)
+                );
+                if (hasUnowned) {
+                  resolve({
+                    data: null,
+                    error: {
+                      code: '23503',
+                      message:
+                        'insert or update on table "habit_logs" violates foreign key constraint',
+                    },
+                  });
+                  return;
+                }
+                upserts.push(state.payload);
+                resolve({ data: null, error: null });
+                return;
+              }
+              resolve({ data: null, error: null });
+            } catch (err) {
+              reject(err);
+            }
+          },
+        };
+        return builder;
+      },
+    },
+  };
+}
+
+test('saveHabitLogsBatchAction saves owned habit logs and returns missingHabitIds for deleted habits', async () => {
+  const userId = '11111111-1111-4111-8111-111111111111';
+  const ownedHabitId = '22222222-2222-4222-8222-222222222221';
+  const deletedHabitId = '22222222-2222-4222-8222-222222222222';
+
+  const ownedLog = {
+    id: '33333333-3333-4333-8333-333333333331',
+    habit_id: ownedHabitId,
+    date: '2026-12-25',
+    completed: true,
+    value: 1,
+    status: 'completed',
+    created_at: '2026-12-25T08:00:00.000Z',
+    updated_at: '2026-12-25T08:00:00.000Z',
+  };
+  const deletedLog = {
+    id: '33333333-3333-4333-8333-333333333332',
+    habit_id: deletedHabitId,
+    date: '2026-12-25',
+    completed: true,
+    value: 1,
+    status: 'completed',
+    created_at: '2026-12-25T08:00:00.000Z',
+    updated_at: '2026-12-25T08:00:00.000Z',
+  };
+
+  // 1. Mixed batch: owned log is saved, deleted habit ID is returned in missingHabitIds
+  const mixedMock = createBatchActionMockSupabase({ userId, ownedHabitIds: [ownedHabitId] });
+  batchActionHarness.supabaseClient = mixedMock.client;
+  const mixedRes = await saveHabitLogsBatchAction([ownedLog, deletedLog], userId);
+  assert.equal(mixedRes.success, true);
+  assert.deepEqual(mixedRes.missingHabitIds, [deletedHabitId]);
+  assert.equal(mixedMock.upserts.length, 1);
+  assert.equal(mixedMock.upserts[0].length, 1);
+  assert.equal(mixedMock.upserts[0][0].habit_id, ownedHabitId);
+  assert.equal(mixedMock.upserts[0][0].user_id, userId);
+  assert.deepEqual(
+    mixedMock.ownershipQueries[0].find((f) => f[0] === 'eq' && f[1] === 'user_id'),
+    ['eq', 'user_id', userId]
+  );
+
+  // 2. All-missing batch: skips habit_logs upsert and returns missingHabitIds
+  const allMissingMock = createBatchActionMockSupabase({ userId, ownedHabitIds: [] });
+  batchActionHarness.supabaseClient = allMissingMock.client;
+  const allMissingRes = await saveHabitLogsBatchAction([deletedLog], userId);
+  assert.equal(allMissingRes.success, true);
+  assert.deepEqual(allMissingRes.missingHabitIds, [deletedHabitId]);
+  assert.equal(allMissingMock.upserts.length, 0);
+
+  // 3. Transient DB error during upsert fails without returning missingHabitIds
+  const transientMock = createBatchActionMockSupabase({
+    userId,
+    ownedHabitIds: [ownedHabitId],
+    upsertError: new Error('connection reset'),
+  });
+  batchActionHarness.supabaseClient = transientMock.client;
+  const transientRes = await saveHabitLogsBatchAction([ownedLog, deletedLog], userId);
+  assert.equal(transientRes.success, false);
+  assert.equal(transientRes.error, 'Failed to save habit logs');
+  assert.equal(transientRes.missingHabitIds, undefined);
 });

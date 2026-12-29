@@ -1,7 +1,12 @@
 import { subDays, parseISO, differenceInCalendarDays } from 'date-fns';
 import type { Habit, HabitLog, HabitStats } from '../types';
-import { getTodayDateString, getHabitCreatedDateString } from './date';
-import { calculateHabitStats } from './streaks';
+import {
+  getTodayDateString,
+  getHabitCreatedDateString,
+  isWeeklyQuotaHabit,
+  getWeeklyTarget,
+} from './date';
+import { calculateHabitStats, normalizeStreakToDays } from './streaks';
 
 /* ==========================================================================
    1. PRESTIGE TIERS & LEVEL FORMULA
@@ -597,6 +602,8 @@ interface ActiveHabitSweepMeta {
   weekdayMask: number;
   isDont: boolean;
   isNumber: boolean;
+  isWeeklyQuota: boolean;
+  weeklyTarget: number;
   targetValue: number;
   baseXp: number;
 }
@@ -625,6 +632,51 @@ function getDaysInMonth(year: number, month: number): number {
       return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0 ? 29 : 28;
     default:
       return 31;
+  }
+}
+
+function stepCalendarDateBack(
+  year: number,
+  month: number,
+  day: number,
+  daysBack: number
+): { year: number; month: number; day: number } {
+  let y = year;
+  let m = month;
+  let d = day - daysBack;
+  while (d < 1) {
+    m--;
+    if (m < 1) {
+      m = 12;
+      y--;
+    }
+    d += getDaysInMonth(y, m);
+  }
+  return { year: y, month: m, day: d };
+}
+
+function fillWeekDates(
+  mondayYear: number,
+  mondayMonth: number,
+  mondayDay: number,
+  out: string[]
+): void {
+  let y = mondayYear;
+  let m = mondayMonth;
+  let d = mondayDay;
+  let dim = getDaysInMonth(y, m);
+  for (let i = 0; i < 7; i++) {
+    out[i] = formatCalendarDate(y, m, d);
+    d++;
+    if (d > dim) {
+      d = 1;
+      m++;
+      if (m > 12) {
+        m = 1;
+        y++;
+      }
+      dim = getDaysInMonth(y, m);
+    }
   }
 }
 
@@ -676,32 +728,41 @@ export function calculateGamificationProfile(
   const categoriesSet = new Set<string>();
   const activeHabitMeta: ActiveHabitSweepMeta[] = [];
   const activeHabitIndexById = new Map<string, number>();
+  const weeklyQuotaHabitIndices: number[] = [];
 
   for (let i = 0; i < habits.length; i++) {
     const h = habits[i];
     const stats = precomputedStats?.[h.id] || calculateHabitStats(h, logs);
 
-    if (stats.longestStreak > bestStreak) bestStreak = stats.longestStreak;
-    if (h.nature === 'dont' && stats.longestStreak > bestCleanStreak) {
-      bestCleanStreak = stats.longestStreak;
+    const normalizedLongest = normalizeStreakToDays(h, stats.longestStreak);
+    if (normalizedLongest > bestStreak) bestStreak = normalizedLongest;
+    if (h.nature === 'dont' && normalizedLongest > bestCleanStreak) {
+      bestCleanStreak = normalizedLongest;
     }
 
     const createdStr = getHabitCreatedDateString(h, todayStr);
     if (createdStr < earliestDateStr) earliestDateStr = createdStr;
 
     if (!h.archived) {
-      if (stats.currentStreak > activeStreak) activeStreak = stats.currentStreak;
+      const normalizedCurrent = normalizeStreakToDays(h, stats.currentStreak);
+      if (normalizedCurrent > activeStreak) activeStreak = normalizedCurrent;
       activeRateSum += stats.completionRate30Days;
       categoriesSet.add(h.category);
 
       const isDont = h.nature === 'dont';
       const isNumber = h.type === 'number';
+      const isWeeklyQuota = isWeeklyQuotaHabit(h);
+      if (isWeeklyQuota) {
+        weeklyQuotaHabitIndices.push(activeHabitCount);
+      }
       activeHabitIndexById.set(h.id, activeHabitCount);
       activeHabitMeta.push({
         createdStr,
         weekdayMask: buildWeekdayMask(h),
         isDont,
         isNumber,
+        isWeeklyQuota,
+        weeklyTarget: isWeeklyQuota ? getWeeklyTarget(h) : 0,
         targetValue: h.target_value ?? 0,
         baseXp: isDont ? 20 : isNumber ? 25 : 15,
       });
@@ -712,10 +773,10 @@ export function calculateGamificationProfile(
   const avg30DayRate = activeHabitCount > 0 ? Math.round(activeRateSum / activeHabitCount) : 0;
   const distinctCategories = categoriesSet.size;
 
-  // 2. Single-pass log scan: count totalCompletions, find earliestDateStr, and bucket logs within the 730-day window
+  // 2. Single-pass log scan: count totalCompletions, find earliestDateStr, and bucket logs within the 730-day window (+6 days for Monday week alignment)
   let minSweepStartStr = '';
   if (isSweepEndValid) {
-    const minSweepStartDate = subDays(sweepEndDate, 730);
+    const minSweepStartDate = subDays(sweepEndDate, 736);
     minSweepStartStr = formatCalendarDate(
       minSweepStartDate.getFullYear(),
       minSweepStartDate.getMonth() + 1,
@@ -783,6 +844,8 @@ export function calculateGamificationProfile(
     let day = sweepStartDate.getDate();
     let dayOfWeek = sweepStartDate.getDay();
     let daysInCurrentMonth = getDaysInMonth(year, month);
+    const weekDates: string[] = ['', '', '', '', '', '', ''];
+    const weeklyCompleted = new Int32Array(activeHabitCount);
 
     for (let step = 0; step <= daysToSweep; step++) {
       const dStr = formatCalendarDate(year, month, day);
@@ -790,6 +853,43 @@ export function calculateGamificationProfile(
       const isToday = dStr === todayStr;
       const isFutureDay = dStr > todayStr;
       const dayLogs = logsByDate.get(dStr);
+
+      if (weeklyQuotaHabitIndices.length > 0) {
+        if (step === 0 || dayOfWeek === 1) {
+          const daysFromMonday = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
+          const mon =
+            daysFromMonday === 0
+              ? { year, month, day }
+              : stepCalendarDateBack(year, month, day, daysFromMonday);
+          fillWeekDates(mon.year, mon.month, mon.day, weekDates);
+          const effectiveToday = isFutureDay ? dStr : todayStr;
+          for (let wi = 0; wi < weeklyQuotaHabitIndices.length; wi++) {
+            const hIdx = weeklyQuotaHabitIndices[wi];
+            const createdStr = activeHabitMeta[hIdx].createdStr;
+            let count = 0;
+            for (let wd = 0; wd < 7; wd++) {
+              const wStr = weekDates[wd];
+              if (wStr < createdStr || wStr > effectiveToday) continue;
+              const wLogs = logsByDate.get(wStr);
+              const wLog = wLogs !== undefined ? wLogs[hIdx] : undefined;
+              if (wLog && wLog.status !== 'skipped' && wLog.completed) {
+                count++;
+              }
+            }
+            weeklyCompleted[hIdx] = count;
+          }
+        } else if (isFutureDay && dayLogs !== undefined) {
+          for (let wi = 0; wi < weeklyQuotaHabitIndices.length; wi++) {
+            const hIdx = weeklyQuotaHabitIndices[wi];
+            if (dStr >= activeHabitMeta[hIdx].createdStr) {
+              const wLog = dayLogs[hIdx];
+              if (wLog && wLog.status !== 'skipped' && wLog.completed) {
+                weeklyCompleted[hIdx]++;
+              }
+            }
+          }
+        }
+      }
 
       // Active combo multiplier for this day based on active streak: starts at 1.0x, +0.1x per 7 days, max 2.0x
       const dayMultiplier = Math.min(2.0, 1.0 + Math.floor(runningDailyStreak / 7) * 0.1);
@@ -800,14 +900,21 @@ export function calculateGamificationProfile(
 
       for (let hIdx = 0; hIdx < activeHabitCount; hIdx++) {
         const meta = activeHabitMeta[hIdx];
+        // 1. not_due
         if ((meta.weekdayMask & dayBit) === 0 || dStr < meta.createdStr) {
           continue;
         }
-        dueCount++;
 
         const log = dayLogs !== undefined ? dayLogs[hIdx] : undefined;
+
+        // 2. skipped (neutral rest day — excluded from dueCount)
+        if (!isFutureDay && log?.status === 'skipped') {
+          continue;
+        }
+
+        // 3. completed
         let isSuccess = false;
-        if (!isFutureDay && log?.status !== 'skipped') {
+        if (!isFutureDay) {
           if (meta.isDont) {
             if (meta.isNumber) {
               const val = log?.value ?? 0;
@@ -821,9 +928,20 @@ export function calculateGamificationProfile(
         }
 
         if (isSuccess) {
+          dueCount++;
           dayCompletedCount++;
           dayXp += meta.baseXp * dayMultiplier;
-        } else if (meta.isNumber && !meta.isDont) {
+          continue;
+        }
+
+        // 4. quota_satisfied (met weekly off-day — excluded from dueCount)
+        if (meta.isWeeklyQuota && weeklyCompleted[hIdx] >= meta.weeklyTarget) {
+          continue;
+        }
+
+        // 5. pending
+        dueCount++;
+        if (meta.isNumber && !meta.isDont) {
           // Proportional incremental steps for DO number habits
           if (log && log.value > 0 && meta.targetValue > 0) {
             const ratio = Math.min(0.99, Math.max(0, log.value / meta.targetValue));

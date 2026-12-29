@@ -15,6 +15,7 @@ export function useAppShortcuts({
   displayedDailyHabits,
   safeFocusedIndex,
   onNavigateHabit,
+  onReorderFocusedHabit,
   logs,
   selectedDate,
   setSelectedDate,
@@ -23,6 +24,9 @@ export function useAppShortcuts({
   onOpenSettingsModal,
   onOpenShortcutsModal,
   setActiveTab,
+  isDesktopViewport = false,
+  onFocusPlannerSidebar,
+  onUndo,
 }: UseAppShortcutsOptions) {
   useEffect(() => {
     if (!isUnlocked) return;
@@ -35,6 +39,7 @@ export function useAppShortcuts({
         displayedDailyHabits,
         safeFocusedIndex,
         onNavigateHabit,
+        onReorderFocusedHabit,
         logs,
         selectedDate,
         setSelectedDate,
@@ -43,6 +48,9 @@ export function useAppShortcuts({
         onOpenSettingsModal,
         onOpenShortcutsModal,
         setActiveTab,
+        isDesktopViewport,
+        onFocusPlannerSidebar,
+        onUndo,
         hasAriaModal: () => Boolean(document.querySelector('[aria-modal="true"]')),
       });
     };
@@ -57,6 +65,7 @@ export function useAppShortcuts({
     displayedDailyHabits,
     safeFocusedIndex,
     onNavigateHabit,
+    onReorderFocusedHabit,
     logs,
     selectedDate,
     setSelectedDate,
@@ -65,5 +74,8 @@ export function useAppShortcuts({
     onOpenSettingsModal,
     onOpenShortcutsModal,
     setActiveTab,
+    isDesktopViewport,
+    onFocusPlannerSidebar,
+    onUndo,
   ]);
 }

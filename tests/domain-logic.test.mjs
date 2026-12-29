@@ -36,7 +36,13 @@ const {
 const {
   isDaySkipped,
   isDaySuccessful,
+  evaluateHabitDayState,
+  formatHabitStreak,
+  normalizeStreakToDays,
+  calculateDayOfWeekPerformance,
   calculateHabitStats,
+  calculateHabitDetailAnalytics,
+  buildHabitMonthCalendar,
   buildHeatmapCalendarWindow,
   generateHeatmapData,
   getWeeklyQuotaProgress,
@@ -826,6 +832,562 @@ test('Heatmap benchmark: 20 active habits share one 364-day window and require z
   assert.equal(heatmapSource.includes('useCallback'), true);
 });
 
+test('evaluateHabitDayState classifies not_due, skipped, completed, quota_satisfied, and pending consistently', () => {
+  // Week of Mon 2026-12-21 .. Sun 2026-12-27; Thursday is 2026-12-24
+  const todayStr = '2026-12-24';
+  const weeklyHabit = makeHabit({
+    id: 'h-eval-weekly',
+    title: 'Gym',
+    frequency: 'weekly',
+    weekly_target: 3,
+    created_at: '2026-12-21',
+  });
+  const weekdayHabit = makeHabit({
+    id: 'h-eval-weekday',
+    title: 'Standup',
+    frequency: 'weekdays',
+    created_at: '2026-12-21',
+  });
+
+  // Legacy logs (without status field) on Mon, Tue, Wed satisfy the 3/week quota
+  const logs = {
+    'h-eval-weekly_2026-12-21': {
+      id: 'w1',
+      habit_id: 'h-eval-weekly',
+      date: '2026-12-21',
+      completed: true,
+      value: 1,
+      created_at: '2026-12-21',
+      updated_at: '2026-12-21',
+    },
+    'h-eval-weekly_2026-12-22': {
+      id: 'w2',
+      habit_id: 'h-eval-weekly',
+      date: '2026-12-22',
+      completed: true,
+      value: 1,
+      created_at: '2026-12-22',
+      updated_at: '2026-12-22',
+    },
+    'h-eval-weekly_2026-12-23': {
+      id: 'w3',
+      habit_id: 'h-eval-weekly',
+      date: '2026-12-23',
+      completed: true,
+      value: 1,
+      created_at: '2026-12-23',
+      updated_at: '2026-12-23',
+    },
+    'h-eval-weekday_2026-12-24': {
+      id: 'd1',
+      habit_id: 'h-eval-weekday',
+      date: '2026-12-24',
+      completed: false,
+      value: 0,
+      status: 'skipped',
+      created_at: '2026-12-24',
+      updated_at: '2026-12-24',
+    },
+  };
+
+  assert.equal(evaluateHabitDayState(weeklyHabit, '2026-12-20', logs, todayStr), 'not_due');
+  assert.equal(evaluateHabitDayState(weekdayHabit, '2026-12-26', logs, todayStr), 'not_due');
+  assert.equal(evaluateHabitDayState(weekdayHabit, '2026-12-24', logs, todayStr), 'skipped');
+  assert.equal(evaluateHabitDayState(weeklyHabit, '2026-12-21', logs, todayStr), 'completed');
+  assert.equal(evaluateHabitDayState(weeklyHabit, '2026-12-24', logs, todayStr), 'quota_satisfied');
+  assert.equal(evaluateHabitDayState(weekdayHabit, '2026-12-23', logs, todayStr), 'pending');
+
+  // With only 2 of 3 completed, Thursday is still pending
+  const partialLogs = { ...logs };
+  delete partialLogs['h-eval-weekly_2026-12-23'];
+  assert.equal(evaluateHabitDayState(weeklyHabit, '2026-12-24', partialLogs, todayStr), 'pending');
+});
+
+test('formatHabitStreak and normalizeStreakToDays format weekly vs daily units and normalize weekly streaks to calendar days', () => {
+  const daily = makeHabit({ id: 'h-u-daily', frequency: 'daily', nature: 'do' });
+  const weekly = makeHabit({
+    id: 'h-u-weekly',
+    frequency: 'weekly',
+    weekly_target: 3,
+    nature: 'do',
+  });
+  const quitWeekly = makeHabit({ id: 'h-u-quit', frequency: 'weekly', nature: 'dont' });
+
+  assert.equal(formatHabitStreak(daily, 5, 'short'), '5d');
+  assert.equal(formatHabitStreak(daily, 1, 'long'), '1 day');
+  assert.equal(formatHabitStreak(daily, 5, 'long'), '5 days');
+
+  assert.equal(formatHabitStreak(weekly, 2, 'short'), '2w');
+  assert.equal(formatHabitStreak(weekly, 1, 'long'), '1 week');
+  assert.equal(formatHabitStreak(weekly, 2, 'long'), '2 weeks');
+
+  assert.equal(formatHabitStreak(quitWeekly, 4, 'short'), '4d');
+  assert.equal(normalizeStreakToDays(daily, 5), 5);
+  assert.equal(normalizeStreakToDays(weekly, 2), 14);
+  assert.equal(normalizeStreakToDays(quitWeekly, 4), 4);
+  assert.equal(normalizeStreakToDays(weekly, -3), 0);
+});
+
+test('generateHeatmapData and calculateDayOfWeekPerformance exclude met weekly off-days and track skippedCount', () => {
+  // Reference date: Thursday 2026-12-24 (Mon=21, Tue=22, Wed=23, Thu=24)
+  const refDate = new Date(2026, 11, 24, 12, 0, 0);
+  const weeklyHabit = makeHabit({
+    id: 'h-hm-weekly',
+    title: 'Swim',
+    frequency: 'weekly',
+    weekly_target: 3,
+    created_at: '2026-12-21',
+  });
+  const dailyHabit = makeHabit({
+    id: 'h-hm-daily',
+    title: 'Journal',
+    frequency: 'daily',
+    created_at: '2026-12-21',
+  });
+
+  const logs = {
+    'h-hm-weekly_2026-12-21': {
+      id: 'l1',
+      habit_id: 'h-hm-weekly',
+      date: '2026-12-21',
+      completed: true,
+      value: 1,
+      created_at: '2026-12-21',
+      updated_at: '2026-12-21',
+    },
+    'h-hm-weekly_2026-12-22': {
+      id: 'l2',
+      habit_id: 'h-hm-weekly',
+      date: '2026-12-22',
+      completed: true,
+      value: 1,
+      created_at: '2026-12-22',
+      updated_at: '2026-12-22',
+    },
+    'h-hm-weekly_2026-12-23': {
+      id: 'l3',
+      habit_id: 'h-hm-weekly',
+      date: '2026-12-23',
+      completed: true,
+      value: 1,
+      created_at: '2026-12-23',
+      updated_at: '2026-12-23',
+    },
+    // On Thu 2026-12-24: weekly habit is quota_satisfied; daily habit is skipped -> fully skipped/protected day
+    'h-hm-daily_2026-12-24': {
+      id: 'l4',
+      habit_id: 'h-hm-daily',
+      date: '2026-12-24',
+      completed: false,
+      value: 0,
+      status: 'skipped',
+      created_at: '2026-12-24',
+      updated_at: '2026-12-24',
+    },
+  };
+
+  const window = buildHeatmapCalendarWindow(7, refDate);
+  const overall = generateHeatmapData([weeklyHabit, dailyHabit], logs, 7, undefined, window);
+  const thuCell = overall.find((d) => d.date === '2026-12-24');
+  assert.ok(thuCell);
+  assert.equal(
+    thuCell.total,
+    0,
+    'Met weekly off-day and skipped habit must both be excluded from total'
+  );
+  assert.equal(thuCell.count, 0);
+  assert.equal(thuCell.skippedCount, 1, 'Skipped daily habit must be counted in skippedCount');
+
+  const weeklyOnly = generateHeatmapData(
+    [weeklyHabit, dailyHabit],
+    logs,
+    7,
+    weeklyHabit.id,
+    window
+  );
+  const weeklyThu = weeklyOnly.find((d) => d.date === '2026-12-24');
+  assert.ok(weeklyThu);
+  assert.equal(weeklyThu.total, 0, 'Per-habit heatmap excludes met weekly off-day from total');
+  assert.equal(weeklyThu.skippedCount, 0);
+
+  // Day-of-week performance: Thursday (index 4) has 0 dueCount because weekly is quota_satisfied and daily is skipped
+  const dow = calculateDayOfWeekPerformance([weeklyHabit, dailyHabit], logs, refDate);
+  const thursday = dow[4];
+  assert.equal(thursday.day, 'Thu');
+  assert.equal(
+    thursday.dueCount,
+    0,
+    'Met weekly off-days and skipped days must be excluded from dayTotals'
+  );
+  assert.equal(thursday.doneCount, 0);
+});
+
+test('calculateGamificationProfile excludes skipped and met weekly off-days, preserves streak on rest days, awards Perfect Day XP, and normalizes weekly streaks to days', () => {
+  const now = new Date();
+  const d0 = format(now, 'yyyy-MM-dd');
+  const d1 = format(subDays(now, 1), 'yyyy-MM-dd');
+  const d2 = format(subDays(now, 2), 'yyyy-MM-dd');
+  const d3 = format(subDays(now, 3), 'yyyy-MM-dd');
+
+  const dailyHabit = makeHabit({
+    id: 'h-gam-daily',
+    title: 'Walk',
+    frequency: 'daily',
+    created_at: d3,
+  });
+  const skippedHabit = makeHabit({
+    id: 'h-gam-skip',
+    title: 'Stretch',
+    frequency: 'daily',
+    created_at: d3,
+  });
+
+  // d3: both completed (Perfect Day: 15+15+50 = 80 XP, streak=1)
+  // d2: both skipped (rest day: 0 XP, missedCount stays 0, runningDailyStreak stays 1)
+  // d1: daily completed, skippedHabit skipped (Perfect Day on remaining due habit: 15+50 = 65 XP, streak=2)
+  // d0: daily completed, skippedHabit skipped (Perfect Day on remaining due habit: 15+50 = 65 XP, streak=3)
+  const logs = {
+    [`h-gam-daily_${d3}`]: {
+      id: 'g1',
+      habit_id: 'h-gam-daily',
+      date: d3,
+      completed: true,
+      value: 1,
+      created_at: d3,
+      updated_at: d3,
+    },
+    [`h-gam-skip_${d3}`]: {
+      id: 'g2',
+      habit_id: 'h-gam-skip',
+      date: d3,
+      completed: true,
+      value: 1,
+      created_at: d3,
+      updated_at: d3,
+    },
+    [`h-gam-daily_${d2}`]: {
+      id: 'g3',
+      habit_id: 'h-gam-daily',
+      date: d2,
+      completed: false,
+      value: 0,
+      status: 'skipped',
+      created_at: d2,
+      updated_at: d2,
+    },
+    [`h-gam-skip_${d2}`]: {
+      id: 'g4',
+      habit_id: 'h-gam-skip',
+      date: d2,
+      completed: false,
+      value: 0,
+      status: 'skipped',
+      created_at: d2,
+      updated_at: d2,
+    },
+    [`h-gam-daily_${d1}`]: {
+      id: 'g5',
+      habit_id: 'h-gam-daily',
+      date: d1,
+      completed: true,
+      value: 1,
+      created_at: d1,
+      updated_at: d1,
+    },
+    [`h-gam-skip_${d1}`]: {
+      id: 'g6',
+      habit_id: 'h-gam-skip',
+      date: d1,
+      completed: false,
+      value: 0,
+      status: 'skipped',
+      created_at: d1,
+      updated_at: d1,
+    },
+    [`h-gam-daily_${d0}`]: {
+      id: 'g7',
+      habit_id: 'h-gam-daily',
+      date: d0,
+      completed: true,
+      value: 1,
+      created_at: d0,
+      updated_at: d0,
+    },
+    [`h-gam-skip_${d0}`]: {
+      id: 'g8',
+      habit_id: 'h-gam-skip',
+      date: d0,
+      completed: false,
+      value: 0,
+      status: 'skipped',
+      created_at: d0,
+      updated_at: d0,
+    },
+  };
+
+  const profile = calculateGamificationProfile([dailyHabit, skippedHabit], logs, d0);
+  assert.equal(
+    profile.totalXp,
+    80 + 65 + 65,
+    'Perfect Day bonus must be awarded when remaining due habits finish and skipped rest day earns 0 XP'
+  );
+  assert.equal(
+    profile.stats.activeStreak,
+    3,
+    'Fully skipped past rest day must preserve runningDailyStreak'
+  );
+
+  // Verify weekly streak normalization in bestStreak / activeStreak and achievements
+  const weeklyHabit = makeHabit({
+    id: 'h-gam-weekly',
+    title: 'Lift',
+    frequency: 'weekly',
+    weekly_target: 1,
+    created_at: d3,
+  });
+  const precomputedStats = {
+    'h-gam-weekly': {
+      currentStreak: 2, // 2 weeks -> 14 days
+      longestStreak: 2, // 2 weeks -> 14 days
+      totalCompletions: 2,
+      completionRate30Days: 100,
+      isCompletedToday: false,
+      todayValue: 0,
+    },
+    'h-gam-daily': {
+      currentStreak: 5, // 5 days
+      longestStreak: 5, // 5 days
+      totalCompletions: 5,
+      completionRate30Days: 100,
+      isCompletedToday: true,
+      todayValue: 1,
+    },
+  };
+  const mixedProfile = calculateGamificationProfile(
+    [weeklyHabit, dailyHabit],
+    logs,
+    d0,
+    precomputedStats
+  );
+  assert.equal(
+    mixedProfile.stats.bestStreak,
+    14,
+    '2-week weekly streak must normalize to 14 days before Math.max'
+  );
+  assert.equal(
+    mixedProfile.stats.activeStreak,
+    14,
+    '2-week active weekly streak must normalize to 14 days'
+  );
+  const sevenDayAch = mixedProfile.achievements.find(
+    (a) => a.category === 'flame' && a.targetProgress === 7
+  );
+  assert.ok(
+    sevenDayAch && sevenDayAch.unlocked,
+    'Normalized 14-day weekly streak should unlock 7-day flame achievement'
+  );
+});
+
+test('HabitTrackerClient routes Today progress, reminder check, and pending filter through evaluateHabitDayState', () => {
+  const clientSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/HabitTrackerClient.tsx'),
+    'utf8'
+  );
+  const filtersSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/lib/utils/habit-filters.ts'),
+    'utf8'
+  );
+  assert.equal(clientSource.includes('evaluateHabitDayState'), true);
+  assert.equal(clientSource.includes('filterDailyHabits('), true);
+  assert.match(
+    filtersSource,
+    /statusFilter === 'pending'[\s\S]*?evaluateHabitDayState\(\s*habit,\s*selectedDate,\s*logs[\s\S]*?\) === 'pending'/
+  );
+});
+
+test('Habit Strength: grows smoothly over 30 completions, decays gradually on a single miss, and freezes on skipped days', () => {
+  const now = new Date('2026-12-20T12:00:00');
+  const created31DaysAgo = format(subDays(now, 31), 'yyyy-MM-dd');
+  const habit = makeHabit({ id: 'h-strength', title: 'Read 30m', created_at: created31DaysAgo });
+
+  // 30 consecutive completions (subDays 31..2)
+  const logs30 = {};
+  for (let i = 2; i <= 31; i++) {
+    const dStr = format(subDays(now, i), 'yyyy-MM-dd');
+    logs30[`h-strength_${dStr}`] = makeCompletedLog('h-strength', dStr);
+  }
+
+  // Evaluate right at the end of the 30-day streak (subDays 2)
+  const at30Day = subDays(now, 2);
+  const statsAt30 = calculateHabitStats(habit, logs30, at30Day);
+  assert.equal(statsAt30.currentStreak, 30);
+  assert.ok(
+    statsAt30.habitStrength >= 75 && statsAt30.habitStrength <= 85,
+    `Expected ~80% strength after 30 consecutive completions, got ${statsAt30.habitStrength}`
+  );
+
+  // One missed day (subDays 1 is unskipped miss), evaluated on `now` (today pending):
+  // currentStreak drops to 0, but habitStrength decays gradually instead of dropping to 0%
+  const statsAfterOneMiss = calculateHabitStats(habit, logs30, now);
+  assert.equal(statsAfterOneMiss.currentStreak, 0);
+  assert.ok(
+    statsAfterOneMiss.habitStrength > 65 &&
+      statsAfterOneMiss.habitStrength < statsAt30.habitStrength,
+    `Expected smooth decay from ${statsAt30.habitStrength}%, got ${statsAfterOneMiss.habitStrength}%`
+  );
+
+  // Marking the missed day (subDays 1) as skipped freezes habitStrength identical to the prior day
+  const yesterdayStr = format(subDays(now, 1), 'yyyy-MM-dd');
+  const logsWithSkip = {
+    ...logs30,
+    [`h-strength_${yesterdayStr}`]: {
+      id: 'log-skip-yday',
+      habit_id: 'h-strength',
+      date: yesterdayStr,
+      completed: false,
+      status: 'skipped',
+      value: 0,
+      created_at: yesterdayStr,
+      updated_at: yesterdayStr,
+    },
+  };
+  const statsWithSkip = calculateHabitStats(habit, logsWithSkip, now);
+  assert.equal(statsWithSkip.currentStreak, 30);
+  assert.equal(
+    statsWithSkip.habitStrength,
+    statsAt30.habitStrength,
+    'Skipping a due day must keep habitStrength identical to the prior day'
+  );
+});
+
+test('Habit Strength: weekly-quota habits grow on met weeks, decay smoothly on missed weeks, and freeze on skipped weeks', () => {
+  // 8 full weeks: Mon 2026-10-26 .. Sun 2026-12-20
+  const start = new Date('2026-10-26T12:00:00');
+  const habit = makeHabit({
+    id: 'h-weekly-str',
+    title: 'Workout',
+    frequency: 'weekly',
+    weekly_target: 3,
+    created_at: '2026-10-26',
+  });
+
+  const logs = {};
+  for (let w = 0; w < 8; w++) {
+    for (const dayOffset of [0, 2, 4]) {
+      const dStr = format(addDays(start, w * 7 + dayOffset), 'yyyy-MM-dd');
+      logs[`h-weekly-str_${dStr}`] = makeCompletedLog('h-weekly-str', dStr);
+    }
+  }
+
+  const endOfWeek8 = new Date('2026-12-20T12:00:00');
+  const stats8Weeks = calculateHabitStats(habit, logs, endOfWeek8);
+  assert.equal(stats8Weeks.currentStreak, 8);
+  assert.ok(
+    stats8Weeks.habitStrength >= 70 && stats8Weeks.habitStrength <= 80,
+    `Expected ~75% weekly strength after 8 met weeks, got ${stats8Weeks.habitStrength}`
+  );
+
+  // Miss week 9 entirely -> evaluated Monday of week 10 (2026-12-28)
+  const mondayWeek10 = new Date('2026-12-28T12:00:00');
+  const statsAfterMissedWeek = calculateHabitStats(habit, logs, mondayWeek10);
+  assert.equal(statsAfterMissedWeek.currentStreak, 0);
+  assert.ok(
+    statsAfterMissedWeek.habitStrength >= 55 &&
+      statsAfterMissedWeek.habitStrength < stats8Weeks.habitStrength,
+    `Expected gradual decay after 1 missed week, got ${statsAfterMissedWeek.habitStrength}`
+  );
+
+  // Skip all 7 days of week 9 (2026-12-21..2026-12-27) -> strength stays identical to week 8
+  const logsSkippedWeek9 = { ...logs };
+  for (let d = 21; d <= 27; d++) {
+    const dStr = `2026-12-${d}`;
+    logsSkippedWeek9[`h-weekly-str_${dStr}`] = {
+      id: `skip-${dStr}`,
+      habit_id: 'h-weekly-str',
+      date: dStr,
+      completed: false,
+      status: 'skipped',
+      value: 0,
+      created_at: dStr,
+      updated_at: dStr,
+    };
+  }
+  const statsSkippedWeek9 = calculateHabitStats(habit, logsSkippedWeek9, mondayWeek10);
+  assert.equal(statsSkippedWeek9.currentStreak, 8);
+  assert.equal(statsSkippedWeek9.habitStrength, stats8Weeks.habitStrength);
+});
+
+test('Detail Analytics: calculateHabitDetailAnalytics and buildHabitMonthCalendar compute weekday rates, numeric summary, and calendar states', () => {
+  const now = new Date('2026-12-10T12:00:00'); // Thursday
+  const habit = makeHabit({
+    id: 'h-read-num',
+    title: 'Read 30 minutes',
+    type: 'number',
+    target_value: 30,
+    target_unit: 'min',
+    frequency: 'daily',
+    created_at: '2026-12-01',
+  });
+
+  const logs = {};
+  // Dec 1, 2, 3, 5, 6, 8, 9, 10 completed with 30 min; Dec 4 missed (0); Dec 7 skipped
+  for (const day of [1, 2, 3, 5, 6, 8, 9, 10]) {
+    const dStr = `2026-12-${String(day).padStart(2, '0')}`;
+    logs[`h-read-num_${dStr}`] = {
+      id: `l-${dStr}`,
+      habit_id: 'h-read-num',
+      date: dStr,
+      completed: true,
+      value: 30,
+      created_at: dStr,
+      updated_at: dStr,
+    };
+  }
+  logs['h-read-num_2026-12-07'] = {
+    id: 'l-2026-12-07',
+    habit_id: 'h-read-num',
+    date: '2026-12-07',
+    completed: false,
+    status: 'skipped',
+    value: 0,
+    created_at: '2026-12-07',
+    updated_at: '2026-12-07',
+  };
+
+  const detail = calculateHabitDetailAnalytics(habit, logs, now);
+  assert.equal(detail.completedIn30Days, 8);
+  assert.equal(detail.dueIn30Days, 9); // 10 days minus 1 skipped day
+  assert.equal(detail.weekdayRates90Days.length, 7);
+  const thu = detail.weekdayRates90Days[4];
+  assert.equal(thu.day, 'Thu');
+  assert.equal(thu.isToday, true);
+  assert.equal(thu.rate, 100);
+
+  assert.ok(detail.numericSummary);
+  assert.equal(detail.numericSummary.totalLogged, 240);
+  assert.equal(detail.numericSummary.unit, 'min');
+  assert.equal(detail.numericSummary.dailyAverage, 26.7); // 240 / 9 active non-skipped due days
+  assert.equal(detail.numericSummary.trend30Days.length, 30);
+  assert.equal(detail.numericSummary.trend30Days[29].date, '2026-12-10');
+  assert.equal(detail.numericSummary.trend30Days[29].value, 30);
+
+  const cal = buildHabitMonthCalendar(habit, logs, 2026, 11, now); // December 2026
+  assert.equal(cal.monthLabel, 'December 2026');
+  assert.equal(cal.leadingEmptyCells, 2); // Dec 1, 2026 is Tuesday
+  assert.equal(cal.days.length, 31);
+  assert.equal(cal.canGoNext, false);
+  assert.equal(cal.days[0].status, 'completed'); // Dec 1
+  assert.equal(cal.days[3].status, 'missed'); // Dec 4
+  assert.equal(cal.days[6].status, 'skipped'); // Dec 7
+  assert.equal(cal.days[9].status, 'completed'); // Dec 10
+  assert.equal(cal.days[9].isToday, true);
+  assert.equal(cal.days[10].status, 'future'); // Dec 11
+
+  const prevCal = buildHabitMonthCalendar(habit, logs, 2026, 10, now); // November 2026
+  assert.equal(prevCal.canGoNext, true);
+  assert.equal(prevCal.days[29].status, 'before_creation');
+});
+
 function referenceCalculateGamificationProfile(habits, logs, referenceDateStr, precomputedStats) {
   const activeHabits = habits.filter((h) => !h.archived);
   const statsList = habits.map((h) => ({
@@ -833,8 +1395,14 @@ function referenceCalculateGamificationProfile(habits, logs, referenceDateStr, p
     stats: precomputedStats?.[h.id] || calculateHabitStats(h, logs),
   }));
   const activeStatsList = statsList.filter((s) => !s.habit.archived);
-  const bestStreak = Math.max(0, ...statsList.map((s) => s.stats.longestStreak));
-  const activeStreak = Math.max(0, ...activeStatsList.map((s) => s.stats.currentStreak));
+  const bestStreak = Math.max(
+    0,
+    ...statsList.map((s) => normalizeStreakToDays(s.habit, s.stats.longestStreak))
+  );
+  const activeStreak = Math.max(
+    0,
+    ...activeStatsList.map((s) => normalizeStreakToDays(s.habit, s.stats.currentStreak))
+  );
   const totalCompletions = Object.values(logs).filter((l) => l.completed).length;
   const avg30DayRate =
     activeStatsList.length > 0
@@ -844,7 +1412,10 @@ function referenceCalculateGamificationProfile(habits, logs, referenceDateStr, p
         )
       : 0;
   const dontStats = statsList.filter((s) => s.habit.nature === 'dont');
-  const bestCleanStreak = Math.max(0, ...dontStats.map((s) => s.stats.longestStreak));
+  const bestCleanStreak = Math.max(
+    0,
+    ...dontStats.map((s) => normalizeStreakToDays(s.habit, s.stats.longestStreak))
+  );
   const categoriesSet = new Set();
   activeHabits.forEach((h) => categoriesSet.add(h.category));
   const distinctCategories = categoriesSet.size;
@@ -886,18 +1457,21 @@ function referenceCalculateGamificationProfile(habits, logs, referenceDateStr, p
     const dayOfWeek = currentDay.getDay();
     const isToday = dStr === todayStr;
 
-    const dueToday = habits.filter((h) =>
-      isHabitDueOnDate(h, dStr, createdMap.get(h.id), dayOfWeek)
-    );
+    const dueToday = [];
+    for (const h of habits) {
+      const state = evaluateHabitDayState(h, dStr, logs, todayStr, createdMap.get(h.id), dayOfWeek);
+      if (state === 'completed' || state === 'pending') {
+        dueToday.push({ habit: h, state });
+      }
+    }
     if (dueToday.length === 0) continue;
 
     let dayCompletedCount = 0;
     let dayXp = 0;
     const dayMultiplier = Math.min(2.0, 1.0 + Math.floor(runningDailyStreak / 7) * 0.1);
 
-    dueToday.forEach((h) => {
-      const isSuccess = isDaySuccessful(h, dStr, logs, todayStr, createdMap.get(h.id));
-      if (isSuccess) {
+    dueToday.forEach(({ habit: h, state }) => {
+      if (state === 'completed') {
         dayCompletedCount++;
         if (h.nature === 'dont') {
           dayXp += 20 * dayMultiplier;
