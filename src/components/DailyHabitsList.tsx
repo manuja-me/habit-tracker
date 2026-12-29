@@ -701,11 +701,7 @@ export function DailyHabitsList({
   );
 
   return (
-    <div
-      ref={listContainerRef}
-      tabIndex={-1}
-      className="xl:col-span-7 space-y-5 focus:outline-none"
-    >
+    <div ref={listContainerRef} tabIndex={-1} className="space-y-5 focus:outline-none">
       <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
         {activeAnnouncement}
       </div>

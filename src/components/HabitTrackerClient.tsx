@@ -50,6 +50,7 @@ import { TodayHeader } from './TodayHeader';
 import { ViewTabs, ActiveTab } from './ViewTabs';
 import { resolveActiveTabForViewport } from '../lib/utils/viewTabs';
 import { DailyHabitsList, type ReorderAnnouncement } from './DailyHabitsList';
+import { AbsenceCatchUpBanner } from './AbsenceCatchUpBanner';
 import type { HabitFormData } from './HabitModal';
 import type { SettingsTab } from './SettingsModal';
 import { LoadingScreen } from './LoadingScreen';
@@ -64,13 +65,15 @@ import {
   type UndoToastEntry,
 } from '../lib/utils/undo';
 import {
+  acknowledgeAbsence,
   checkInactivity,
+  getLastVisitKey,
   recordCurrentVisit,
   recordLocalVisit,
   AbsenceDetectionResult,
-  LAST_VISIT_STORAGE_KEY,
   LAST_ACKNOWLEDGED_ABSENCE_KEY,
 } from '../lib/utils/presence';
+import { shouldShowAbsenceBanner } from '../lib/utils/absenceCatchUp';
 
 function ViewLoadingFallback({ label, compact = false }: { label: string; compact?: boolean }) {
   return (
@@ -328,8 +331,11 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
         if (simulatedHours) {
           const hours = parseInt(simulatedHours, 10) || 24;
           const fakePast = new Date(Date.now() - hours * 3600 * 1000).toISOString();
-          localStorage.setItem(LAST_VISIT_STORAGE_KEY, fakePast);
-          localStorage.removeItem(LAST_ACKNOWLEDGED_ABSENCE_KEY);
+          const ackKey = currentUser?.id
+            ? `${LAST_ACKNOWLEDGED_ABSENCE_KEY}_${currentUser.id}`
+            : LAST_ACKNOWLEDGED_ABSENCE_KEY;
+          localStorage.setItem(getLastVisitKey(currentUser?.id), fakePast);
+          localStorage.removeItem(ackKey);
         }
 
         const result = checkInactivity(
@@ -340,7 +346,6 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
         if (result.wasAway && (result.missedDates.length > 0 || result.hoursAway >= 24)) {
           setReturnToSettingsTab(null);
           setAbsenceInfo(result);
-          setIsAbsenceModalOpen(true);
         } else {
           recordLocalVisit(currentUser?.id);
         }
@@ -364,6 +369,13 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     setAbsenceInfo(result);
     setIsAbsenceModalOpen(true);
   };
+
+  const handleDismissAbsenceBanner = useCallback(() => {
+    if (currentUser?.id) {
+      acknowledgeAbsence(currentUser.id);
+    }
+    setAbsenceInfo(null);
+  }, [currentUser]);
 
   // Periodic heartbeat & unload listener to keep visit timestamp updated
   useEffect(() => {
@@ -625,6 +637,11 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     [returnToSettingsTab]
   );
 
+  const handleCloseAbsenceModal = useCallback(() => {
+    setAbsenceInfo(null);
+    closeSubModal(setIsAbsenceModalOpen);
+  }, [closeSubModal]);
+
   const handleOpenImportModalInline = useCallback(() => {
     setReturnToSettingsTab(null);
     setIsImportModalOpen(true);
@@ -829,36 +846,45 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
               />
 
               <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 xl:gap-8 items-start">
-                {/* Left Column: Habits Section with Drag & Drop */}
-                <DailyHabitsList
-                  habits={habits}
-                  displayedDailyHabits={displayedDailyHabits}
-                  doHabits={doHabits}
-                  dontHabits={dontHabits}
-                  statusFilter={statusFilter}
-                  categoryFilter={categoryFilter}
-                  onSelectStatusFilter={setStatusFilter}
-                  onSelectCategoryFilter={setCategoryFilter}
-                  onResetFilters={handleResetFilters}
-                  logs={logs}
-                  statsMap={statsMap}
-                  selectedDate={selectedDate}
-                  safeFocusedIndex={safeFocusedIndex}
-                  focusRequestId={focusRequestId}
-                  reorderAnnouncement={reorderAnnouncement}
-                  onFocusIndex={setFocusedIndex}
-                  onToggleHabit={handleToggleHabitWithUndo}
-                  onInspectHabit={handleInspectHabit}
-                  onEditHabit={handleEditHabit}
-                  onArchiveHabit={handleArchiveHabitWithUndo}
-                  onRestoreHabit={restoreHabit}
-                  onDeleteHabit={deleteHabit}
-                  onReorderHabits={reorderHabits}
-                  onOpenAddModal={handleOpenAddModal}
-                  archivedHabits={archivedHabits}
-                  onOpenImportModal={handleOpenImportModalInline}
-                  onQuickAddHabit={handleSaveHabit}
-                />
+                {/* Left Column: Inline Absence Banner & Habits Section with Drag & Drop */}
+                <div className="xl:col-span-7 space-y-5">
+                  {shouldShowAbsenceBanner(absenceInfo) && absenceInfo && (
+                    <AbsenceCatchUpBanner
+                      absence={absenceInfo}
+                      onReview={() => setIsAbsenceModalOpen(true)}
+                      onDismiss={handleDismissAbsenceBanner}
+                    />
+                  )}
+                  <DailyHabitsList
+                    habits={habits}
+                    displayedDailyHabits={displayedDailyHabits}
+                    doHabits={doHabits}
+                    dontHabits={dontHabits}
+                    statusFilter={statusFilter}
+                    categoryFilter={categoryFilter}
+                    onSelectStatusFilter={setStatusFilter}
+                    onSelectCategoryFilter={setCategoryFilter}
+                    onResetFilters={handleResetFilters}
+                    logs={logs}
+                    statsMap={statsMap}
+                    selectedDate={selectedDate}
+                    safeFocusedIndex={safeFocusedIndex}
+                    focusRequestId={focusRequestId}
+                    reorderAnnouncement={reorderAnnouncement}
+                    onFocusIndex={setFocusedIndex}
+                    onToggleHabit={handleToggleHabitWithUndo}
+                    onInspectHabit={handleInspectHabit}
+                    onEditHabit={handleEditHabit}
+                    onArchiveHabit={handleArchiveHabitWithUndo}
+                    onRestoreHabit={restoreHabit}
+                    onDeleteHabit={deleteHabit}
+                    onReorderHabits={reorderHabits}
+                    onOpenAddModal={handleOpenAddModal}
+                    archivedHabits={archivedHabits}
+                    onOpenImportModal={handleOpenImportModalInline}
+                    onQuickAddHabit={handleSaveHabit}
+                  />
+                </div>
 
                 {/* Right Column: Desktop Daily Planner Sidebar separated by hairline */}
                 <aside
@@ -1100,7 +1126,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
         title="Catch-up dialog couldn't open"
         description="Something interrupted the absence catch-up dialog. Try again or close to continue."
         returnLabel="Close"
-        onReturn={() => closeSubModal(setIsAbsenceModalOpen)}
+        onReturn={handleCloseAbsenceModal}
       >
         {isAbsenceModalOpen && absenceInfo && currentUser?.id && (
           <AbsenceCatchUpModal
@@ -1109,7 +1135,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
             absence={absenceInfo}
             habits={habits}
             logs={logs}
-            onClose={() => closeSubModal(setIsAbsenceModalOpen)}
+            onClose={handleCloseAbsenceModal}
             onSaveLogs={handleSaveAbsenceLogs}
           />
         )}
