@@ -26,6 +26,8 @@ import {
 } from 'lucide-react';
 import { GithubIcon } from './ui/GithubIcon';
 import { ModalShell } from './ui/ModalShell';
+import { InlineConfirm } from './ui/InlineConfirm';
+import { Switch } from './ui/Switch';
 import { useHabitStore } from '../lib/store';
 import { AccentId, Theme, useTheme } from '../lib/theme';
 import { formatLastVisitReadable, getLastVisitKey } from '../lib/utils/presence';
@@ -106,6 +108,9 @@ function SettingsModalDialog({
   } = useHabitStore();
   const { theme, setTheme, accent, setAccent } = useTheme();
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const archivedHeadingRef = useRef<HTMLHeadingElement>(null);
+  const archivedDeleteTriggerRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const archivedRestoreButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const [justSynced, setJustSynced] = useState(false);
   const showSynced = justSynced && !syncError;
   const syncTimerRef = useRef<number | null>(null);
@@ -562,33 +567,12 @@ function SettingsModalDialog({
                         : 'Single-key shortcuts are turned off. Esc still closes dialogs.'}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={enableSingleKeyShortcuts}
+                  <Switch
+                    checked={enableSingleKeyShortcuts}
+                    onCheckedChange={onToggleSingleKeyShortcuts}
                     aria-labelledby="settings-single-key-shortcuts-label"
                     aria-describedby="settings-single-key-shortcuts-desc"
-                    onClick={() => onToggleSingleKeyShortcuts(!enableSingleKeyShortcuts)}
-                    className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-end gap-2 rounded-[8px] px-1.5 transition-colors hover:bg-subtle"
-                  >
-                    <span className="text-xs font-medium text-sub">
-                      {enableSingleKeyShortcuts ? 'On' : 'Off'}
-                    </span>
-                    <span
-                      aria-hidden="true"
-                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
-                        enableSingleKeyShortcuts
-                          ? 'border-accent bg-accent'
-                          : 'border-strong bg-subtle'
-                      }`}
-                    >
-                      <span
-                        className={`inline-block h-4 w-4 rounded-full bg-[var(--bg-card)] shadow-sm transition-transform ${
-                          enableSingleKeyShortcuts ? 'translate-x-5' : 'translate-x-1'
-                        }`}
-                      />
-                    </span>
-                  </button>
+                  />
                 </div>
               ) : null}
 
@@ -655,7 +639,13 @@ function SettingsModalDialog({
         {/* Archived habits */}
         <section className="space-y-2 border-t border-subtle pt-5">
           <div className="flex items-baseline justify-between gap-2">
-            <h3 className="text-xs font-medium text-sub">Archived habits</h3>
+            <h3
+              ref={archivedHeadingRef}
+              tabIndex={-1}
+              className="text-xs font-medium text-sub focus:outline-none"
+            >
+              Archived habits
+            </h3>
             {archivedHabits.length > 0 ? (
               <span className="font-mono text-xs tabular-nums text-muted">
                 {archivedHabits.length}
@@ -679,9 +669,11 @@ function SettingsModalDialog({
               role="list"
               className="divide-y divide-[var(--border-subtle)] rounded-[8px] border border-subtle bg-main/60"
             >
-              {archivedHabits.map((habit) => {
+              {archivedHabits.map((habit, index) => {
                 const isConfirming = confirmDeleteId === habit.id;
                 const natureLabel = habit.nature === 'dont' ? 'Quit' : 'Build';
+                const nextHabitId = archivedHabits[index + 1]?.id;
+                const prevHabitId = archivedHabits[index - 1]?.id;
                 return (
                   <div
                     key={habit.id}
@@ -696,29 +688,40 @@ function SettingsModalDialog({
                     </div>
 
                     {isConfirming ? (
-                      <div className="flex items-center gap-1.5 rounded-[8px] border border-[var(--destructive)]/40 bg-destructive-soft px-2 py-1">
-                        <span className="text-xs font-medium text-destructive">Delete?</span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            void deleteHabit(habit.id);
-                            setConfirmDeleteId(null);
-                          }}
-                          className="min-h-[32px] rounded-[6px] bg-destructive px-2 text-xs font-medium text-[var(--destructive-fg)] transition-opacity hover:opacity-90"
-                        >
-                          Delete
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(null)}
-                          className="min-h-[32px] rounded-[6px] px-2 text-xs font-medium text-sub transition-colors hover:bg-subtle hover:text-main"
-                        >
-                          Cancel
-                        </button>
-                      </div>
+                      <InlineConfirm
+                        prompt="Delete?"
+                        confirmLabel="Delete"
+                        cancelLabel="Cancel"
+                        confirmAriaLabel={`Confirm delete ${habit.title}`}
+                        cancelAriaLabel={`Cancel deleting ${habit.title}`}
+                        onConfirm={() => {
+                          void deleteHabit(habit.id);
+                          setConfirmDeleteId(null);
+                        }}
+                        onCancel={() => setConfirmDeleteId(null)}
+                        returnFocusTo={() => archivedDeleteTriggerRefs.current.get(habit.id)}
+                        afterConfirmFocus={[
+                          () =>
+                            nextHabitId
+                              ? (archivedRestoreButtonRefs.current.get(nextHabitId) ?? null)
+                              : null,
+                          () =>
+                            prevHabitId
+                              ? (archivedRestoreButtonRefs.current.get(prevHabitId) ?? null)
+                              : null,
+                          archivedHeadingRef,
+                        ]}
+                      />
                     ) : (
                       <div className="flex items-center gap-1.5 shrink-0">
                         <button
+                          ref={(el) => {
+                            if (el) {
+                              archivedRestoreButtonRefs.current.set(habit.id, el);
+                            } else {
+                              archivedRestoreButtonRefs.current.delete(habit.id);
+                            }
+                          }}
                           type="button"
                           onClick={() => void restoreHabit(habit.id)}
                           aria-label={`Restore ${habit.title}`}
@@ -728,6 +731,13 @@ function SettingsModalDialog({
                           <span>Restore</span>
                         </button>
                         <button
+                          ref={(el) => {
+                            if (el) {
+                              archivedDeleteTriggerRefs.current.set(habit.id, el);
+                            } else {
+                              archivedDeleteTriggerRefs.current.delete(habit.id);
+                            }
+                          }}
                           type="button"
                           onClick={() => setConfirmDeleteId(habit.id)}
                           aria-label={`Delete ${habit.title}`}
