@@ -28,6 +28,7 @@ import {
 import { PrestigeTier } from '../lib/utils/gamification';
 import { useTheme } from '../lib/theme';
 import { useIsHydrated } from '../lib/hooks/useIsHydrated';
+import { useLiveAnnouncer } from './ui/LiveAnnouncer';
 
 export interface HeaderUser {
   displayName: string;
@@ -67,6 +68,7 @@ export function Header({
       shallowEqual
     );
   const { theme, toggleTheme } = useTheme();
+  const { announcePolite } = useLiveAnnouncer();
   const isHydrated = useIsHydrated();
   const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
   const [isSyncPopoverOpen, setIsSyncPopoverOpen] = useState(false);
@@ -77,6 +79,7 @@ export function Header({
   const settingsButtonRef = useRef<HTMLButtonElement>(null);
   const wasFocusInSyncContainerRef = useRef(false);
   const prevHadSyncErrorRef = useRef(Boolean(syncError));
+  const prevIsSyncingRef = useRef(isSyncing);
   const syncPopoverId = useId();
   const syncHeadingId = `${syncPopoverId}-title`;
 
@@ -88,6 +91,21 @@ export function Header({
   }
 
   const showSyncPopover = hasSyncAlert && isSyncPopoverOpen;
+
+  useEffect(() => {
+    const wasSyncing = prevIsSyncingRef.current;
+    prevIsSyncingRef.current = isSyncing;
+    if (
+      wasSyncing &&
+      !isSyncing &&
+      isOnline &&
+      !syncError &&
+      pendingWriteCount === 0 &&
+      quarantinedWrites.length === 0
+    ) {
+      announcePolite('Synced.');
+    }
+  }, [isSyncing, isOnline, syncError, pendingWriteCount, quarantinedWrites.length, announcePolite]);
 
   useEffect(() => {
     const hasError = Boolean(syncError);

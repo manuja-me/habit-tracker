@@ -57,6 +57,8 @@ export interface SettingsModalProps {
   onToggleSingleKeyShortcuts?: (enabled: boolean) => void;
   enableMilestoneNotifications?: boolean;
   onToggleMilestoneNotifications?: (enabled: boolean) => void;
+  autoDismissMilestoneToast?: boolean;
+  onToggleMilestoneAutoDismiss?: (enabled: boolean) => void;
   onOpenShareModal?: () => void;
   onOpenNotificationModal?: () => void;
   onOpenImportModal?: () => void;
@@ -106,6 +108,8 @@ function SettingsModalDialog({
   onToggleSingleKeyShortcuts,
   enableMilestoneNotifications = true,
   onToggleMilestoneNotifications,
+  autoDismissMilestoneToast = true,
+  onToggleMilestoneAutoDismiss,
   onOpenShareModal,
   onOpenNotificationModal,
   onOpenImportModal,
@@ -692,7 +696,7 @@ function SettingsModalDialog({
                   {pauseMsg ? (
                     <p
                       role={pauseMsg.type === 'err' ? 'alert' : 'status'}
-                      aria-live="polite"
+                      aria-live={pauseMsg.type === 'err' ? undefined : 'polite'}
                       className={`text-xs font-medium ${
                         pauseMsg.type === 'ok' ? 'text-positive' : 'text-destructive'
                       }`}
@@ -829,6 +833,34 @@ function SettingsModalDialog({
               </div>
             ) : null}
 
+            {/* Auto-dismiss milestone notices */}
+            {onToggleMilestoneAutoDismiss ? (
+              <div className="flex items-center justify-between gap-4 py-4">
+                <div className="min-w-0 flex-1">
+                  <div
+                    id="settings-milestone-auto-dismiss-label"
+                    className="text-sm font-medium text-main"
+                  >
+                    Auto-dismiss milestone notices
+                  </div>
+                  <div
+                    id="settings-milestone-auto-dismiss-desc"
+                    className="mt-0.5 text-xs text-sub"
+                  >
+                    {autoDismissMilestoneToast
+                      ? 'Dismiss milestone notices automatically unless hovered or focused.'
+                      : 'Keep milestone notices visible until you dismiss them manually.'}
+                  </div>
+                </div>
+                <Switch
+                  checked={autoDismissMilestoneToast}
+                  onCheckedChange={onToggleMilestoneAutoDismiss}
+                  aria-labelledby="settings-milestone-auto-dismiss-label"
+                  aria-describedby="settings-milestone-auto-dismiss-desc"
+                />
+              </div>
+            ) : null}
+
             {/* Single-key shortcuts */}
             {onToggleSingleKeyShortcuts ? (
               <div className="flex items-center justify-between gap-4 py-4">
@@ -938,7 +970,7 @@ function SettingsModalDialog({
               {backupMsg ? (
                 <p
                   role={backupMsg.type === 'err' ? 'alert' : 'status'}
-                  aria-live="polite"
+                  aria-live={backupMsg.type === 'err' ? undefined : 'polite'}
                   className={`text-xs font-medium ${
                     backupMsg.type === 'ok' ? 'text-positive' : 'text-destructive'
                   }`}
@@ -1161,7 +1193,7 @@ function SettingsModalDialog({
               {profileMsg ? (
                 <p
                   role={profileMsg.type === 'err' ? 'alert' : 'status'}
-                  aria-live="polite"
+                  aria-live={profileMsg.type === 'err' ? undefined : 'polite'}
                   className={`text-xs font-medium ${
                     profileMsg.type === 'ok' ? 'text-positive' : 'text-destructive'
                   }`}
@@ -1245,7 +1277,7 @@ function SettingsModalDialog({
                   {passwordMsg ? (
                     <p
                       role={passwordMsg.type === 'err' ? 'alert' : 'status'}
-                      aria-live="polite"
+                      aria-live={passwordMsg.type === 'err' ? undefined : 'polite'}
                       className={`text-xs font-medium ${
                         passwordMsg.type === 'ok' ? 'text-positive' : 'text-destructive'
                       }`}

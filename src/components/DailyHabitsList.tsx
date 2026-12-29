@@ -41,6 +41,7 @@ import { MinimalHabitItem } from './MinimalHabitItem';
 import { VacationModeBanner } from './VacationModeBanner';
 import type { HabitFormData } from './HabitModal';
 import type { FocusTarget } from './ui/focusManagement';
+import { useLiveAnnouncer } from './ui/LiveAnnouncer';
 
 export const STARTER_HABITS: readonly HabitFormData[] = [
   {
@@ -239,6 +240,7 @@ export function DailyHabitsList({
   onToggleTimerPopover,
   onCloseTimerPopover,
 }: DailyHabitsListProps) {
+  const { announcePolite } = useLiveAnnouncer();
   const dragSessionRef = useRef<DragSession | null>(null);
   const suppressNextMenuOpenRef = useRef(false);
   const [dragState, setDragState] = useState<DragState | null>(null);
@@ -248,6 +250,7 @@ export function DailyHabitsList({
   const emptyStateActionRef = useRef<HTMLButtonElement>(null);
   const displayedHabitsRef = useRef<Habit[]>(displayedDailyHabits);
   const lastHandledFocusRequestIdRef = useRef<number>(0);
+  const prevFilterKeyRef = useRef<string>(`${statusFilter}:${categoryFilter}`);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [isShowingArchived, setIsShowingArchived] = useState(false);
   const [isCategoryMenuOpen, setIsCategoryMenuOpen] = useState(false);
@@ -752,6 +755,36 @@ export function DailyHabitsList({
     }
     onOpenAddModal('do');
   };
+
+  useEffect(() => {
+    const nextFilterKey = `${statusFilter}:${categoryFilter}`;
+    if (prevFilterKeyRef.current === nextFilterKey) return;
+    prevFilterKeyRef.current = nextFilterKey;
+
+    const categoryLower = activeCategoryLabel ? activeCategoryLabel.toLowerCase() : null;
+    const filterLabel =
+      statusFilter === 'all'
+        ? categoryLower
+          ? `${categoryLower} habits`
+          : 'all habits'
+        : categoryLower
+          ? `${statusFilter} ${categoryLower} habits`
+          : `${statusFilter} habits`;
+
+    const count = displayedDailyHabits.length;
+    if (count === 0) {
+      announcePolite(`Showing 0 habits for ${filterLabel}. ${emptyStateData.title}.`);
+    } else {
+      announcePolite(`Showing ${count} ${count === 1 ? 'habit' : 'habits'} for ${filterLabel}.`);
+    }
+  }, [
+    statusFilter,
+    categoryFilter,
+    activeCategoryLabel,
+    displayedDailyHabits.length,
+    emptyStateData.title,
+    announcePolite,
+  ]);
 
   const renderHabitRows = (sectionHabits: Habit[], section?: HabitSection) => (
     <div

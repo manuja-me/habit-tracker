@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -13,6 +13,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { ModalShell } from './ui/ModalShell';
+import { useLiveAnnouncer } from './ui/LiveAnnouncer';
 import { useHabitStore } from '../lib/store';
 import { bulkImportDataAction, exportFullHistoryAction } from '../lib/server/actions';
 import type { Habit, HabitLog } from '../lib/types';
@@ -145,6 +146,7 @@ export function ImportDataModal(props: ImportDataModalProps) {
 function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
   const { allHabits, logs, currentUser, isCloudReady, syncWithCloud, applyImportedData } =
     useHabitStore();
+  const { announcePolite } = useLiveAnnouncer();
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -170,6 +172,20 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
 
   // Final result
   const [outcome, setOutcome] = useState<ImportOutcome | null>(null);
+
+  useEffect(() => {
+    if (
+      step !== 'done' ||
+      !outcome ||
+      outcome.status !== 'completed' ||
+      outcome.batchErrors.length > 0
+    ) {
+      return;
+    }
+    announcePolite(
+      `Import complete. ${outcome.habitsCreated} ${outcome.habitsCreated === 1 ? 'habit' : 'habits'} created, ${outcome.habitsUpdated} updated, ${outcome.logsImported} ${outcome.logsImported === 1 ? 'log' : 'logs'} imported, ${outcome.logsSkipped} skipped.`
+    );
+  }, [step, outcome, announcePolite]);
 
   const resetAll = () => {
     setStep('upload');

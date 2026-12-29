@@ -27,6 +27,7 @@ export function useAppShortcuts({
   isDesktopViewport = false,
   onFocusPlannerSidebar,
   onUndo,
+  onAnnounce,
 }: UseAppShortcutsOptions) {
   useEffect(() => {
     if (!isUnlocked) return;
@@ -51,6 +52,7 @@ export function useAppShortcuts({
         isDesktopViewport,
         onFocusPlannerSidebar,
         onUndo,
+        onAnnounce,
         hasAriaModal: () => Boolean(document.querySelector('[aria-modal="true"]')),
       });
     };
@@ -77,5 +79,6 @@ export function useAppShortcuts({
     isDesktopViewport,
     onFocusPlannerSidebar,
     onUndo,
+    onAnnounce,
   ]);
 }

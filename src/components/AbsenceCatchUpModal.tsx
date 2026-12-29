@@ -19,6 +19,7 @@ import {
 import { getHabitIcon } from '../lib/utils/icons';
 import { ModalShell } from './ui/ModalShell';
 import { CycleStateButton } from './ui/CycleStateButton';
+import { useLiveAnnouncer } from './ui/LiveAnnouncer';
 
 interface AbsenceCatchUpModalProps {
   isOpen: boolean;
@@ -67,9 +68,9 @@ function AbsenceCatchUpModalDialog({
   onClose,
   onSaveLogs,
 }: AbsenceCatchUpModalProps) {
+  const { announcePolite } = useLiveAnnouncer();
   // Store pending status changes keyed by `${habitId}_${dateStr}` matching the log map.
   const [pendingStatuses, setPendingStatuses] = useState<Record<string, HabitLogStatus>>({});
-  const [liveAnnouncement, setLiveAnnouncement] = useState('');
 
   const todayStr = getTodayDateString();
   const dontHabits = habits.filter((h) => h.nature === 'dont' && !h.archived);
@@ -124,7 +125,7 @@ function AbsenceCatchUpModalDialog({
       }
       return next;
     });
-    setLiveAnnouncement(
+    announcePolite(
       `Marked ${count} unlogged build habit ${count === 1 ? 'date' : 'dates'} as rest ${count === 1 ? 'day' : 'days'}.`
     );
   };
@@ -193,9 +194,7 @@ function AbsenceCatchUpModalDialog({
       }
     >
       <div className="space-y-6">
-        <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
-          {liveAnnouncement}
-        </div>
+        <div role="status" aria-live="polite" aria-atomic="true" className="sr-only" />
         {!hasContent ? (
           <p className="text-sm text-sub">
             No missed days need review. Continue whenever you are ready.
@@ -276,7 +275,7 @@ function AbsenceCatchUpModalDialog({
                             nextActionLabel={nextActionLabel}
                             nextStateLabel={nextStateLabel}
                             onCycle={() => handleCycleDont(habit, dStr)}
-                            onAnnounce={setLiveAnnouncement}
+                            onAnnounce={announcePolite}
                             className={`flex min-h-[44px] flex-col items-start justify-center rounded-[8px] border px-3 py-2 text-left transition-colors ${
                               isSkipped
                                 ? 'border-dashed border-strong bg-subtle/60 hover:border-strong'
@@ -407,7 +406,7 @@ function AbsenceCatchUpModalDialog({
                             nextActionLabel={nextActionLabel}
                             nextStateLabel={nextStateLabel}
                             onCycle={() => handleCycleDo(habit, dStr)}
-                            onAnnounce={setLiveAnnouncement}
+                            onAnnounce={announcePolite}
                             className={`flex min-h-[44px] flex-col items-start justify-center rounded-[8px] border px-3 py-2 text-left transition-colors ${
                               isSkipped
                                 ? 'border-dashed border-strong bg-subtle/60 hover:border-strong'

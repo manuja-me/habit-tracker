@@ -55,10 +55,13 @@ import {
 } from '../lib/utils/shortcuts';
 import { getHabitSection, moveHabitByStepInSection } from '../lib/utils/habit-reorder';
 import {
+  readMilestoneAutoDismissEnabled,
   readMilestoneNotificationsEnabled,
+  writeMilestoneAutoDismissEnabled,
   writeMilestoneNotificationsEnabled,
 } from '../lib/utils/milestone-feedback';
 import { useGamificationFeedback } from '../lib/hooks/useGamificationFeedback';
+import { useLiveAnnouncer } from './ui/LiveAnnouncer';
 import { useHabitSessionTimer } from '../lib/hooks/useHabitSessionTimer';
 
 import { Header } from './Header';
@@ -203,6 +206,7 @@ const hydratedPayloads = new WeakSet<HabitTrackerInitialData>();
 
 export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerInitialData }) {
   const router = useRouter();
+  const { announcePolite } = useLiveAnnouncer();
 
   // Synchronously seed the client store before first client render without touching localStorage
   if (typeof window !== 'undefined' && !hydratedPayloads.has(initialData)) {
@@ -290,6 +294,11 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
   const [enableMilestoneNotifications, setEnableMilestoneNotifications] = useState<boolean>(() =>
     readMilestoneNotificationsEnabled()
   );
+  const [autoDismissMilestoneToast, setAutoDismissMilestoneToast] = useState<boolean>(() =>
+    readMilestoneAutoDismissEnabled()
+  );
+  const isMilestoneHoveredRef = useRef(false);
+  const isMilestoneFocusedRef = useRef(false);
   const [modalInitialNature, setModalInitialNature] = useState<'do' | 'dont'>('do');
   const isDesktopViewport = useSyncExternalStore(
     subscribeDesktopSidebar,
@@ -635,16 +644,60 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
   const todayDate = getTodayDateString();
 
   // Handle quiet editorial milestone notifications (daily completion and level-up)
-  const { milestoneToast, dismissMilestoneToast } = useGamificationFeedback({
-    isUnlocked,
-    isReady: isInitialSyncDone && isHydrated,
-    selectedDate,
-    todayDate,
-    completedCount,
-    totalCount,
-    gamificationProfile,
-    enableMilestoneNotifications,
-  });
+  const { milestoneToast, dismissMilestoneToast, pauseMilestoneToast, resumeMilestoneToast } =
+    useGamificationFeedback({
+      isUnlocked,
+      isReady: isInitialSyncDone && isHydrated,
+      selectedDate,
+      todayDate,
+      completedCount,
+      totalCount,
+      gamificationProfile,
+      enableMilestoneNotifications,
+      autoDismissMilestoneToast,
+      onAnnounce: announcePolite,
+    });
+
+  useEffect(() => {
+    if (!milestoneToast) {
+      isMilestoneHoveredRef.current = false;
+      isMilestoneFocusedRef.current = false;
+    }
+  }, [milestoneToast]);
+
+  const syncMilestonePauseState = useCallback(() => {
+    if (isMilestoneHoveredRef.current || isMilestoneFocusedRef.current) {
+      pauseMilestoneToast();
+    } else {
+      resumeMilestoneToast();
+    }
+  }, [pauseMilestoneToast, resumeMilestoneToast]);
+
+  const handleMilestoneMouseEnter = useCallback(() => {
+    isMilestoneHoveredRef.current = true;
+    syncMilestonePauseState();
+  }, [syncMilestonePauseState]);
+
+  const handleMilestoneMouseLeave = useCallback(() => {
+    isMilestoneHoveredRef.current = false;
+    syncMilestonePauseState();
+  }, [syncMilestonePauseState]);
+
+  const handleMilestoneFocus = useCallback(() => {
+    isMilestoneFocusedRef.current = true;
+    syncMilestonePauseState();
+  }, [syncMilestonePauseState]);
+
+  const handleMilestoneBlur = useCallback(
+    (e: React.FocusEvent<HTMLDivElement>) => {
+      if (e.currentTarget.contains(e.relatedTarget as Node | null)) {
+        return;
+      }
+      isMilestoneFocusedRef.current = false;
+      syncMilestonePauseState();
+    },
+    [syncMilestonePauseState]
+  );
 
   const displayedDailyHabits = useMemo(() => {
     return filterDailyHabits(
@@ -794,6 +847,11 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     writeMilestoneNotificationsEnabled(enabled);
   }, []);
 
+  const handleToggleMilestoneAutoDismiss = useCallback((enabled: boolean) => {
+    setAutoDismissMilestoneToast(enabled);
+    writeMilestoneAutoDismissEnabled(enabled);
+  }, []);
+
   const handleNavigateHabit = useCallback((nextIndex: number) => {
     setFocusedIndex(nextIndex);
     setFocusRequestId((prev) => prev + 1);
@@ -941,6 +999,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     isDesktopViewport,
     onFocusPlannerSidebar: handleFocusPlannerSidebar,
     onUndo: undoEntry ? handleUndoAction : undefined,
+    onAnnounce: announcePolite,
   });
 
   if (!isUnlocked || !isVaultReady) {
@@ -1179,7 +1238,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
         key={`settings-${isSettingsModalOpen}`}
         variant="modal"
         title="Settings couldn't open"
-        description="Something interrupted the settings dialog. Try again or close to continue tracking."
+        description="Something interrupted the settings dialog. Try again or close to continue."
         returnLabel="Close"
         onReturn={handleCloseSettingsModal}
       >
@@ -1194,6 +1253,8 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
             onToggleSingleKeyShortcuts={handleToggleSingleKeyShortcuts}
             enableMilestoneNotifications={enableMilestoneNotifications}
             onToggleMilestoneNotifications={handleToggleMilestoneNotifications}
+            autoDismissMilestoneToast={autoDismissMilestoneToast}
+            onToggleMilestoneAutoDismiss={handleToggleMilestoneAutoDismiss}
             onOpenShareModal={() => launchSubModalFromSettings(() => setIsShareModalOpen(true))}
             onOpenNotificationModal={() =>
               launchSubModalFromSettings(() => setIsNotificationModalOpen(true))
@@ -1351,6 +1412,10 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
             <div
               role="status"
               aria-live="polite"
+              onMouseEnter={handleMilestoneMouseEnter}
+              onMouseLeave={handleMilestoneMouseLeave}
+              onFocus={handleMilestoneFocus}
+              onBlur={handleMilestoneBlur}
               className="pointer-events-auto max-w-xs pl-4 pr-2 py-3 bg-card border border-main border-l-4 border-l-positive rounded-[12px] shadow-dialog dialog-panel-in flex items-center gap-3"
             >
               <div className="w-9 h-9 rounded-[8px] bg-positive-soft text-positive flex items-center justify-center shrink-0">
