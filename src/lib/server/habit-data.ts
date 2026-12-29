@@ -249,10 +249,11 @@ export async function purgeExpiredDayNotes(
   const cutoffDateStr = getPlannerCutoffDateString(now);
 
   try {
-    await Promise.allSettled([
-      supabase.from('day_notes').delete().eq('user_id', userId).lte('created_at', cutoffIso),
-      supabase.from('day_notes').delete().eq('user_id', userId).lte('date', cutoffDateStr),
-    ]);
+    await supabase
+      .from('day_notes')
+      .delete()
+      .eq('user_id', userId)
+      .or(`created_at.lte.${cutoffIso},date.lte.${cutoffDateStr}`);
   } catch {
     // Ignore background cleanup errors
   }

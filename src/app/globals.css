@@ -237,6 +237,12 @@
     scroll-behavior: smooth;
   }
 
+  @media (max-width: 767px) {
+    html {
+      scroll-padding-bottom: calc(4.5rem + env(safe-area-inset-bottom));
+    }
+  }
+
   body {
     background-color: var(--bg-main);
     color: var(--text-main);
