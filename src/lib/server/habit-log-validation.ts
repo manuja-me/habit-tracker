@@ -1,7 +1,9 @@
 import { isValidUuid } from '../auth/validation';
 import type { HabitLog, HabitLogStatus } from '../types';
 import { DATE_RE, isValidCalendarDate } from '../utils/export-import';
+import { MAX_HABIT_LOG_NOTE_LENGTH, normalizeHabitLogNote } from '../utils/habit-input';
 
+export { MAX_HABIT_LOG_NOTE_LENGTH, normalizeHabitLogNote };
 export const VALID_LOG_STATUSES = new Set<HabitLogStatus>(['completed', 'incomplete', 'skipped']);
 
 export type HabitLogDateValidationMode = 'format' | 'calendar';
@@ -15,6 +17,7 @@ export interface HabitLogUpsertRow {
   completed: boolean;
   value: number;
   status: HabitLogStatus;
+  note?: string | null;
   updated_at: string;
 }
 
@@ -42,11 +45,19 @@ export function validateHabitLogInput(
   if (log.status !== undefined && !VALID_LOG_STATUSES.has(log.status)) {
     return { valid: false, error: 'Invalid log status.' };
   }
+  if (log.note !== undefined && log.note !== null) {
+    if (typeof log.note !== 'string') {
+      return { valid: false, error: 'Invalid log note.' };
+    }
+    if (log.note.length > MAX_HABIT_LOG_NOTE_LENGTH) {
+      return { valid: false, error: 'Log note must be 2,000 characters or fewer.' };
+    }
+  }
   return { valid: true };
 }
 
 export function buildHabitLogUpsertRow(
-  log: Pick<HabitLog, 'habit_id' | 'date' | 'completed' | 'value' | 'status'>,
+  log: Pick<HabitLog, 'habit_id' | 'date' | 'completed' | 'value' | 'status' | 'note'>,
   userId: string,
   updatedAt: string = new Date().toISOString()
 ): HabitLogUpsertRow {
@@ -60,6 +71,7 @@ export function buildHabitLogUpsertRow(
     completed: resolvedStatus === 'skipped' ? false : Boolean(log.completed),
     value: resolvedStatus === 'skipped' ? 0 : log.value,
     status: resolvedStatus,
+    ...(log.note !== undefined ? { note: normalizeHabitLogNote(log.note) } : {}),
     updated_at: updatedAt,
   };
 }

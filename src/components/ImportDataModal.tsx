@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -13,6 +13,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { ModalShell } from './ui/ModalShell';
+import { useLiveAnnouncer } from './ui/LiveAnnouncer';
 import { useHabitStore } from '../lib/store';
 import { bulkImportDataAction, exportFullHistoryAction } from '../lib/server/actions';
 import type { Habit, HabitLog } from '../lib/types';
@@ -44,6 +45,7 @@ interface ImportOutcome {
   logsImported: number;
   logsSkipped: number;
   dayNotesImported: number;
+  pausePeriodsImported: number;
   batchErrors: string[];
 }
 
@@ -80,6 +82,7 @@ const PRIMARY_CSV_MAPPING_FIELDS: readonly CsvMappingFieldConfig[] = [
 ];
 
 const OPTIONAL_CSV_MAPPING_FIELDS: readonly CsvMappingFieldConfig[] = [
+  { field: 'note', label: 'Check-in note', emptyLabel: 'Not mapped' },
   { field: 'category', label: 'Category', emptyLabel: 'Not mapped' },
   { field: 'frequency', label: 'Frequency', emptyLabel: 'Not mapped' },
   { field: 'weeklyTarget', label: 'Weekly target (1–7)', emptyLabel: 'Not mapped' },
@@ -110,7 +113,9 @@ function CsvColumnSelect({ config, value, headers, onChange }: CsvColumnSelectPr
         {required ? (
           <>
             {' '}
-            <span className="text-destructive">*</span>
+            <span className="text-destructive" aria-hidden="true">
+              *
+            </span>
           </>
         ) : null}
       </label>
@@ -118,6 +123,8 @@ function CsvColumnSelect({ config, value, headers, onChange }: CsvColumnSelectPr
         id={selectId}
         value={value ?? ''}
         onChange={(e) => onChange(field, e.target.value)}
+        required={Boolean(required)}
+        aria-required={required ? 'true' : undefined}
         className="input-editorial"
       >
         <option value="">{emptyLabel}</option>
@@ -139,6 +146,7 @@ export function ImportDataModal(props: ImportDataModalProps) {
 function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
   const { allHabits, logs, currentUser, isCloudReady, syncWithCloud, applyImportedData } =
     useHabitStore();
+  const { announcePolite } = useLiveAnnouncer();
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -164,6 +172,20 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
 
   // Final result
   const [outcome, setOutcome] = useState<ImportOutcome | null>(null);
+
+  useEffect(() => {
+    if (
+      step !== 'done' ||
+      !outcome ||
+      outcome.status !== 'completed' ||
+      outcome.batchErrors.length > 0
+    ) {
+      return;
+    }
+    announcePolite(
+      `Import complete. ${outcome.habitsCreated} ${outcome.habitsCreated === 1 ? 'habit' : 'habits'} created, ${outcome.habitsUpdated} updated, ${outcome.logsImported} ${outcome.logsImported === 1 ? 'log' : 'logs'} imported, ${outcome.logsSkipped} skipped.`
+    );
+  }, [step, outcome, announcePolite]);
 
   const resetAll = () => {
     setStep('upload');
@@ -292,6 +314,7 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
             habits: preview.habitsToImport,
             logs: preview.logsToImport,
             dayNotes: preview.dayNotesToImport,
+            pausePeriods: preview.pausePeriodsToImport,
             duplicateMode,
           },
           currentUser.id
@@ -322,6 +345,7 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
           logsImported: res.logsImported,
           logsSkipped: res.logsSkipped,
           dayNotesImported: res.dayNotesImported,
+          pausePeriodsImported: res.pausePeriodsImported ?? 0,
           batchErrors: res.batchErrors,
         });
         setStep('done');
@@ -330,6 +354,7 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
           habits: preview.habitsToImport,
           logs: preview.logsToImport,
           dayNotes: preview.dayNotesToImport,
+          pausePeriods: preview.pausePeriodsToImport,
           duplicateMode,
         });
         setOutcome({
@@ -356,7 +381,8 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
     (preview.validLogCount > 0 ||
       preview.newHabits.length > 0 ||
       preview.habitsToImport.length > 0 ||
-      preview.dayNotesCount > 0)
+      preview.dayNotesCount > 0 ||
+      preview.pausePeriodsCount > 0)
   );
 
   const stepDescription =
@@ -501,7 +527,9 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
                 id="import-file-input"
                 type="file"
                 accept=".json,.csv,application/json,text/csv"
-                className="sr-only"
+                className="hidden"
+                tabIndex={-1}
+                aria-hidden="true"
                 disabled={isLoadingFile}
                 onChange={(e) => {
                   const selected = e.target.files?.[0] ?? null;
@@ -524,8 +552,8 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
               <ul className="list-disc pl-4 space-y-1">
                 <li>
                   <strong className="font-medium text-main">Zenith JSON backup</strong>: Restores
-                  active &amp; archived habits, quit-habit settings, multi-year logs, and active
-                  planner notes.
+                  active &amp; archived habits, quit-habit settings, multi-year logs, active planner
+                  notes, and vacation pause periods.
                 </li>
                 <li>
                   <strong className="font-medium text-main">CSV exports</strong>: Auto-detects
@@ -558,6 +586,8 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
             <div>
               <button
                 type="button"
+                aria-expanded={showAdvancedMapping}
+                aria-controls="import-advanced-mapping"
                 onClick={() => setShowAdvancedMapping((v) => !v)}
                 className="btn-ghost px-0 text-xs text-sub hover:bg-transparent hover:text-main"
               >
@@ -570,7 +600,10 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
               </button>
 
               {showAdvancedMapping ? (
-                <div className="mt-2 grid grid-cols-1 gap-3 rounded-[8px] border border-subtle bg-main/40 p-3 sm:grid-cols-2">
+                <div
+                  id="import-advanced-mapping"
+                  className="mt-2 grid grid-cols-1 gap-3 rounded-[8px] border border-subtle bg-main/40 p-3 sm:grid-cols-2"
+                >
                   {OPTIONAL_CSV_MAPPING_FIELDS.map((config) => (
                     <CsvColumnSelect
                       key={config.field}
@@ -587,18 +620,25 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
             {/* Sample rows table */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs text-sub">
-                <span>Sample rows from CSV</span>
+                <span id="import-csv-sample-label">Sample rows from CSV</span>
                 <span className="font-mono tabular-nums">
                   {parsedCsv.rows.length.toLocaleString()} total row
                   {parsedCsv.rows.length === 1 ? '' : 's'}
                 </span>
               </div>
               <div className="overflow-x-auto rounded-[8px] border border-subtle bg-main/40">
-                <table className="w-full border-collapse text-left text-xs">
+                <table
+                  aria-labelledby="import-csv-sample-label"
+                  className="w-full border-collapse text-left text-xs"
+                >
                   <thead>
                     <tr className="border-b border-subtle bg-subtle/60 text-sub">
                       {parsedCsv.headers.map((h, idx) => (
-                        <th key={`${h}-${idx}`} className="whitespace-nowrap px-3 py-2 font-medium">
+                        <th
+                          key={`${h}-${idx}`}
+                          scope="col"
+                          className="whitespace-nowrap px-3 py-2 font-medium"
+                        >
                           {h}
                         </th>
                       ))}
@@ -657,11 +697,18 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
               </div>
             </div>
 
-            {preview.dayNotesCount > 0 || preview.intraFileDuplicateCount > 0 ? (
+            {preview.dayNotesCount > 0 ||
+            preview.pausePeriodsCount > 0 ||
+            preview.intraFileDuplicateCount > 0 ? (
               <div className="flex flex-wrap gap-3 text-xs text-sub">
                 {preview.dayNotesCount > 0 ? (
                   <span className="font-mono tabular-nums">
                     Active planner notes: {preview.dayNotesCount}
+                  </span>
+                ) : null}
+                {preview.pausePeriodsCount > 0 ? (
+                  <span className="font-mono tabular-nums">
+                    Vacation pause periods: {preview.pausePeriodsCount}
                   </span>
                 ) : null}
                 {preview.intraFileDuplicateCount > 0 ? (
@@ -708,6 +755,8 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
                   </div>
                   <button
                     type="button"
+                    aria-expanded={showInvalidDetails}
+                    aria-controls="import-invalid-rows"
                     onClick={() => setShowInvalidDetails((v) => !v)}
                     className="text-xs font-medium text-destructive underline underline-offset-2"
                   >
@@ -715,7 +764,10 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
                   </button>
                 </div>
                 {showInvalidDetails ? (
-                  <ul className="max-h-36 overflow-y-auto space-y-1 border-t border-destructive/20 pt-2 font-mono text-[11px] text-destructive">
+                  <ul
+                    id="import-invalid-rows"
+                    className="max-h-36 overflow-y-auto space-y-1 border-t border-destructive/20 pt-2 font-mono text-[11px] text-destructive"
+                  >
                     {preview.invalidRows.slice(0, 25).map((err, idx) => (
                       <li key={idx}>
                         Row {err.row}: {err.message}
@@ -878,6 +930,12 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
             {outcome.dayNotesImported > 0 ? (
               <p className="font-mono text-xs text-sub tabular-nums">
                 Active planner notes imported: {outcome.dayNotesImported}
+              </p>
+            ) : null}
+
+            {outcome.pausePeriodsImported > 0 ? (
+              <p className="font-mono text-xs text-sub tabular-nums">
+                Vacation pause periods imported: {outcome.pausePeriodsImported}
               </p>
             ) : null}
 

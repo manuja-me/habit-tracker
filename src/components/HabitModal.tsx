@@ -1,9 +1,18 @@
 'use client';
 
 import React, { useState, useSyncExternalStore } from 'react';
-import { Habit, HabitCategory, HabitFrequency, HabitType, HabitNature } from '../lib/types';
+import {
+  Habit,
+  HabitCategory,
+  HabitFrequency,
+  HabitNature,
+  HabitTimeOfDay,
+  HabitType,
+} from '../lib/types';
 import { AVAILABLE_ICONS } from '../lib/utils/icons';
 import { DEFAULT_HABIT_COLOR, HABIT_CATEGORIES } from '../lib/utils/categories';
+import { getTimedUnitKind, isTimedHabit } from '../lib/utils/session-timer';
+import { HABIT_TIME_OF_DAY_OPTIONS, normalizeHabitTimeOfDay } from '../lib/utils/time-of-day';
 import {
   Archive,
   ChevronRight,
@@ -12,6 +21,7 @@ import {
   PlusCircle,
   ShieldAlert,
   ShieldOff,
+  Timer,
 } from 'lucide-react';
 import { ModalShell } from './ui/ModalShell';
 import { Select } from './ui/Select';
@@ -28,6 +38,7 @@ export interface HabitFormData {
   title: string;
   description: string;
   category: HabitCategory;
+  time_of_day?: HabitTimeOfDay;
   color: string;
   icon: string;
   type: HabitType;
@@ -99,6 +110,7 @@ export function shouldExpandHabitDetails(editingHabit?: Habit | null): boolean {
     editingHabit.description?.trim() ||
     editingHabit.type === 'number' ||
     editingHabit.category !== defaultCategory ||
+    (editingHabit.time_of_day && editingHabit.time_of_day !== 'anytime') ||
     (editingHabit.icon && editingHabit.icon !== defaultIcon) ||
     (defaultNat === 'dont' && editingHabit.replacement_habit_id)
   );
@@ -136,6 +148,9 @@ function HabitModalDialog({
   const [category, setCategory] = useState<HabitCategory>(
     editingHabit?.category || (defaultNat === 'dont' ? 'health' : 'productivity')
   );
+  const [timeOfDay, setTimeOfDay] = useState<HabitTimeOfDay>(
+    normalizeHabitTimeOfDay(editingHabit?.time_of_day)
+  );
   const color = editingHabit?.color?.trim() || DEFAULT_HABIT_COLOR;
   const [icon, setIcon] = useState(
     editingHabit?.icon || (defaultNat === 'dont' ? 'ShieldOff' : 'Flame')
@@ -143,6 +158,9 @@ function HabitModalDialog({
   const [type, setType] = useState<HabitType>(editingHabit?.type || 'boolean');
   const [targetValue, setTargetValue] = useState<string>(String(editingHabit?.target_value ?? 1));
   const [targetUnit, setTargetUnit] = useState(editingHabit?.target_unit || '');
+  const [lastNonTimeUnit, setLastNonTimeUnit] = useState<string>(() =>
+    getTimedUnitKind(editingHabit?.target_unit) ? '' : editingHabit?.target_unit || ''
+  );
   const [frequency, setFrequency] = useState<HabitFrequency>(
     defaultNat === 'dont' && editingHabit?.frequency === 'weekly'
       ? 'daily'
@@ -218,6 +236,7 @@ function HabitModalDialog({
       title: title.trim(),
       description: description.trim(),
       category,
+      time_of_day: timeOfDay,
       color,
       icon,
       type,
@@ -551,8 +570,8 @@ function HabitModalDialog({
               <span className="block text-sm font-medium text-main">Customize details</span>
               <span className="mt-0.5 block text-xs text-sub">
                 {isSmViewport
-                  ? 'Notes, category, count target, symbol'
-                  : 'Notes, category, count target'}
+                  ? 'Notes, category, time of day, count target, symbol'
+                  : 'Notes, category, time of day, count target'}
               </span>
             </div>
             <ChevronRight
@@ -631,6 +650,31 @@ function HabitModalDialog({
                         }`}
                       >
                         {cat.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </fieldset>
+
+              {/* Time of day */}
+              <fieldset className="space-y-2 border-t border-subtle pt-4">
+                <legend className="text-xs font-medium text-sub">Time of day</legend>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {HABIT_TIME_OF_DAY_OPTIONS.map((option) => {
+                    const isSelected = timeOfDay === option.id;
+                    return (
+                      <button
+                        type="button"
+                        key={option.id}
+                        aria-pressed={isSelected}
+                        onClick={() => setTimeOfDay(option.id)}
+                        className={`min-h-[44px] rounded-[8px] border px-3 text-xs font-medium transition-colors ${
+                          isSelected
+                            ? 'border-accent bg-accent-soft text-main'
+                            : 'border-control bg-input text-sub hover:border-strong hover:text-main'
+                        }`}
+                      >
+                        {option.label}
                       </button>
                     );
                   })}
@@ -751,11 +795,102 @@ function HabitModalDialog({
                         id="habit-target-unit"
                         type="text"
                         value={targetUnit}
-                        onChange={(e) => setTargetUnit(e.target.value)}
-                        placeholder={nature === 'dont' ? 'cups, drinks' : 'pages, ml, reps'}
+                        onChange={(e) => {
+                          const nextUnit = e.target.value;
+                          setTargetUnit(nextUnit);
+                          if (!getTimedUnitKind(nextUnit)) {
+                            setLastNonTimeUnit(nextUnit);
+                          }
+                        }}
+                        placeholder={
+                          nature === 'dont' ? 'min, cups, drinks' : 'min, hr, pages, reps'
+                        }
                         className="input-editorial"
                       />
                     </div>
+
+                    {/* Optional Inline Session Timer Toggle */}
+                    {(() => {
+                      const timerUnitKind = getTimedUnitKind(targetUnit);
+                      const isTimerEnabled = isTimedHabit({
+                        type: 'number',
+                        target_unit: targetUnit,
+                      });
+                      return (
+                        <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-3 border-t border-subtle pt-3">
+                          <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                            <Timer
+                              className={`mt-0.5 h-4 w-4 shrink-0 ${
+                                isTimerEnabled ? 'text-accent' : 'text-muted'
+                              }`}
+                              aria-hidden="true"
+                            />
+                            <div className="min-w-0">
+                              <div className="text-xs font-medium text-main">
+                                Inline session timer
+                              </div>
+                              <p className="text-xs text-sub">
+                                {isTimerEnabled
+                                  ? 'Enabled automatically for minute and hour units.'
+                                  : 'Enable to time sessions directly from today’s row.'}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5">
+                            {isTimerEnabled && (
+                              <div
+                                role="group"
+                                aria-label="Timer unit"
+                                className="inline-flex items-center rounded-[8px] border border-control bg-input p-0.5"
+                              >
+                                {(['min', 'hr'] as const).map((unitOption) => {
+                                  const active =
+                                    (unitOption === 'min' && timerUnitKind === 'minutes') ||
+                                    (unitOption === 'hr' && timerUnitKind === 'hours');
+                                  return (
+                                    <button
+                                      key={unitOption}
+                                      type="button"
+                                      aria-pressed={active}
+                                      onClick={() => setTargetUnit(unitOption)}
+                                      className={`min-h-[36px] min-w-[40px] rounded-[6px] px-2 font-mono text-xs font-medium transition-colors ${
+                                        active
+                                          ? 'bg-accent-soft text-accent'
+                                          : 'text-sub hover:text-main'
+                                      }`}
+                                    >
+                                      {unitOption}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={isTimerEnabled}
+                              aria-label="Inline session timer"
+                              onClick={() => {
+                                if (isTimerEnabled) {
+                                  setTargetUnit(lastNonTimeUnit);
+                                } else {
+                                  setTargetUnit('min');
+                                }
+                              }}
+                              className={`min-h-[44px] rounded-[8px] border px-3 text-xs font-medium transition-colors touch-manipulation ${
+                                isTimerEnabled
+                                  ? 'border-accent bg-accent-soft text-accent'
+                                  : 'border-control bg-input text-sub hover:border-strong hover:text-main'
+                              }`}
+                            >
+                              {isTimerEnabled ? 'On' : 'Off'}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
                 ) : null}
               </div>

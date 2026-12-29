@@ -5,6 +5,7 @@ import { Play, Pause, ShieldCheck, ArrowRight, Check } from 'lucide-react';
 import { Habit } from '../lib/types';
 import { ModalShell } from './ui/ModalShell';
 import { Progress } from './ui/progress';
+import { useLiveAnnouncer } from './ui/LiveAnnouncer';
 
 interface UrgeSurferModalProps {
   isOpen: boolean;
@@ -58,6 +59,7 @@ export function UrgeSurferModal({
   isReplacementCompleted = false,
   onCompleteReplacement,
 }: UrgeSurferModalProps) {
+  const { announcePolite } = useLiveAnnouncer();
   const [remainingSeconds, setRemainingSeconds] = useState(TOTAL_DURATION_SECONDS);
   const [isActive, setIsActive] = useState(true);
   const [isCompleted, setIsCompleted] = useState(false);
@@ -66,6 +68,8 @@ export function UrgeSurferModal({
 
   const remainingRef = useRef(remainingSeconds);
   const targetEndTimeRef = useRef<number | null>(null);
+  const prevPhaseRef = useRef<BreathPhase>('inhale');
+  const prevCompletedRef = useRef<boolean>(false);
 
   useEffect(() => {
     remainingRef.current = remainingSeconds;
@@ -123,6 +127,48 @@ export function UrgeSurferModal({
   const currentPhase = PHASES[phaseIndex];
   const phaseData = PHASE_CONFIG[currentPhase];
 
+  // Announce breathing phase transitions without per-second timer chatter
+  useEffect(() => {
+    if (!isOpen || !isActive || isCompleted) {
+      prevPhaseRef.current = currentPhase;
+      return;
+    }
+    if (prevPhaseRef.current !== currentPhase) {
+      prevPhaseRef.current = currentPhase;
+      announcePolite(`${phaseData.label}. ${phaseData.desc}.`);
+    }
+  }, [
+    isOpen,
+    isActive,
+    isCompleted,
+    currentPhase,
+    phaseData.label,
+    phaseData.desc,
+    announcePolite,
+  ]);
+
+  // Announce completion state once when the session finishes
+  useEffect(() => {
+    if (!isOpen) {
+      prevCompletedRef.current = false;
+      return;
+    }
+    if (isCompleted && !prevCompletedRef.current) {
+      prevCompletedRef.current = true;
+      announcePolite('Urge passed. Breathing session complete.');
+    }
+  }, [isOpen, isCompleted, announcePolite]);
+
+  const handleToggleActive = () => {
+    const nextActive = !isActive;
+    setIsActive(nextActive);
+    announcePolite(
+      nextActive
+        ? `Resumed. ${phaseData.label}. ${phaseData.desc}.`
+        : 'Paused. Resume when you are ready.'
+    );
+  };
+
   const handleCompleteReplacementClick = () => {
     if (replacementHabit && onCompleteReplacement) {
       onCompleteReplacement(replacementHabit.id);
@@ -162,7 +208,6 @@ export function UrgeSurferModal({
                   : `transition-transform duration-700 ease-in-out ${phaseData.scaleClass}`
               }`}
               style={{ borderColor: phaseData.color }}
-              aria-live="polite"
             >
               <span className="font-serif text-2xl font-medium" style={{ color: phaseData.color }}>
                 {phaseData.label}
@@ -198,7 +243,7 @@ export function UrgeSurferModal({
           <div className="flex items-center gap-3 w-full pt-2">
             <button
               type="button"
-              onClick={() => setIsActive((prev) => !prev)}
+              onClick={handleToggleActive}
               className="btn-secondary flex-1 min-h-[44px]"
             >
               {isActive ? (

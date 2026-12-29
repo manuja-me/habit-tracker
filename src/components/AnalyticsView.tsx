@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Award, Check, ChevronRight, Flame, Lock, Share2 } from 'lucide-react';
 import { loadHistoricalLogs, shallowEqual, useHabitStoreSelector } from '../lib/store';
-import { Habit, HabitLog, HabitStats } from '../lib/types';
+import { Habit, HabitLog, HabitStats, PausePeriod } from '../lib/types';
 import { getTodayDateString, hasHabitsOlderThanRecentWindow } from '../lib/utils/date';
 import {
   AchievementCategory,
@@ -26,6 +26,7 @@ interface AnalyticsViewProps {
   logs: Record<string, HabitLog>;
   profile?: GamificationProfile;
   statsMap?: Record<string, HabitStats>;
+  pausePeriods?: PausePeriod[];
   onOpenShareModal?: () => void;
   onOpenAddModal?: (nature?: 'do' | 'dont') => void;
   onOpenImportModal?: () => void;
@@ -68,6 +69,7 @@ export function AnalyticsView({
   logs,
   profile: propProfile,
   statsMap,
+  pausePeriods,
   onOpenShareModal,
   onOpenAddModal,
   onOpenImportModal,
@@ -110,10 +112,13 @@ export function AnalyticsView({
       activeHabits
         .map((habit) => ({
           habit,
-          stats: statsMap?.[habit.id] ?? calculateHabitStats(habit, logs),
+          stats: pausePeriods?.length
+            ? (statsMap?.[habit.id] ??
+              calculateHabitStats(habit, logs, undefined, undefined, pausePeriods))
+            : (statsMap?.[habit.id] ?? calculateHabitStats(habit, logs)),
         }))
         .sort((a, b) => b.stats.completionRate30Days - a.stats.completionRate30Days),
-    [activeHabits, logs, statsMap]
+    [activeHabits, logs, statsMap, pausePeriods]
   );
 
   const activeStreaks = useMemo(
@@ -152,8 +157,8 @@ export function AnalyticsView({
   }, [statsList]);
 
   const dayOfWeekPerformance = useMemo(
-    () => calculateDayOfWeekPerformance(activeHabits, logs),
-    [activeHabits, logs]
+    () => calculateDayOfWeekPerformance(activeHabits, logs, undefined, pausePeriods),
+    [activeHabits, logs, pausePeriods]
   );
 
   const categoryCounts = useMemo(() => {
@@ -179,7 +184,7 @@ export function AnalyticsView({
       <section className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6">
         <div className="bg-card border border-main rounded-[12px] py-14 px-6 text-center">
           <EmptyHabitsState
-            headingLevel="h2"
+            headingLevel="h1"
             title="No habit data yet"
             description="Add a habit or import existing data to start logging. Consistency, streaks, and milestones are calculated strictly from your recorded logs."
             onOpenAddModal={onOpenAddModal}
@@ -199,12 +204,12 @@ export function AnalyticsView({
       >
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 pb-4 border-b border-subtle">
           <div>
-            <h2
+            <h1
               id="consistency-heading"
               className="font-serif text-2xl sm:text-[26px] font-medium tracking-[-0.02em] leading-[1.2] text-main"
             >
               30-day consistency
-            </h2>
+            </h1>
             <p className="text-sm text-sub mt-1">
               {totalCheckIns === 0
                 ? 'No completions logged yet. Figures update as soon as you check off a habit.'

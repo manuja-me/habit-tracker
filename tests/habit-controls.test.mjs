@@ -54,17 +54,21 @@ test('HabitModal removes Marker color picker and exposes all 30 icons without sl
   assert.match(modalSource, /editingHabit\?\.color\?\.trim\(\)\s*\|\|\s*DEFAULT_HABIT_COLOR/);
 });
 
-test('DailyHabitsList wires composable category popover and empty state filter reset', () => {
+test('DailyHabitsList wires composable category popover, inline search, and empty state filter reset', () => {
   const listSource = fs.readFileSync(
     path.join(rootDir, 'src/components/DailyHabitsList.tsx'),
     'utf8'
   );
 
+  assert.match(listSource, /Filter habits by status/);
   assert.match(listSource, /Filter habits by category/);
   assert.match(listSource, /getActiveHabitCategories/);
   assert.match(listSource, /activeCategoryLabel/);
   assert.match(listSource, /getDailyEmptyState/);
   assert.match(listSource, /onResetFilters/);
+  assert.match(listSource, /Search habits\.\.\./);
+  assert.match(listSource, /Reset filters/);
+  assert.match(listSource, /onSelectCategoryFilter\?\.\('all'\)/);
 });
 
 test('ShareStreakModal uses archival theme tokens instead of legacy habit.color', () => {

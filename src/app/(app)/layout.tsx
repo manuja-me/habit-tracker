@@ -3,6 +3,7 @@ import { headers } from 'next/headers';
 import { Newsreader, IBM_Plex_Sans, IBM_Plex_Mono } from 'next/font/google';
 import '../globals.css';
 import { ThemeProvider } from '@/lib/theme';
+import { LiveAnnouncerProvider } from '@/components/ui/LiveAnnouncer';
 import { ServiceWorkerRegister } from '@/components/ServiceWorkerRegister';
 import { themeInitScript } from '@/lib/theme-init';
 import { sharedMetadata, sharedViewport } from '../layout-metadata';
@@ -48,16 +49,18 @@ export default async function AppRootLayout({
         <script nonce={nonce} dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>
       <body className="min-h-full flex flex-col bg-main text-main font-sans">
-        <div id="app-shell" className="min-h-full flex flex-1 flex-col">
-          <a href="#main-content" className="skip-link">
-            Skip to main content
-          </a>
-          <ThemeProvider>
-            <ServiceWorkerRegister />
-            {children}
-          </ThemeProvider>
-        </div>
-        <div id="modal-root" />
+        <LiveAnnouncerProvider>
+          <div id="app-shell" className="min-h-full flex flex-1 flex-col">
+            <a href="#main-content" className="skip-link">
+              Skip to main content
+            </a>
+            <ThemeProvider>
+              <ServiceWorkerRegister />
+              {children}
+            </ThemeProvider>
+          </div>
+          <div id="modal-root" />
+        </LiveAnnouncerProvider>
       </body>
     </html>
   );

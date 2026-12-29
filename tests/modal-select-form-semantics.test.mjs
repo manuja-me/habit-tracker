@@ -250,12 +250,12 @@ test('AbsenceCatchUpModal renders semantic <h3> headings linked via aria-labelle
   // ModalShell h2 followed by section-linked h3 headings for Quit habits and Build habits
   assert.match(html, /<h2>Catch up on recent days<\/h2>/);
   const quitMatch = html.match(
-    /<section aria-labelledby="([^"]+)"[^>]*><h3 id="\1"[^>]*>[\s\S]*?<span>Quit habits<\/span><\/h3>/
+    /<section[^>]*aria-labelledby="([^"]+)"[^>]*>[\s\S]*?<h3 id="\1"[^>]*>[\s\S]*?Quit habits[\s\S]*?<\/h3>/
   );
   assert.ok(quitMatch, 'Quit habits section must link <section aria-labelledby> to <h3>');
 
   const buildMatch = html.match(
-    /<section aria-labelledby="([^"]+)"[^>]*>[\s\S]*?<h3 id="\1"[^>]*>[\s\S]*?<span>Build habits<\/span><\/h3>/
+    /<section[^>]*aria-labelledby="([^"]+)"[^>]*>[\s\S]*?<h3 id="\1"[^>]*>[\s\S]*?Build habits[\s\S]*?<\/h3>/
   );
   assert.ok(buildMatch, 'Build habits section must link <section aria-labelledby> to <h3>');
 });

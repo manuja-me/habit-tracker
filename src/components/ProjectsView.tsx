@@ -1579,9 +1579,9 @@ export function ProjectsView({
       <div className="w-full max-w-4xl mx-auto px-4 sm:px-6 pb-10 min-w-0 space-y-6">
         <header className="flex flex-wrap items-end justify-between gap-3 pt-1 pb-4 border-b border-main">
           <div className="min-w-0">
-            <h2 className="font-serif text-[28px] sm:text-[32px] font-medium tracking-[-0.02em] leading-[1.15] text-main">
+            <h1 className="font-serif text-[28px] sm:text-[32px] font-medium tracking-[-0.02em] leading-[1.15] text-main">
               Projects
-            </h2>
+            </h1>
             <p className="mt-1 text-sm text-sub">
               Ongoing work and future plans, organized cleanly on one sheet.
             </p>
