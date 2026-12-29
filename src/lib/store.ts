@@ -59,6 +59,7 @@ export interface HabitStoreState {
   activeHabits: Habit[];
   archivedHabits: Habit[];
   logs: Record<string, HabitLog>;
+  habitLogVersions: Record<string, number>;
   dayNotes: Record<string, string>;
   currentUser: StoreUser | null;
   lastAccountActiveAt: string | null;
@@ -81,6 +82,7 @@ export function createHabitStoreSnapshot(data: InitialHabitStoreData): HabitStor
     activeHabits: data.habits.filter((h) => !h.archived).sort((a, b) => a.order - b.order),
     archivedHabits: data.habits.filter((h) => h.archived).sort((a, b) => a.order - b.order),
     logs: data.logs,
+    habitLogVersions: {},
     dayNotes: data.dayNotes,
     currentUser: data.user,
     lastAccountActiveAt: data.lastActiveAt,
@@ -97,6 +99,7 @@ export function createHabitStoreSnapshot(data: InitialHabitStoreData): HabitStor
 // Global in-memory state
 let globalHabits: Habit[] = INITIAL_HABITS;
 let globalLogs: Record<string, HabitLog> = {};
+let globalHabitLogVersions: Record<string, number> = {};
 let globalDayNotes: Record<string, string> = {};
 let globalCurrentUser: StoreUser | null = null;
 let globalLastAccountActiveAt: string | null = null;
@@ -222,6 +225,7 @@ const INITIAL_STATE: HabitStoreState = {
   activeHabits: INITIAL_ACTIVE_HABITS,
   archivedHabits: INITIAL_ARCHIVED_HABITS,
   logs: {},
+  habitLogVersions: {},
   dayNotes: {},
   currentUser: null,
   lastAccountActiveAt: null,
@@ -270,6 +274,38 @@ function isSameStoreUser(a: StoreUser | null, b: StoreUser | null): boolean {
   );
 }
 
+function bumpHabitLogVersions(habitIds: Iterable<string>) {
+  let next: Record<string, number> | null = null;
+  const seen = new Set<string>();
+  for (const habitId of habitIds) {
+    if (!habitId || seen.has(habitId)) continue;
+    seen.add(habitId);
+    if (!next) {
+      next = { ...globalHabitLogVersions };
+    }
+    next[habitId] = (next[habitId] ?? 0) + 1;
+  }
+  if (next) {
+    globalHabitLogVersions = next;
+  }
+}
+
+function bumpAllHabitLogVersions() {
+  const ids = new Set<string>(Object.keys(globalHabitLogVersions));
+  for (const habit of globalHabits) {
+    ids.add(habit.id);
+  }
+  for (const log of Object.values(globalLogs)) {
+    ids.add(log.habit_id);
+  }
+  if (ids.size === 0) return;
+  const next: Record<string, number> = {};
+  for (const id of ids) {
+    next[id] = (globalHabitLogVersions[id] ?? 0) + 1;
+  }
+  globalHabitLogVersions = next;
+}
+
 function updateStoreSnapshot() {
   const nextActiveHabits = getActiveHabits(globalHabits);
   const nextArchivedHabits = getArchivedHabits(globalHabits);
@@ -280,6 +316,7 @@ function updateStoreSnapshot() {
     storeSnapshot.activeHabits === nextActiveHabits &&
     storeSnapshot.archivedHabits === nextArchivedHabits &&
     storeSnapshot.logs === globalLogs &&
+    storeSnapshot.habitLogVersions === globalHabitLogVersions &&
     storeSnapshot.dayNotes === globalDayNotes &&
     storeSnapshot.currentUser === globalCurrentUser &&
     storeSnapshot.lastAccountActiveAt === globalLastAccountActiveAt &&
@@ -299,6 +336,7 @@ function updateStoreSnapshot() {
     activeHabits: nextActiveHabits,
     archivedHabits: nextArchivedHabits,
     logs: globalLogs,
+    habitLogVersions: globalHabitLogVersions,
     dayNotes: globalDayNotes,
     currentUser: globalCurrentUser,
     lastAccountActiveAt: globalLastAccountActiveAt,
@@ -332,33 +370,93 @@ function isUnlocked() {
   return typeof window !== 'undefined' && !!globalCurrentUser;
 }
 
-function recordPendingKey(userId: string, key: string) {
-  if (typeof window === 'undefined' || !userId) return;
-  try {
-    const raw = localStorage.getItem(`zenith_pending_keys_${userId}`);
-    const set = new Set(raw ? JSON.parse(raw) : []);
-    set.add(key);
-    localStorage.setItem(`zenith_pending_keys_${userId}`, JSON.stringify([...set]));
-  } catch {}
+const PENDING_KEYS_PERSIST_DELAY_MS = 250;
+let pendingKeysDirty = false;
+let pendingKeysUserId: string | null = null;
+let pendingKeysGeneration = -1;
+let pendingKeysDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingKeysIdleHandle: number | null = null;
+
+function clearPendingKeysTimers(): void {
+  if (pendingKeysDebounceTimer !== null) {
+    clearTimeout(pendingKeysDebounceTimer);
+    pendingKeysDebounceTimer = null;
+  }
+  if (
+    pendingKeysIdleHandle !== null &&
+    typeof window !== 'undefined' &&
+    typeof window.cancelIdleCallback === 'function'
+  ) {
+    window.cancelIdleCallback(pendingKeysIdleHandle);
+    pendingKeysIdleHandle = null;
+  }
 }
 
-function removePendingKey(userId: string, key: string) {
-  if (typeof window === 'undefined' || !userId) return;
+function cancelScheduledPendingKeysPersist(): void {
+  clearPendingKeysTimers();
+  pendingKeysDirty = false;
+  pendingKeysUserId = null;
+  pendingKeysGeneration = -1;
+}
+
+function flushPendingKeysPersistence(): boolean {
+  clearPendingKeysTimers();
+  if (!pendingKeysDirty) return false;
+  const userId = pendingKeysUserId;
+  const generation = pendingKeysGeneration;
+  pendingKeysDirty = false;
+  pendingKeysUserId = null;
+  pendingKeysGeneration = -1;
+
+  if (
+    typeof window === 'undefined' ||
+    !userId ||
+    generation !== sessionGeneration ||
+    globalCurrentUser?.id !== userId
+  ) {
+    return false;
+  }
+
   try {
-    const raw = localStorage.getItem(`zenith_pending_keys_${userId}`);
-    if (!raw) return;
-    const set = new Set(JSON.parse(raw));
-    set.delete(key);
-    if (set.size > 0) {
-      localStorage.setItem(`zenith_pending_keys_${userId}`, JSON.stringify([...set]));
+    const storageKey = `zenith_pending_keys_${userId}`;
+    if (pendingWrites.size > 0) {
+      localStorage.setItem(storageKey, JSON.stringify([...pendingWrites.keys()]));
     } else {
-      localStorage.removeItem(`zenith_pending_keys_${userId}`);
+      localStorage.removeItem(storageKey);
     }
-  } catch {}
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function schedulePersistPendingKeys(userId: string): void {
+  if (typeof window === 'undefined' || !userId) return;
+  pendingKeysDirty = true;
+  pendingKeysUserId = userId;
+  pendingKeysGeneration = sessionGeneration;
+  clearPendingKeysTimers();
+
+  pendingKeysDebounceTimer = setTimeout(() => {
+    pendingKeysDebounceTimer = null;
+    if (!pendingKeysDirty) return;
+    if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+      pendingKeysIdleHandle = window.requestIdleCallback(
+        () => {
+          pendingKeysIdleHandle = null;
+          flushPendingKeysPersistence();
+        },
+        { timeout: 1000 }
+      );
+    } else {
+      flushPendingKeysPersistence();
+    }
+  }, PENDING_KEYS_PERSIST_DELAY_MS);
 }
 
 function rehydratePendingWrites(userId: string) {
   if (typeof window === 'undefined' || !userId) return;
+  flushPendingKeysPersistence();
   try {
     const raw = localStorage.getItem(`zenith_pending_keys_${userId}`);
     if (!raw) return;
@@ -460,14 +558,18 @@ function flushPendingWrites() {
             result = { success: false, error: 'Could not save changes. Sync to retry.' };
           }
           if (generation !== sessionGeneration) return;
+          let removedAny = false;
           for (const [key, entry] of readyLogEntries) {
             if (pendingWrites.get(key) !== entry) continue;
             if (result.success) {
               pendingWrites.delete(key);
-              if (globalCurrentUser) removePendingKey(globalCurrentUser.id, key);
+              removedAny = true;
             } else {
               failure = result.error || 'Could not save changes. Sync to retry.';
             }
+          }
+          if (removedAny && globalCurrentUser) {
+            schedulePersistPendingKeys(globalCurrentUser.id);
           }
         });
       }
@@ -486,7 +588,7 @@ function flushPendingWrites() {
           if (result.success) {
             pendingWrites.delete(key);
             if (key === 'order') pendingReorderedHabitIds.clear();
-            if (globalCurrentUser) removePendingKey(globalCurrentUser.id, key);
+            if (globalCurrentUser) schedulePersistPendingKeys(globalCurrentUser.id);
           } else {
             failure = result.error || 'Could not save changes. Sync to retry.';
           }
@@ -518,7 +620,7 @@ function queueCloudWrite(
     log: meta?.log,
     userId: meta?.userId ?? globalCurrentUser?.id,
   });
-  if (globalCurrentUser) recordPendingKey(globalCurrentUser.id, key);
+  if (globalCurrentUser) schedulePersistPendingKeys(globalCurrentUser.id);
   queueMicrotask(() => {
     void flushPendingWrites();
   });
@@ -561,6 +663,7 @@ if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
         }
         if (event.data.logs) {
           globalLogs = event.data.logs;
+          bumpAllHabitLogVersions();
         }
         if (event.data.dayNotes) {
           globalDayNotes = event.data.dayNotes;
@@ -576,15 +679,26 @@ if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
         if (hasIncomingLogs || deletedKeys.length > 0) {
           localRevision++;
           const nextLogs: Record<string, HabitLog> = { ...globalLogs };
+          const affectedHabitIds = new Set<string>();
           if (hasIncomingLogs) {
             for (const [key, log] of Object.entries(incomingLogs)) {
-              nextLogs[key] = log as HabitLog;
+              const typedLog = log as HabitLog;
+              nextLogs[key] = typedLog;
+              if (typedLog?.habit_id) affectedHabitIds.add(typedLog.habit_id);
             }
           }
           for (const key of deletedKeys) {
+            const existingHabitId = nextLogs[key]?.habit_id;
+            if (existingHabitId) {
+              affectedHabitIds.add(existingHabitId);
+            } else {
+              const sepIdx = key.lastIndexOf('_');
+              if (sepIdx > 0) affectedHabitIds.add(key.slice(0, sepIdx));
+            }
             delete nextLogs[key];
           }
           globalLogs = nextLogs;
+          bumpHabitLogVersions(affectedHabitIds);
           const nextWatermark = normalizeValidWatermark(event.data.watermark);
           if (nextWatermark) {
             globalLogsWatermark = nextWatermark;
@@ -680,14 +794,7 @@ let hasRegisteredLifecycleFlush = false;
 
 export function flushPendingLocalPersistence() {
   flushScheduledPersistLocalData();
-  if (globalCurrentUser && pendingWrites.size > 0 && typeof window !== 'undefined') {
-    try {
-      localStorage.setItem(
-        `zenith_pending_keys_${globalCurrentUser.id}`,
-        JSON.stringify([...pendingWrites.keys()])
-      );
-    } catch {}
-  }
+  flushPendingKeysPersistence();
 }
 
 function ensurePersistenceLifecycleListeners() {
@@ -715,6 +822,7 @@ export function clearLocalUserData() {
 
   if (shouldPurgeVaultCache) {
     cancelScheduledPersistLocalData();
+    cancelScheduledPendingKeysPersist();
   } else {
     flushPendingLocalPersistence();
   }
@@ -732,6 +840,7 @@ export function clearLocalUserData() {
   globalSyncError = null;
   globalHabits = [];
   globalLogs = {};
+  globalHabitLogVersions = {};
   globalDayNotes = {};
   globalCurrentUser = null;
   globalLastAccountActiveAt = null;
@@ -792,6 +901,7 @@ export function loadLocalDataFromStorage(userId?: string): {
   globalHabits = habits;
   globalLogs = logs;
   globalDayNotes = dayNotes;
+  bumpAllHabitLogVersions();
   try {
     globalLogsWatermark = normalizeValidWatermark(
       localStorage.getItem(getLogsWatermarkStorageKey(uid))
@@ -815,6 +925,7 @@ export function loadLocalDataFromStorage(userId?: string): {
 export function hydrateHabitStore(data: InitialHabitStoreData): void {
   if (typeof window === 'undefined') return;
   if (globalCurrentUser?.id && globalCurrentUser.id !== data.user.id) {
+    cancelScheduledPendingKeysPersist();
     sessionGeneration++;
     activeSyncPromise = null;
     activeHistoryPromise = null;
@@ -824,6 +935,7 @@ export function hydrateHabitStore(data: InitialHabitStoreData): void {
   globalCurrentUser = data.user;
   globalHabits = data.habits;
   globalLogs = data.logs;
+  globalHabitLogVersions = {};
   globalDayNotes = data.dayNotes;
   globalLastAccountActiveAt = data.lastActiveAt;
   globalLogsWatermark = normalizeValidWatermark(data.syncedAt);
@@ -841,6 +953,7 @@ export function hydrateHabitStore(data: InitialHabitStoreData): void {
     activeHabits: getActiveHabits(globalHabits),
     archivedHabits: getArchivedHabits(globalHabits),
     logs: globalLogs,
+    habitLogVersions: globalHabitLogVersions,
     dayNotes: globalDayNotes,
     currentUser: globalCurrentUser,
     lastAccountActiveAt: globalLastAccountActiveAt,
@@ -865,6 +978,8 @@ export function reconcileHydratedLocalData(userId: string): boolean {
   if (typeof window === 'undefined' || !userId || globalCurrentUser?.id !== userId) {
     return false;
   }
+
+  flushPendingKeysPersistence();
 
   let pendingKeys: string[] = [];
   try {
@@ -924,6 +1039,7 @@ export function reconcileHydratedLocalData(userId: string): boolean {
     globalHabits = mergedHabits;
     globalLogs = mergedLogs;
     globalDayNotes = mergedNotes;
+    bumpAllHabitLogVersions();
     rehydratePendingWrites(userId);
     updateStoreSnapshot();
     void executeCloudSync(true);
@@ -939,6 +1055,7 @@ export function reconcileHydratedLocalData(userId: string): boolean {
         const localData = loadLocalData(userId);
         const activeHabitIds = new Set(globalHabits.map((h) => h.id));
         let restoredOlder = false;
+        const restoredHabitIds = new Set<string>();
         const mergedLogs: Record<string, HabitLog> = { ...globalLogs };
         for (const [key, log] of Object.entries(localData.logs)) {
           if (
@@ -947,12 +1064,14 @@ export function reconcileHydratedLocalData(userId: string): boolean {
             !(key in mergedLogs)
           ) {
             mergedLogs[key] = log;
+            restoredHabitIds.add(log.habit_id);
             restoredOlder = true;
           }
         }
         globalIsHistoryLoaded = true;
         if (restoredOlder) {
           globalLogs = mergedLogs;
+          bumpHabitLogVersions(restoredHabitIds);
         }
         updateStoreSnapshot();
       }
@@ -1013,6 +1132,7 @@ async function executeHistoricalLogLoad(): Promise<void> {
 
       if (Object.keys(deltaLogs).length > 0) {
         globalLogs = { ...globalLogs, ...deltaLogs };
+        bumpHabitLogVersions(Object.values(deltaLogs).map((log) => log.habit_id));
         schedulePersistLocalData(globalHabits, globalLogs, user.id);
         broadcastLogDelta(deltaLogs);
       }
@@ -1045,7 +1165,10 @@ async function executeCloudSync(isBackground = false): Promise<void> {
     }
     try {
       rehydratePendingWrites(user.id);
-      if (pendingWrites.size && !(await flushPendingWrites())) return;
+      if (pendingWrites.size) {
+        if (!(await flushPendingWrites())) return;
+        flushPendingKeysPersistence();
+      }
       if (generation !== sessionGeneration) return;
       const revision = localRevision;
       const validWatermark = normalizeValidWatermark(globalLogsWatermark);
@@ -1119,8 +1242,24 @@ async function executeCloudSync(isBackground = false): Promise<void> {
 
       if (notesChanged) globalDayNotes = persistDayNotes(serverNotes, user.id);
       if (habitsChanged || logsChanged) {
+        const previousLogs = globalLogs;
         if (habitsChanged) globalHabits = serverHabits;
-        if (logsChanged) globalLogs = mergedLogs.logs;
+        if (logsChanged) {
+          globalLogs = mergedLogs.logs;
+          if (syncMode === 'delta') {
+            const affectedHabitIds = new Set<string>();
+            for (const log of Object.values(mergedLogs.deltaLogs)) {
+              affectedHabitIds.add(log.habit_id);
+            }
+            for (const key of mergedLogs.deletedKeys) {
+              const prevHabitId = previousLogs[key]?.habit_id;
+              if (prevHabitId) affectedHabitIds.add(prevHabitId);
+            }
+            bumpHabitLogVersions(affectedHabitIds);
+          } else {
+            bumpAllHabitLogVersions();
+          }
+        }
         schedulePersistLocalData(globalHabits, globalLogs, user.id);
       }
       if (habitsChanged || notesChanged) {
@@ -1221,15 +1360,18 @@ function applyHabitLogMutations(
 
   const now = new Date().toISOString();
   const todayStr = getTodayDateString();
+  const habitsById = new Map<string, Habit>(globalHabits.map((h) => [h.id, h]));
   let nextLogs: Record<string, HabitLog> | null = null;
   const deltaLogs: Record<string, HabitLog> = {};
 
   for (const { habitId, dateStr, completed, value, status } of entries) {
-    const habit = globalHabits.find((h) => h.id === habitId);
+    const habit = habitsById.get(habitId);
     if (!habit) continue;
-    const createdDateStr = getHabitCreatedDateString(habit, todayStr);
-    if (status === 'skipped' && (dateStr > todayStr || dateStr < createdDateStr)) {
-      continue;
+    if (status === 'skipped') {
+      const createdDateStr = getHabitCreatedDateString(habit, todayStr);
+      if (dateStr > todayStr || dateStr < createdDateStr) {
+        continue;
+      }
     }
 
     if (!nextLogs) {
@@ -1262,10 +1404,22 @@ function applyHabitLogMutations(
   if (!nextLogs) return;
 
   globalLogs = nextLogs;
-  for (const [key, updatedLog] of Object.entries(deltaLogs)) {
-    queueCloudWrite(`log:${key}`, () => saveHabitLogAction(updatedLog, sessionId), {
-      log: updatedLog,
-      userId: sessionId,
+  const deltaEntries = Object.entries(deltaLogs);
+  if (deltaEntries.length > 0) {
+    bumpHabitLogVersions(deltaEntries.map(([, log]) => log.habit_id));
+    const writeUserId = sessionId ?? globalCurrentUser?.id;
+    lastLocalMutationTime = Date.now();
+    localRevision += deltaEntries.length;
+    for (const [key, updatedLog] of deltaEntries) {
+      pendingWrites.set(`log:${key}`, {
+        run: () => saveHabitLogAction(updatedLog, sessionId),
+        log: updatedLog,
+        userId: writeUserId,
+      });
+    }
+    if (globalCurrentUser) schedulePersistPendingKeys(globalCurrentUser.id);
+    queueMicrotask(() => {
+      void flushPendingWrites();
     });
   }
   schedulePersistLocalData(globalHabits, globalLogs, sessionId);
@@ -1273,26 +1427,157 @@ function applyHabitLogMutations(
   broadcastLogDelta(deltaLogs);
 }
 
-export function useHabitStore(initialSnapshot?: HabitStoreState) {
-  const store = useSyncExternalStore(
-    subscribe,
-    getSnapshot,
-    initialSnapshot ? () => initialSnapshot : getServerSnapshot
+export function shallowEqual<T>(a: T, b: T): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== 'object' || a === null || typeof b !== 'object' || b === null) {
+    return false;
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
+      return false;
+    }
+    for (let i = 0; i < a.length; i++) {
+      if (!Object.is(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  const keysA = Object.keys(a as Record<string, unknown>);
+  const keysB = Object.keys(b as Record<string, unknown>);
+  if (keysA.length !== keysB.length) return false;
+  for (let i = 0; i < keysA.length; i++) {
+    const key = keysA[i];
+    if (
+      !Object.prototype.hasOwnProperty.call(b, key) ||
+      !Object.is((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key])
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function syncWithCloud(isBackground = false): Promise<void> {
+  return executeCloudSync(isBackground);
+}
+
+export function loadHistoricalLogs(): Promise<void> {
+  return executeHistoricalLogLoad();
+}
+
+interface SelectorCache<T> {
+  getClient: (
+    state: HabitStoreState,
+    selector: (state: HabitStoreState) => T,
+    isEqual: (a: T, b: T) => boolean
+  ) => T;
+  getServer: (
+    state: HabitStoreState,
+    selector: (state: HabitStoreState) => T,
+    isEqual: (a: T, b: T) => boolean
+  ) => T;
+}
+
+function createSelectorCache<T>(): SelectorCache<T> {
+  let hasClient = false;
+  let lastClientState: HabitStoreState | undefined;
+  let lastClientSelector: ((state: HabitStoreState) => T) | undefined;
+  let lastClientIsEqual: ((a: T, b: T) => boolean) | undefined;
+  let lastClientSelection: T;
+
+  let hasServer = false;
+  let lastServerState: HabitStoreState | undefined;
+  let lastServerSelector: ((state: HabitStoreState) => T) | undefined;
+  let lastServerIsEqual: ((a: T, b: T) => boolean) | undefined;
+  let lastServerSelection: T;
+
+  return {
+    getClient(state, selector, isEqual) {
+      if (
+        hasClient &&
+        lastClientState === state &&
+        lastClientSelector === selector &&
+        lastClientIsEqual === isEqual
+      ) {
+        return lastClientSelection;
+      }
+      const nextSelection = selector(state);
+      if (hasClient && isEqual(lastClientSelection, nextSelection)) {
+        lastClientState = state;
+        lastClientSelector = selector;
+        lastClientIsEqual = isEqual;
+        return lastClientSelection;
+      }
+      hasClient = true;
+      lastClientState = state;
+      lastClientSelector = selector;
+      lastClientIsEqual = isEqual;
+      lastClientSelection = nextSelection;
+      return nextSelection;
+    },
+    getServer(state, selector, isEqual) {
+      if (
+        hasServer &&
+        lastServerState === state &&
+        lastServerSelector === selector &&
+        lastServerIsEqual === isEqual
+      ) {
+        return lastServerSelection;
+      }
+      const nextSelection = selector(state);
+      if (hasServer && isEqual(lastServerSelection, nextSelection)) {
+        lastServerState = state;
+        lastServerSelector = selector;
+        lastServerIsEqual = isEqual;
+        return lastServerSelection;
+      }
+      hasServer = true;
+      lastServerState = state;
+      lastServerSelector = selector;
+      lastServerIsEqual = isEqual;
+      lastServerSelection = nextSelection;
+      return nextSelection;
+    },
+  };
+}
+
+const selectorCacheMap = new WeakMap<object, SelectorCache<unknown>>();
+
+export function useHabitStoreSelector<T>(
+  selector: (state: HabitStoreState) => T,
+  isEqual: (a: T, b: T) => boolean = Object.is,
+  initialSnapshot?: HabitStoreState
+): T {
+  const cacheKey = useCallback(() => {}, []);
+  const getCache = useCallback((): SelectorCache<T> => {
+    let cache = selectorCacheMap.get(cacheKey) as SelectorCache<T> | undefined;
+    if (!cache) {
+      cache = createSelectorCache<T>();
+      selectorCacheMap.set(cacheKey, cache as SelectorCache<unknown>);
+    }
+    return cache;
+  }, [cacheKey]);
+
+  const getSelectedSnapshot = useCallback(
+    () => getCache().getClient(getSnapshot(), selector, isEqual),
+    [getCache, selector, isEqual]
   );
+
+  const getSelectedServerSnapshot = useCallback(
+    () => getCache().getServer(initialSnapshot ?? getServerSnapshot(), selector, isEqual),
+    [getCache, initialSnapshot, selector, isEqual]
+  );
+
+  const selected = useSyncExternalStore(subscribe, getSelectedSnapshot, getSelectedServerSnapshot);
 
   useEffect(() => {
     initGlobalSyncCoordinator();
   }, []);
 
-  const syncWithCloud = useCallback((isBackground = false) => {
-    return executeCloudSync(isBackground);
-  }, []);
+  return selected;
+}
 
-  const loadHistoricalLogs = useCallback(() => {
-    return executeHistoricalLogLoad();
-  }, []);
-
-  const sessionId = store.currentUser?.id;
+export function useHabitStoreActions(sessionIdOverride?: string) {
+  const sessionId = sessionIdOverride ?? storeSnapshot.currentUser?.id;
   const generation = sessionGeneration;
   const hasSession = useCallback(
     () => generation === sessionGeneration && Boolean(sessionId) && isUnlocked(),
@@ -1376,11 +1661,20 @@ export function useHabitStore(initialSnapshot?: HabitStoreState) {
       globalLogs = Object.fromEntries(
         Object.entries(globalLogs).filter(([, log]) => log.habit_id !== habitId)
       );
+      if (habitId in globalHabitLogVersions) {
+        const nextVersions = { ...globalHabitLogVersions };
+        delete nextVersions[habitId];
+        globalHabitLogVersions = nextVersions;
+      }
+      let removedPendingLogs = false;
       for (const key of pendingWrites.keys()) {
         if (key.startsWith(`log:${habitId}_`)) {
           pendingWrites.delete(key);
-          if (sessionId) removePendingKey(sessionId, key);
+          removedPendingLogs = true;
         }
+      }
+      if (removedPendingLogs && sessionId) {
+        schedulePersistPendingKeys(sessionId);
       }
       queueCloudWrite(`habit:${habitId}`, () => deleteHabitAction(habitId, sessionId));
       persistHabitsAndLogs();
@@ -1429,73 +1723,107 @@ export function useHabitStore(initialSnapshot?: HabitStoreState) {
     [hasSession, sessionId]
   );
 
-  const applyImportedData = (payload: {
-    habits: Habit[];
-    logs: HabitLog[];
-    dayNotes?: Record<string, string>;
-    duplicateMode: 'skip' | 'overwrite';
-  }) => {
-    if (!hasSession()) {
-      return {
-        habitsCreated: 0,
-        habitsUpdated: 0,
-        logsImported: 0,
-        logsSkipped: 0,
-        dayNotesImported: 0,
-      };
-    }
+  const applyImportedData = useCallback(
+    (payload: {
+      habits: Habit[];
+      logs: HabitLog[];
+      dayNotes?: Record<string, string>;
+      duplicateMode: 'skip' | 'overwrite';
+    }) => {
+      if (!hasSession()) {
+        return {
+          habitsCreated: 0,
+          habitsUpdated: 0,
+          logsImported: 0,
+          logsSkipped: 0,
+          dayNotesImported: 0,
+        };
+      }
 
-    const habitMap = new Map(globalHabits.map((h) => [h.id, h]));
-    let habitsCreated = 0;
-    let habitsUpdated = 0;
-    for (const habit of payload.habits) {
-      if (habitMap.has(habit.id)) {
-        if (payload.duplicateMode === 'skip') {
+      const habitMap = new Map(globalHabits.map((h) => [h.id, h]));
+      let habitsCreated = 0;
+      let habitsUpdated = 0;
+      for (const habit of payload.habits) {
+        if (habitMap.has(habit.id)) {
+          if (payload.duplicateMode === 'skip') {
+            continue;
+          }
+          habitsUpdated++;
+        } else {
+          habitsCreated++;
+        }
+        habitMap.set(habit.id, habit);
+      }
+      globalHabits = [...habitMap.values()];
+
+      const nextLogs = { ...globalLogs };
+      let logsImported = 0;
+      let logsSkipped = 0;
+      for (const log of payload.logs) {
+        const key = `${log.habit_id}_${log.date}`;
+        if (nextLogs[key] && payload.duplicateMode === 'skip') {
+          logsSkipped++;
           continue;
         }
-        habitsUpdated++;
-      } else {
-        habitsCreated++;
+        nextLogs[key] = log;
+        logsImported++;
       }
-      habitMap.set(habit.id, habit);
-    }
-    globalHabits = [...habitMap.values()];
-
-    const nextLogs = { ...globalLogs };
-    let logsImported = 0;
-    let logsSkipped = 0;
-    for (const log of payload.logs) {
-      const key = `${log.habit_id}_${log.date}`;
-      if (nextLogs[key] && payload.duplicateMode === 'skip') {
-        logsSkipped++;
-        continue;
+      globalLogs = nextLogs;
+      if (logsImported > 0) {
+        bumpAllHabitLogVersions();
       }
-      nextLogs[key] = log;
-      logsImported++;
-    }
-    globalLogs = nextLogs;
 
-    let dayNotesImported = 0;
-    if (payload.dayNotes && Object.keys(payload.dayNotes).length > 0) {
-      const nextNotes = { ...globalDayNotes };
-      for (const [dateStr, content] of Object.entries(payload.dayNotes)) {
-        if (content.trim() && !isPlannerNoteExpired(dateStr)) {
-          nextNotes[dateStr] = content;
-          dayNotesImported++;
+      let dayNotesImported = 0;
+      if (payload.dayNotes && Object.keys(payload.dayNotes).length > 0) {
+        const nextNotes = { ...globalDayNotes };
+        for (const [dateStr, content] of Object.entries(payload.dayNotes)) {
+          if (content.trim() && !isPlannerNoteExpired(dateStr)) {
+            nextNotes[dateStr] = content;
+            dayNotesImported++;
+          }
         }
+        globalDayNotes = persistDayNotes(nextNotes, sessionId);
       }
-      globalDayNotes = persistDayNotes(nextNotes, sessionId);
-    }
 
-    persistHabitsAndLogs();
-    return { habitsCreated, habitsUpdated, logsImported, logsSkipped, dayNotesImported };
+      persistHabitsAndLogs();
+      return { habitsCreated, habitsUpdated, logsImported, logsSkipped, dayNotesImported };
+    },
+    [hasSession, persistHabitsAndLogs, sessionId]
+  );
+
+  return {
+    toggleHabit,
+    saveHabitLogsBatch,
+    addHabit,
+    updateHabit,
+    archiveHabit,
+    restoreHabit,
+    deleteHabit,
+    reorderHabits,
+    saveDayNote,
+    applyImportedData,
   };
+}
+
+export function useHabitStore(initialSnapshot?: HabitStoreState) {
+  const store = useSyncExternalStore(
+    subscribe,
+    getSnapshot,
+    initialSnapshot ? () => initialSnapshot : getServerSnapshot
+  );
+
+  useEffect(() => {
+    initGlobalSyncCoordinator();
+  }, []);
+
+  const actions = useHabitStoreActions(store.currentUser?.id);
 
   return {
     habits: store.activeHabits,
     archivedHabits: store.archivedHabits,
     allHabits: store.habits,
     logs: store.logs,
+    habitLogVersions: store.habitLogVersions,
     dayNotes: store.dayNotes,
     currentUser: store.currentUser,
     lastAccountActiveAt: store.lastAccountActiveAt,
@@ -1506,18 +1834,9 @@ export function useHabitStore(initialSnapshot?: HabitStoreState) {
     isLoadingHistory: store.isLoadingHistory,
     syncError: store.syncError,
     isCloudReady: store.isCloudReady,
-    toggleHabit,
-    saveHabitLogsBatch,
-    addHabit,
-    updateHabit,
-    archiveHabit,
-    restoreHabit,
-    deleteHabit,
-    reorderHabits,
+    ...actions,
     syncWithCloud,
     loadHistoricalLogs,
-    saveDayNote,
-    applyImportedData,
     setCurrentUser,
   };
 }
