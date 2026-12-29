@@ -19,6 +19,7 @@ const SHORTCUTS: { keys: string[]; desc: string }[] = [
   { keys: ['t'], desc: 'Jump to today' },
   { keys: ['1-6'], desc: 'Switch tabs (Today, Week, Planner, Projects, Heatmap, Stats)' },
   { keys: ['?'], desc: 'Open keyboard shortcuts' },
+  { keys: ['Ctrl+Z', 'Cmd+Z'], desc: 'Undo last habit action' },
   { keys: ['Esc'], desc: 'Close active dialog' },
 ];
 
@@ -36,7 +37,7 @@ export function ShortcutsModal({
       description={
         enableSingleKeyShortcuts
           ? 'Disabled while typing inside inputs, textareas, or selects. Esc always closes active dialogs.'
-          : 'Single-key shortcuts are currently turned off in Settings. Arrow navigation inside the habit list and Esc to close dialogs remain active.'
+          : 'Single-key shortcuts are currently turned off in Settings. Arrow navigation inside the habit list, Ctrl+Z / Cmd+Z undo, and Esc to close dialogs remain active.'
       }
       footer={
         <button type="button" onClick={onClose} className="btn-secondary min-h-[44px]">
