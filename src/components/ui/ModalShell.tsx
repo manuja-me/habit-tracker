@@ -23,6 +23,7 @@ export interface ModalShellProps {
   children: React.ReactNode;
   footer?: React.ReactNode;
   className?: string;
+  bodyClassName?: string;
   focusTransitionKey?: string | number | boolean;
 }
 
@@ -49,6 +50,7 @@ export function ModalShell({
   children,
   footer,
   className = '',
+  bodyClassName = 'px-5 pt-4 pb-6',
   focusTransitionKey,
 }: ModalShellProps) {
   const modalId = useId();
@@ -177,7 +179,7 @@ export function ModalShell({
               </button>
             </div>
 
-            <div data-modal-body="" className="flex-1 overflow-y-auto px-5 pt-4 pb-6">
+            <div data-modal-body="" className={`flex-1 overflow-y-auto ${bodyClassName}`}>
               {children}
             </div>
 

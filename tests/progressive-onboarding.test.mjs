@@ -310,12 +310,24 @@ test('HabitTrackerClient wires onOpenAddModal, onOpenImportModal, and onQuickAdd
     'utf8'
   );
 
-  assert.match(clientSrc, /<DailyHabitsList[\s\S]*?onOpenImportModal=\{handleOpenImportModal\}/);
+  assert.match(
+    clientSrc,
+    /<DailyHabitsList[\s\S]*?onOpenImportModal=\{handleOpenImportModal(?:Inline)?\}/
+  );
   assert.match(clientSrc, /<DailyHabitsList[\s\S]*?onQuickAddHabit=\{handleSaveHabit\}/);
   assert.match(clientSrc, /<WeeklyGrid[\s\S]*?onOpenAddModal=\{handleOpenAddModal\}/);
-  assert.match(clientSrc, /<WeeklyGrid[\s\S]*?onOpenImportModal=\{handleOpenImportModal\}/);
+  assert.match(
+    clientSrc,
+    /<WeeklyGrid[\s\S]*?onOpenImportModal=\{handleOpenImportModal(?:Inline)?\}/
+  );
   assert.match(clientSrc, /<MinimalHeatmap[\s\S]*?onOpenAddModal=\{handleOpenAddModal\}/);
-  assert.match(clientSrc, /<MinimalHeatmap[\s\S]*?onOpenImportModal=\{handleOpenImportModal\}/);
+  assert.match(
+    clientSrc,
+    /<MinimalHeatmap[\s\S]*?onOpenImportModal=\{handleOpenImportModal(?:Inline)?\}/
+  );
   assert.match(clientSrc, /<AnalyticsView[\s\S]*?onOpenAddModal=\{handleOpenAddModal\}/);
-  assert.match(clientSrc, /<AnalyticsView[\s\S]*?onOpenImportModal=\{handleOpenImportModal\}/);
+  assert.match(
+    clientSrc,
+    /<AnalyticsView[\s\S]*?onOpenImportModal=\{handleOpenImportModal(?:Inline)?\}/
+  );
 });
