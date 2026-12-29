@@ -263,7 +263,7 @@ function AbsenceCatchUpModalDialog({
                                 ? 'border-dashed border-strong bg-subtle/60 hover:border-strong'
                                 : isSlipped
                                   ? 'border-destructive bg-destructive-soft hover:border-destructive'
-                                  : 'border-main bg-card hover:border-strong'
+                                  : 'border-control bg-card hover:border-strong'
                             }`}
                           >
                             <span className="font-mono text-[11px] leading-tight text-muted tabular-nums">
@@ -382,7 +382,7 @@ function AbsenceCatchUpModalDialog({
                                 ? 'border-dashed border-strong bg-subtle/60 hover:border-strong'
                                 : isDone
                                   ? 'border-positive bg-positive-soft hover:border-positive'
-                                  : 'border-main bg-card hover:border-strong'
+                                  : 'border-control bg-card hover:border-strong'
                             }`}
                           >
                             <span className="font-mono text-[11px] leading-tight text-muted tabular-nums">

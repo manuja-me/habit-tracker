@@ -26,7 +26,7 @@ export function AbsenceCatchUpBanner({ absence, onReview, onDismiss }: AbsenceCa
         <button
           type="button"
           onClick={onReview}
-          className="inline-flex min-h-[44px] items-center justify-center rounded-[8px] border border-main bg-main/60 px-3 text-xs font-medium text-accent transition-colors hover:border-strong hover:bg-subtle"
+          className="inline-flex min-h-[44px] items-center justify-center rounded-[8px] border border-control bg-main/60 px-3 text-xs font-medium text-accent transition-colors hover:border-strong hover:bg-subtle"
         >
           Review missed days
         </button>

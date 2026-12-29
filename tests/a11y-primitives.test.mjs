@@ -277,6 +277,7 @@ test('component sources preserve required ARIA, portal, and semantic list contra
   const selectSrc = readFileSync(resolve(root, 'src/components/ui/Select.tsx'), 'utf8');
   const viewTabsSrc = readFileSync(resolve(root, 'src/components/ViewTabs.tsx'), 'utf8');
   const pageSrc = readFileSync(resolve(root, 'src/components/HabitTrackerClient.tsx'), 'utf8');
+  const globalsCssSrc = readFileSync(resolve(root, 'src/app/globals.css'), 'utf8');
 
   // Root layout exposes #app-shell and #modal-root
   assert.match(layoutSrc, /id="app-shell"/);
@@ -293,15 +294,37 @@ test('component sources preserve required ARIA, portal, and semantic list contra
   assert.match(selectSrc, /useModalPortalContainer\(\)/);
   assert.match(selectSrc, /modalPortalContainer \?\? document\.body/);
 
-  // ViewTabs desktop roving tabIndex + aria-controls + semantic mobile list
-  assert.match(viewTabsSrc, /tabIndex=\{isActive \? 0 : -1\}/);
-  assert.match(viewTabsSrc, /aria-controls=\{getViewTabPanelId\(tab\.id\)\}/);
+  // ViewTabs uses semantic nav + list + aria-current="page" on desktop without tablist/tab ARIA
+  assert.match(viewTabsSrc, /<nav[\s\S]*?aria-label="Primary views"/);
+  assert.match(viewTabsSrc, /<ul className="flex items-center gap-1 border-b border-main/);
+  assert.match(viewTabsSrc, /aria-current=\{isActive \? 'page' : undefined\}/);
+  assert.doesNotMatch(viewTabsSrc, /role="tablist"/);
+  assert.doesNotMatch(viewTabsSrc, /role="tab"/);
+  assert.doesNotMatch(viewTabsSrc, /aria-selected/);
+  assert.doesNotMatch(viewTabsSrc, /aria-controls/);
+  assert.doesNotMatch(viewTabsSrc, /tabIndex=\{isActive \? 0 : -1\}/);
+
+  // ViewTabs mobile More trigger exposes aria-current="true" and sr-only active secondary view label
+  assert.match(viewTabsSrc, /aria-current=\{isSecondaryActive \? 'true' : undefined\}/);
+  assert.match(viewTabsSrc, /aria-expanded=\{isMoreOpen\}/);
+  assert.match(viewTabsSrc, /aria-haspopup="dialog"/);
+  assert.match(
+    viewTabsSrc,
+    /<span className="sr-only">,\s*\{activeSecondaryTab\.label\} selected<\/span>/
+  );
   assert.match(viewTabsSrc, /<ul className="divide-y divide-subtle/);
   assert.match(viewTabsSrc, /<li key=\{tab\.id\}>/);
   assert.doesNotMatch(viewTabsSrc, /role="listitem"/);
 
-  // page.tsx wraps active views with role="tabpanel", id, and aria-labelledby
-  assert.match(pageSrc, /role="tabpanel"/);
-  assert.match(pageSrc, /id=\{getViewTabPanelId\(activeTab\)\}/);
-  assert.match(pageSrc, /aria-labelledby=\{getViewTabId\(activeTab\)\}/);
+  // HabitTrackerClient relies on <main id="main-content"> without an orphaned role="tabpanel"
+  assert.match(pageSrc, /<main id="main-content"/);
+  assert.doesNotMatch(pageSrc, /role="tabpanel"/);
+  assert.doesNotMatch(pageSrc, /getViewTabPanelId/);
+  assert.doesNotMatch(pageSrc, /aria-labelledby=\{getViewTabId\(/);
+
+  // globals.css reserves bottom scroll padding below 768px for the fixed mobile nav bar
+  assert.match(
+    globalsCssSrc,
+    /@media\s*\(max-width:\s*767px\)\s*\{[\s\S]*?html\s*\{[\s\S]*?scroll-padding-bottom:\s*calc\(4\.5rem \+ env\(safe-area-inset-bottom\)\);/
+  );
 });
