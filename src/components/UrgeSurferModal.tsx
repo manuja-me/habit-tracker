@@ -201,7 +201,6 @@ export function UrgeSurferModal({
             <button
               type="button"
               onClick={() => setIsActive((prev) => !prev)}
-              aria-pressed={!isActive}
               className="btn-secondary flex-1 min-h-[44px]"
             >
               {isActive ? (

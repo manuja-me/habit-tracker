@@ -7,7 +7,7 @@ export const SINGLE_KEY_SHORTCUTS_STORAGE_KEY = 'zenith_single_key_shortcuts_v1'
 export const HABIT_LIST_CONTAINER_SELECTOR = '[data-habit-list-container="true"]';
 
 const EDITABLE_TARGET_SELECTOR =
-  'input, textarea, select, [role="combobox"], [role="listbox"], [contenteditable]:not([contenteditable="false"])';
+  'input, textarea, select, [role="combobox"], [role="listbox"], [role="menu"], [role="menuitem"], [contenteditable]:not([contenteditable="false"])';
 const NATIVE_SPACE_TARGET_SELECTOR = 'button, a[href], [role="button"]';
 
 export function readSingleKeyShortcutsEnabled(storage?: Pick<Storage, 'getItem'> | null): boolean {

@@ -40,7 +40,7 @@ export function Progress({
         aria-valuenow={clampedValue}
         aria-valuemin={0}
         aria-valuemax={safeMax}
-        className={`relative w-full ${heightClass} overflow-hidden rounded-full bg-subtle`}
+        className={`relative w-full ${heightClass} overflow-hidden rounded-full border border-control bg-subtle`}
       >
         <div
           className="h-full w-full origin-left rounded-full transition-transform duration-200 ease-out"
