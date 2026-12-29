@@ -1,19 +1,10 @@
 'use client';
 
-import React, { useState, useSyncExternalStore } from 'react';
+import React, { useState } from 'react';
 import { Sun, Moon, Eye, EyeOff, AlertCircle, CheckCircle2, Info, Loader2 } from 'lucide-react';
+import { useIsHydrated } from '@/lib/hooks/useIsHydrated';
 import { useTheme } from '@/lib/theme';
 import { formatDisplayDate, getTodayDateString } from '@/lib/utils/date';
-
-const emptySubscribe = () => () => {};
-
-function useIsHydrated(): boolean {
-  return useSyncExternalStore(
-    emptySubscribe,
-    () => true,
-    () => false
-  );
-}
 
 interface AuthCardProps {
   title: string;
@@ -37,7 +28,7 @@ export function AuthCard({ title, description, children, footer }: AuthCardProps
           onClick={toggleTheme}
           aria-label={currentThemeIsDark ? 'Switch to light theme' : 'Switch to dark theme'}
           aria-pressed={currentThemeIsDark}
-          className="flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-[8px] border border-main bg-card text-sub hover:text-main hover:bg-subtle transition-colors touch-manipulation"
+          className="btn-icon"
         >
           {currentThemeIsDark ? (
             <Sun className="w-[18px] h-[18px]" aria-hidden="true" />

@@ -5,12 +5,36 @@ import test from 'node:test';
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
+    if (specifier === './auth' && context.parentURL?.endsWith('/src/lib/server/actions.ts')) {
+      return { url: 'mock://server-auth', shortCircuit: true };
+    }
+    if (specifier === '../supabase/server' && context.parentURL?.includes('/src/')) {
+      return { url: 'mock://supabase-server', shortCircuit: true };
+    }
     try {
       return nextResolve(specifier, context);
     } catch (error) {
       if (!specifier.startsWith('.') || specifier.endsWith('.ts')) throw error;
       return nextResolve(`${specifier}.ts`, context);
     }
+  },
+  load(url, context, nextLoad) {
+    if (url === 'mock://server-auth') {
+      return {
+        format: 'module',
+        shortCircuit: true,
+        source:
+          'export async function requireAuth() { if (!globalThis.__mockBulkImportAuth) throw new Error("Unauthorized"); return globalThis.__mockBulkImportAuth; }',
+      };
+    }
+    if (url === 'mock://supabase-server') {
+      return {
+        format: 'module',
+        shortCircuit: true,
+        source: 'export async function createServerSupabaseClient() { return null; }',
+      };
+    }
+    return nextLoad(url, context);
   },
 });
 
@@ -28,11 +52,12 @@ const {
   previewJsonImport,
   previewCsvImport,
   planTwoPassHabitImport,
-  resolveLogDuplicates,
 } = await import('../src/lib/utils/export-import.ts');
 
 const { calculateHabitStats } = await import('../src/lib/utils/streaks.ts');
 const { formatDate } = await import('../src/lib/utils/date.ts');
+const { runWithConcurrency } = await import('../src/lib/server/concurrency.ts');
+const { bulkImportDataAction } = await import('../src/lib/server/actions.ts');
 
 const actionsSource = readFileSync(
   new URL('../src/lib/server/actions.ts', import.meta.url),
@@ -410,17 +435,6 @@ test('previewCsvImport creates missing habits, matches existing habits, flags ma
   // CSV import must not overwrite existing matched habit metadata
   assert.equal(res.preview.habitsToImport.length, 1);
   assert.equal(res.preview.habitsToImport[0].title, 'Read Books');
-
-  // Duplicate resolution: skip vs overwrite
-  const existingKeys = new Set(Object.keys(existingLogs));
-  const skipped = resolveLogDuplicates(res.preview.logsToImport, existingKeys, 'skip');
-  assert.equal(skipped.skippedCount, 1);
-  assert.equal(skipped.logsToWrite.length, 3);
-
-  const overwritten = resolveLogDuplicates(res.preview.logsToImport, existingKeys, 'overwrite');
-  assert.equal(overwritten.skippedCount, 0);
-  assert.equal(overwritten.overwrittenCount, 1);
-  assert.equal(overwritten.logsToWrite.length, 4);
 });
 
 test('planTwoPassHabitImport clears replacement_habit_id in Pass 1 and links only valid owned targets in Pass 2', () => {
@@ -523,4 +537,503 @@ test('actions.ts preserves bounded dashboard sync window and enforces RLS/auth i
     false,
     'bulkImportDataAction must never delete habits'
   );
+});
+
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function makeTestUuid(n) {
+  const hex = n.toString(16).padStart(12, '0');
+  return `11111111-1111-4111-8111-${hex}`;
+}
+
+function makeTestHabit(id, overrides = {}) {
+  return {
+    id,
+    title: `Habit ${id.slice(-4)}`,
+    description: '',
+    category: 'health',
+    color: '#2A5C43',
+    icon: 'Flame',
+    type: 'boolean',
+    nature: 'do',
+    target_value: 1,
+    target_unit: '',
+    frequency: 'daily',
+    custom_days: [],
+    archived: false,
+    order: 0,
+    created_at: '2026-01-01T00:00:00.000Z',
+    ...overrides,
+  };
+}
+
+function createMockImportSupabase({
+  existingHabitIds = [],
+  delayMs = 5,
+  failInsertBatchIndices = new Set(),
+  failUpdateHabitIds = new Set(),
+  failLogBatchIndices = new Set(),
+  failNoteBatchIndices = new Set(),
+  skipLogCount = 0,
+} = {}) {
+  let inFlight = 0;
+  let maxInFlight = 0;
+  let insertBatchSeq = 0;
+  let logBatchSeq = 0;
+  let noteBatchSeq = 0;
+
+  const stats = {
+    get maxInFlight() {
+      return maxInFlight;
+    },
+    events: [],
+    insertCalls: [],
+    updateCalls: [],
+    passTwoUpdateCalls: [],
+    logUpsertCalls: [],
+    noteUpsertCalls: [],
+  };
+
+  async function track(label, fn, customDelayMs = delayMs) {
+    inFlight++;
+    if (inFlight > maxInFlight) maxInFlight = inFlight;
+    stats.events.push({ type: 'start', label, inFlight });
+    try {
+      await delay(customDelayMs);
+      return await fn();
+    } finally {
+      inFlight--;
+      stats.events.push({ type: 'end', label, inFlight });
+    }
+  }
+
+  const client = {
+    from(table) {
+      if (table === 'habits') {
+        return {
+          select() {
+            return {
+              eq() {
+                return track(
+                  'habits.select',
+                  async () => ({
+                    data: existingHabitIds.map((id) => ({ id })),
+                    error: null,
+                  }),
+                  1
+                );
+              },
+            };
+          },
+          insert(rows) {
+            const batchIndex = insertBatchSeq++;
+            stats.insertCalls.push(rows);
+            // Make earlier batches slower to verify deterministic ordering
+            const customDelay = batchIndex === 0 ? delayMs * 3 : delayMs;
+            return track(
+              'habits.insert',
+              async () => {
+                if (failInsertBatchIndices.has(batchIndex)) {
+                  return { error: { message: 'insert failed' } };
+                }
+                return { error: null };
+              },
+              customDelay
+            );
+          },
+          update(payload) {
+            const filters = {};
+            const builder = {
+              eq(col, val) {
+                filters[col] = val;
+                return builder;
+              },
+              then(resolve, reject) {
+                const isPassTwo =
+                  Object.prototype.hasOwnProperty.call(payload, 'replacement_habit_id') &&
+                  payload.replacement_habit_id !== null;
+                const label = isPassTwo ? 'habits.update.pass2' : 'habits.update.pass1b';
+                const record = { payload, filters };
+                if (isPassTwo) {
+                  stats.passTwoUpdateCalls.push(record);
+                } else {
+                  stats.updateCalls.push(record);
+                }
+                return track(label, async () => {
+                  if (!isPassTwo && failUpdateHabitIds.has(filters.id)) {
+                    return { error: { message: 'update failed' } };
+                  }
+                  return { error: null };
+                }).then(resolve, reject);
+              },
+            };
+            return builder;
+          },
+        };
+      }
+
+      if (table === 'habit_logs') {
+        return {
+          upsert(chunk, opts) {
+            const batchIndex = logBatchSeq++;
+            stats.logUpsertCalls.push({ chunk, opts });
+            const customDelay = batchIndex === 0 ? delayMs * 3 : delayMs;
+            return {
+              select() {
+                return track(
+                  'habit_logs.upsert',
+                  async () => {
+                    if (failLogBatchIndices.has(batchIndex)) {
+                      return { data: null, error: { message: 'log upsert failed' } };
+                    }
+                    const written = Math.max(0, chunk.length - skipLogCount);
+                    return {
+                      data: Array.from({ length: written }, (_, i) => ({ id: `log-${i}` })),
+                      error: null,
+                    };
+                  },
+                  customDelay
+                );
+              },
+            };
+          },
+        };
+      }
+
+      if (table === 'day_notes') {
+        return {
+          upsert(chunk, opts) {
+            const batchIndex = noteBatchSeq++;
+            stats.noteUpsertCalls.push({ chunk, opts });
+            const customDelay = batchIndex === 0 ? delayMs * 3 : delayMs;
+            return track(
+              'day_notes.upsert',
+              async () => {
+                if (failNoteBatchIndices.has(batchIndex)) {
+                  return { error: { message: 'note upsert failed' } };
+                }
+                return { error: null };
+              },
+              customDelay
+            );
+          },
+        };
+      }
+
+      throw new Error(`Unexpected table: ${table}`);
+    },
+  };
+
+  return { client, stats };
+}
+
+test('runWithConcurrency enforces max active workers, preserves input order, and handles edge cases', async () => {
+  assert.deepEqual(await runWithConcurrency([], 8, async () => 'unused'), []);
+
+  // Limit <= 0 clamps to 1 (serial)
+  let serialActive = 0;
+  let serialMax = 0;
+  const serialResults = await runWithConcurrency([1, 2, 3], 0, async (n) => {
+    serialActive++;
+    serialMax = Math.max(serialMax, serialActive);
+    await delay(2);
+    serialActive--;
+    return n * 10;
+  });
+  assert.equal(serialMax, 1);
+  assert.deepEqual(serialResults, [10, 20, 30]);
+
+  // Bounded parallelism with reversed completion times still preserves input order
+  const items = Array.from({ length: 16 }, (_, i) => i);
+  let active = 0;
+  let maxActive = 0;
+  const results = await runWithConcurrency(items, 4, async (item, index) => {
+    assert.equal(item, index);
+    active++;
+    maxActive = Math.max(maxActive, active);
+    await delay((16 - index) % 5);
+    active--;
+    return `item-${index}`;
+  });
+  assert.equal(active, 0);
+  assert.equal(maxActive, 4);
+  assert.deepEqual(
+    results,
+    items.map((i) => `item-${i}`)
+  );
+
+  // Limit larger than items.length only spawns items.length workers
+  let smallActive = 0;
+  let smallMax = 0;
+  const smallResults = await runWithConcurrency(['a', 'b', 'c'], 8, async (v) => {
+    smallActive++;
+    smallMax = Math.max(smallMax, smallActive);
+    await delay(5);
+    smallActive--;
+    return v.toUpperCase();
+  });
+  assert.equal(smallMax, 3);
+  assert.deepEqual(smallResults, ['A', 'B', 'C']);
+});
+
+test('runWithConcurrency isolates partial failure outcomes and preserves original indices', async () => {
+  const items = [0, 1, 2, 3, 4, 5, 6, 7];
+  const failing = new Set([2, 6]);
+  const outcomes = await runWithConcurrency(items, 3, async (item) => {
+    await delay(item % 2 === 0 ? 6 : 1);
+    if (failing.has(item)) {
+      return { ok: false, error: `failed-${item}` };
+    }
+    return { ok: true, value: item * 2 };
+  });
+
+  assert.equal(outcomes.length, items.length);
+  for (const item of items) {
+    if (failing.has(item)) {
+      assert.deepEqual(outcomes[item], { ok: false, error: `failed-${item}` });
+    } else {
+      assert.deepEqual(outcomes[item], { ok: true, value: item * 2 });
+    }
+  }
+});
+
+test('bulkImportDataAction runs independent writes with bounded concurrency (<= 8) while preserving two-pass order', async () => {
+  const userId = makeTestUuid(9999);
+  const existingIds = Array.from({ length: 12 }, (_, i) => makeTestUuid(i + 1));
+  const newIds = Array.from({ length: 60 }, (_, i) => makeTestUuid(100 + i));
+
+  // Build 12 existing habits + 60 new habits, with 10 quit habits linking to new/existing do habits
+  const habits = [
+    ...existingIds.map((id, i) => makeTestHabit(id, { title: `Existing ${i}` })),
+    ...newIds.map((id, i) =>
+      i < 10
+        ? makeTestHabit(id, {
+            title: `Quit ${i}`,
+            nature: 'dont',
+            replacement_habit_id: i % 2 === 0 ? existingIds[0] : newIds[55],
+          })
+        : makeTestHabit(id, { title: `New ${i}` })
+    ),
+  ];
+
+  // 1,200 valid logs (3 batches of 500/500/200)
+  const logs = Array.from({ length: 1200 }, (_, i) => {
+    const habitId = newIds[i % newIds.length];
+    const dayOffset = Math.floor(i / newIds.length);
+    const d = new Date(Date.UTC(2026, 0, 1 + dayOffset));
+    const dateStr = d.toISOString().slice(0, 10);
+    return {
+      id: makeTestUuid(10_000 + i),
+      habit_id: habitId,
+      date: dateStr,
+      value: 1,
+      completed: true,
+    };
+  });
+
+  // 120 active day notes (3 batches of 50/50/20)
+  const today = new Date();
+  const dayNotes = {};
+  for (let i = 0; i < 120; i++) {
+    const d = new Date(today.getTime() + i * 86_400_000);
+    dayNotes[formatDate(d)] = `Note ${i}`;
+  }
+
+  const { client, stats } = createMockImportSupabase({
+    existingHabitIds: existingIds,
+    delayMs: 6,
+  });
+
+  globalThis.__mockBulkImportAuth = { supabase: client, user: { id: userId } };
+  try {
+    const result = await bulkImportDataAction(
+      { habits, logs, dayNotes, duplicateMode: 'overwrite' },
+      userId
+    );
+
+    assert.equal(result.success, true);
+    assert.equal(result.habitsCreated, 60);
+    assert.equal(result.habitsUpdated, 12);
+    assert.equal(result.logsImported, 1200);
+    assert.equal(result.logsSkipped, 0);
+    assert.equal(result.dayNotesImported, 120);
+    assert.deepEqual(result.batchErrors, []);
+
+    // Bounded parallelism: ran concurrently (> 1) and never exceeded IMPORT_CONCURRENCY (8)
+    assert.ok(
+      stats.maxInFlight > 1,
+      `Expected parallel execution, got maxInFlight=${stats.maxInFlight}`
+    );
+    assert.ok(
+      stats.maxInFlight <= 8,
+      `Expected concurrency <= 8, got maxInFlight=${stats.maxInFlight}`
+    );
+
+    // Phase ordering: every Pass 1 write must finish before any Pass 2 or habit_logs write starts
+    const lastPassOneEnd = stats.events.reduce(
+      (maxIdx, ev, idx) =>
+        ev.type === 'end' && (ev.label === 'habits.insert' || ev.label === 'habits.update.pass1b')
+          ? idx
+          : maxIdx,
+      -1
+    );
+    const firstPassTwoStart = stats.events.findIndex(
+      (ev) => ev.type === 'start' && ev.label === 'habits.update.pass2'
+    );
+    const firstLogStart = stats.events.findIndex(
+      (ev) => ev.type === 'start' && ev.label === 'habit_logs.upsert'
+    );
+    assert.ok(lastPassOneEnd < firstPassTwoStart, 'Pass 1 must finish before Pass 2 starts');
+    assert.ok(lastPassOneEnd < firstLogStart, 'Pass 1 must finish before habit_logs upserts start');
+
+    // Logs and day_notes overlap concurrently
+    const firstNoteStart = stats.events.findIndex(
+      (ev) => ev.type === 'start' && ev.label === 'day_notes.upsert'
+    );
+    const lastLogEnd = stats.events.reduce(
+      (maxIdx, ev, idx) => (ev.type === 'end' && ev.label === 'habit_logs.upsert' ? idx : maxIdx),
+      -1
+    );
+    assert.ok(firstNoteStart < lastLogEnd, 'day_notes upserts should overlap with habit_logs');
+
+    // Every habits update must scope to user_id
+    for (const call of [...stats.updateCalls, ...stats.passTwoUpdateCalls]) {
+      assert.equal(call.filters.user_id, userId);
+    }
+  } finally {
+    delete globalThis.__mockBulkImportAuth;
+  }
+});
+
+test('bulkImportDataAction deduplicates duplicate habit IDs in toUpdate and passTwoLinks with last-write-wins', async () => {
+  const userId = makeTestUuid(8888);
+  const existingQuitId = makeTestUuid(500);
+  const replacementA = makeTestUuid(501);
+  const replacementB = makeTestUuid(502);
+
+  const habits = [
+    makeTestHabit(existingQuitId, {
+      title: 'Old Title',
+      nature: 'dont',
+      replacement_habit_id: replacementA,
+    }),
+    makeTestHabit(existingQuitId, {
+      title: 'Latest Title',
+      nature: 'dont',
+      replacement_habit_id: replacementB,
+    }),
+  ];
+
+  const { client, stats } = createMockImportSupabase({
+    existingHabitIds: [existingQuitId, replacementA, replacementB],
+    delayMs: 2,
+  });
+
+  globalThis.__mockBulkImportAuth = { supabase: client, user: { id: userId } };
+  try {
+    const result = await bulkImportDataAction(
+      { habits, logs: [], duplicateMode: 'overwrite' },
+      userId
+    );
+
+    assert.equal(result.success, true);
+    assert.equal(result.habitsUpdated, 1);
+    assert.equal(stats.updateCalls.length, 1);
+    assert.equal(stats.updateCalls[0].payload.title, 'Latest Title');
+    assert.equal(stats.passTwoUpdateCalls.length, 1);
+    assert.equal(stats.passTwoUpdateCalls[0].payload.replacement_habit_id, replacementB);
+  } finally {
+    delete globalThis.__mockBulkImportAuth;
+  }
+});
+
+test('bulkImportDataAction isolates partial failures, keeps failed Pass 1a IDs out of ownedHabitIds, and preserves deterministic error order', async () => {
+  const userId = makeTestUuid(7777);
+  const existingFailId = makeTestUuid(600);
+  const existingOkId = makeTestUuid(601);
+  const batch1NewIds = Array.from({ length: 50 }, (_, i) => makeTestUuid(700 + i));
+  const batch2NewIds = Array.from({ length: 10 }, (_, i) => makeTestUuid(800 + i));
+
+  const habits = [
+    ...batch1NewIds.map((id, i) => makeTestHabit(id, { title: `Batch1 ${i}` })),
+    ...batch2NewIds.map((id, i) => makeTestHabit(id, { title: `Batch2 ${i}` })),
+    makeTestHabit(existingFailId, {
+      title: 'Existing Fail Habit',
+      nature: 'dont',
+      replacement_habit_id: batch1NewIds[0], // points to failed batch 1 habit -> must be skipped in Pass 2
+    }),
+    makeTestHabit(existingOkId, {
+      title: 'Existing OK Habit',
+      nature: 'dont',
+      replacement_habit_id: batch2NewIds[0], // points to succeeded batch 2 habit -> must run in Pass 2
+    }),
+  ];
+
+  const logs = [
+    // Log for failed batch 1 habit -> must be skipped because ID was not added to ownedHabitIds
+    {
+      id: makeTestUuid(20_000),
+      habit_id: batch1NewIds[0],
+      date: '2026-01-01',
+      value: 1,
+      completed: true,
+    },
+    // 505 logs for succeeded batch 2 habit -> 2 log batches (500 + 5); batch 1 fails, batch 2 succeeds
+    ...Array.from({ length: 505 }, (_, i) => {
+      const d = new Date(Date.UTC(2025, 0, 1 + i));
+      return {
+        id: makeTestUuid(20_100 + i),
+        habit_id: batch2NewIds[0],
+        date: d.toISOString().slice(0, 10),
+        value: 1,
+        completed: true,
+      };
+    }),
+  ];
+
+  const today = new Date();
+  const dayNotes = {};
+  for (let i = 0; i < 60; i++) {
+    const d = new Date(today.getTime() + i * 86_400_000);
+    dayNotes[formatDate(d)] = `Active Note ${i}`;
+  }
+
+  const { client, stats } = createMockImportSupabase({
+    existingHabitIds: [existingFailId, existingOkId],
+    delayMs: 3,
+    failInsertBatchIndices: new Set([0]), // batch 1 fails (50 habits)
+    failUpdateHabitIds: new Set([existingFailId]),
+    failLogBatchIndices: new Set([0]), // log batch 1 fails (500 rows)
+    failNoteBatchIndices: new Set([0]), // note batch 1 fails (50 notes)
+  });
+
+  globalThis.__mockBulkImportAuth = { supabase: client, user: { id: userId } };
+  try {
+    const result = await bulkImportDataAction(
+      { habits, logs, dayNotes, duplicateMode: 'overwrite' },
+      userId
+    );
+
+    assert.equal(result.success, true);
+    assert.equal(result.habitsCreated, 10);
+    assert.equal(result.habitsUpdated, 1);
+    assert.equal(result.logsImported, 5);
+    assert.equal(result.logsSkipped, 1);
+    assert.equal(result.dayNotesImported, 10);
+
+    // Only the Pass 2 link targeting succeeded batch 2 should have been attempted
+    assert.equal(stats.passTwoUpdateCalls.length, 1);
+    assert.equal(stats.passTwoUpdateCalls[0].filters.id, existingOkId);
+    assert.equal(stats.passTwoUpdateCalls[0].payload.replacement_habit_id, batch2NewIds[0]);
+
+    // Deterministic input-order error aggregation even though batch 0 had longer delay
+    assert.deepEqual(result.batchErrors, [
+      'Habit insert batch 1 failed (50 habits).',
+      'Failed to update existing habit "Existing Fail Habit".',
+      'Log batch 1 failed (500 rows).',
+      'Day notes batch 1 failed.',
+    ]);
+  } finally {
+    delete globalThis.__mockBulkImportAuth;
+  }
 });

@@ -15,8 +15,7 @@ const {
   sanitizeRedirectPath,
   safeAvatarUrl,
 } = await import('../src/lib/auth/validation.ts');
-const { getPublicSupabaseConfig, isSupabaseConfigured } =
-  await import('../src/lib/supabase/config.ts');
+const { getPublicSupabaseConfig } = await import('../src/lib/supabase/config.ts');
 
 let mockSupabaseClient = null;
 
@@ -325,7 +324,6 @@ test('safeAvatarUrl accepts HTTPS URLs without credentials and rejects unsafe sc
 test('getPublicSupabaseConfig validates scheme, credentials, loopback, and normalizes dashboard URLs', () => {
   withEnv({}, () => {
     assert.equal(getPublicSupabaseConfig(), null);
-    assert.equal(isSupabaseConfigured(), false);
   });
 
   withEnv(
@@ -335,7 +333,6 @@ test('getPublicSupabaseConfig validates scheme, credentials, loopback, and norma
     },
     () => {
       assert.equal(getPublicSupabaseConfig(), null);
-      assert.equal(isSupabaseConfigured(), false);
     }
   );
 
@@ -369,7 +366,6 @@ test('getPublicSupabaseConfig validates scheme, credentials, loopback, and norma
         url: 'http://127.0.0.1:54321',
         anonKey: 'local-anon-key',
       });
-      assert.equal(isSupabaseConfigured(), true);
     }
   );
 
