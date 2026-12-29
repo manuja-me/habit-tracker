@@ -1,5 +1,7 @@
 export type ActiveTab = 'today' | 'week' | 'planner' | 'projects' | 'heatmap' | 'analytics';
 
+export const DESKTOP_SIDEBAR_QUERY = '(min-width: 1280px)';
+
 export const PRIMARY_VIEW_TAB_IDS: readonly ActiveTab[] = ['today', 'week', 'planner', 'projects'];
 
 export const SECONDARY_VIEW_TAB_IDS: readonly ActiveTab[] = ['heatmap', 'analytics'];
@@ -8,6 +10,21 @@ export const ALL_VIEW_TAB_IDS: readonly ActiveTab[] = [
   ...PRIMARY_VIEW_TAB_IDS,
   ...SECONDARY_VIEW_TAB_IDS,
 ];
+
+export const DESKTOP_VIEW_TAB_IDS: readonly ActiveTab[] = ALL_VIEW_TAB_IDS.filter(
+  (tab) => tab !== 'planner'
+);
+
+export function getVisibleViewTabIds(hidePlannerTab: boolean): readonly ActiveTab[] {
+  return hidePlannerTab ? DESKTOP_VIEW_TAB_IDS : ALL_VIEW_TAB_IDS;
+}
+
+export function resolveActiveTabForViewport(tab: ActiveTab, isDesktopViewport: boolean): ActiveTab {
+  if (isDesktopViewport && tab === 'planner') {
+    return 'today';
+  }
+  return tab;
+}
 
 export function getViewTabId(tab: ActiveTab): string {
   return `view-tab-${tab}`;
