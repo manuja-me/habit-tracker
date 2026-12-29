@@ -9,6 +9,14 @@ export const HABIT_LIST_CONTAINER_SELECTOR = '[data-habit-list-container="true"]
 const EDITABLE_TARGET_SELECTOR =
   'input, textarea, select, [role="combobox"], [role="listbox"], [role="menu"], [role="menuitem"], [contenteditable]:not([contenteditable="false"])';
 const NATIVE_SPACE_TARGET_SELECTOR = 'button, a[href], [role="button"]';
+const NUMERIC_TAB_SHORTCUTS = new Map<string, ActiveTab>([
+  ['1', 'today'],
+  ['2', 'week'],
+  ['3', 'planner'],
+  ['4', 'projects'],
+  ['5', 'heatmap'],
+  ['6', 'analytics'],
+]);
 
 export function readSingleKeyShortcutsEnabled(storage?: Pick<Storage, 'getItem'> | null): boolean {
   const resolvedStorage =
@@ -49,6 +57,7 @@ export interface ShortcutKeyEventLike {
   ctrlKey: boolean;
   metaKey: boolean;
   altKey: boolean;
+  shiftKey?: boolean;
   target: EventTarget | ShortcutTargetLike | null;
   preventDefault: () => void;
 }
@@ -68,6 +77,7 @@ export interface HandleAppShortcutOptions {
   onOpenSettingsModal: () => void;
   onOpenShortcutsModal: () => void;
   setActiveTab: (tab: ActiveTab) => void;
+  onUndo?: () => boolean | void;
   hasAriaModal?: () => boolean;
 }
 
@@ -79,36 +89,60 @@ function isTargetElement(target: unknown): target is ShortcutTargetLike {
   );
 }
 
+function navigateHabitByDelta(options: HandleAppShortcutOptions, delta: 1 | -1): void {
+  const nextIndex = Math.max(
+    0,
+    Math.min(options.displayedDailyHabits.length - 1, options.safeFocusedIndex + delta)
+  );
+  options.onNavigateHabit(nextIndex);
+}
+
+function toggleFocusedHabit(habit: Habit, options: HandleAppShortcutOptions): void {
+  const next = getToggledLog(habit, options.logs[`${habit.id}_${options.selectedDate}`]);
+  options.toggleHabit(habit.id, options.selectedDate, next.completed, next.value);
+}
+
 export function handleAppShortcutKeyDown(
   e: ShortcutKeyEventLike,
   options: HandleAppShortcutOptions
 ): boolean {
-  if (
-    options.hasOpenModal ||
-    e.defaultPrevented ||
-    e.isComposing ||
-    e.ctrlKey ||
-    e.metaKey ||
-    e.altKey
-  ) {
+  if (options.hasOpenModal || e.defaultPrevented || e.isComposing) {
     return false;
   }
 
   const target = e.target;
   const isElement = isTargetElement(target);
-  if (
-    isElement &&
-    (target.closest(EDITABLE_TARGET_SELECTOR) ||
-      (e.key === ' ' && target.closest(NATIVE_SPACE_TARGET_SELECTOR)))
-  ) {
-    return false;
-  }
+  const isEditableTarget = isElement && Boolean(target.closest(EDITABLE_TARGET_SELECTOR));
 
   if (options.hasAriaModal?.()) {
     return false;
   }
 
   const key = e.key.toLowerCase();
+
+  // Ctrl+Z / Cmd+Z (without Alt or Shift) triggers undo even when single-key shortcuts are disabled
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && key === 'z') {
+    if (isEditableTarget || !options.onUndo) {
+      return false;
+    }
+    const didUndo = options.onUndo();
+    if (didUndo === false) {
+      return false;
+    }
+    e.preventDefault();
+    return true;
+  }
+
+  if (e.ctrlKey || e.metaKey || e.altKey) {
+    return false;
+  }
+
+  if (
+    isEditableTarget ||
+    (isElement && e.key === ' ' && target.closest(NATIVE_SPACE_TARGET_SELECTOR))
+  ) {
+    return false;
+  }
   const habit =
     options.activeTab === 'today'
       ? options.displayedDailyHabits[options.safeFocusedIndex]
@@ -118,19 +152,13 @@ export function handleAppShortcutKeyDown(
   // ArrowUp, ArrowDown, and Space are scoped to the habit list container so normal page scrolling works elsewhere
   if (habit && isInsideHabitList && (key === 'arrowdown' || key === 'arrowup')) {
     e.preventDefault();
-    const delta = key === 'arrowdown' ? 1 : -1;
-    const nextIndex = Math.max(
-      0,
-      Math.min(options.displayedDailyHabits.length - 1, options.safeFocusedIndex + delta)
-    );
-    options.onNavigateHabit(nextIndex);
+    navigateHabitByDelta(options, key === 'arrowdown' ? 1 : -1);
     return true;
   }
 
   if (habit && isInsideHabitList && key === ' ') {
     e.preventDefault();
-    const next = getToggledLog(habit, options.logs[`${habit.id}_${options.selectedDate}`]);
-    options.toggleHabit(habit.id, options.selectedDate, next.completed, next.value);
+    toggleFocusedHabit(habit, options);
     return true;
   }
 
@@ -141,19 +169,13 @@ export function handleAppShortcutKeyDown(
 
   if (habit && (key === 'j' || key === 'k')) {
     e.preventDefault();
-    const delta = key === 'j' ? 1 : -1;
-    const nextIndex = Math.max(
-      0,
-      Math.min(options.displayedDailyHabits.length - 1, options.safeFocusedIndex + delta)
-    );
-    options.onNavigateHabit(nextIndex);
+    navigateHabitByDelta(options, key === 'j' ? 1 : -1);
     return true;
   }
 
   if (habit && key === 'x') {
     e.preventDefault();
-    const next = getToggledLog(habit, options.logs[`${habit.id}_${options.selectedDate}`]);
-    options.toggleHabit(habit.id, options.selectedDate, next.completed, next.value);
+    toggleFocusedHabit(habit, options);
     return true;
   }
 
@@ -188,34 +210,10 @@ export function handleAppShortcutKeyDown(
   }
 
   // Switch tabs: 1..6
-  if (e.key === '1') {
+  const targetTab = NUMERIC_TAB_SHORTCUTS.get(e.key);
+  if (targetTab) {
     e.preventDefault();
-    options.setActiveTab('today');
-    return true;
-  }
-  if (e.key === '2') {
-    e.preventDefault();
-    options.setActiveTab('week');
-    return true;
-  }
-  if (e.key === '3') {
-    e.preventDefault();
-    options.setActiveTab('planner');
-    return true;
-  }
-  if (e.key === '4') {
-    e.preventDefault();
-    options.setActiveTab('projects');
-    return true;
-  }
-  if (e.key === '5') {
-    e.preventDefault();
-    options.setActiveTab('heatmap');
-    return true;
-  }
-  if (e.key === '6') {
-    e.preventDefault();
-    options.setActiveTab('analytics');
+    options.setActiveTab(targetTab);
     return true;
   }
 

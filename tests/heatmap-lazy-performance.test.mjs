@@ -223,7 +223,7 @@ test('HeatmapGrid uses delegated handlers with data-day-index and static level c
   );
 
   assert.ok(
-    html.includes('bg-[var(--heatmap-0)]') && html.includes('bg-[var(--heatmap-4)]'),
+    html.includes('bg-(--heatmap-0)') && html.includes('bg-(--heatmap-4)'),
     'rendered cells must use static --heatmap-* token classes'
   );
 });

@@ -529,8 +529,10 @@ function flushPendingWrites() {
       const unattempted = [...pendingWrites.entries()].filter(([, entry]) => !attempted.has(entry));
       if (!unattempted.length) break;
 
-      const unattemptedHabitIds = new Set(
-        unattempted.filter(([key]) => key.startsWith('habit:')).map(([key]) => key.slice(6))
+      const pendingHabitIds = new Set(
+        [...pendingWrites.keys()]
+          .filter((key) => key.startsWith('habit:'))
+          .map((key) => key.slice(6))
       );
 
       const readyLogEntries: Array<[string, PendingWriteEntry]> = [];
@@ -539,7 +541,7 @@ function flushPendingWrites() {
       for (const item of unattempted) {
         const [key, entry] = item;
         if (key.startsWith('log:') && entry.log) {
-          if (!unattemptedHabitIds.has(entry.log.habit_id)) {
+          if (!pendingHabitIds.has(entry.log.habit_id)) {
             readyLogEntries.push(item);
           }
         } else {
@@ -557,25 +559,63 @@ function flushPendingWrites() {
         const batchUserId = readyLogEntries[0][1].userId ?? globalCurrentUser?.id;
 
         tasks.push(async () => {
-          let result: { success: boolean; error?: string };
+          let result: { success: boolean; error?: string; missingHabitIds?: string[] };
           try {
             result = await saveHabitLogsBatchAction(batchLogs, batchUserId);
           } catch {
             result = { success: false, error: 'Could not save changes. Sync to retry.' };
           }
           if (generation !== sessionGeneration) return;
+          if (!result.success) {
+            failure = result.error || 'Could not save changes. Sync to retry.';
+            return;
+          }
+
+          const missingHabitIds = new Set(result.missingHabitIds ?? []);
+          const prunedLogKeys: string[] = [];
           let removedAny = false;
+
           for (const [key, entry] of readyLogEntries) {
             if (pendingWrites.get(key) !== entry) continue;
-            if (result.success) {
+            const habitId = entry.log!.habit_id;
+            if (missingHabitIds.has(habitId)) {
+              if (pendingWrites.has(`habit:${habitId}`)) {
+                attempted.delete(entry);
+                continue;
+              }
               pendingWrites.delete(key);
               removedAny = true;
+              prunedLogKeys.push(key.slice(4));
             } else {
-              failure = result.error || 'Could not save changes. Sync to retry.';
+              pendingWrites.delete(key);
+              removedAny = true;
+            }
+          }
+
+          if (prunedLogKeys.length > 0) {
+            let logsChanged = false;
+            const nextLogs = { ...globalLogs };
+            for (const logKey of prunedLogKeys) {
+              if (logKey in nextLogs) {
+                delete nextLogs[logKey];
+                logsChanged = true;
+              }
+            }
+            if (logsChanged) {
+              globalLogs = nextLogs;
+              localRevision++;
+              broadcastLogDelta({}, prunedLogKeys, globalLogsWatermark);
+            }
+            if (globalCurrentUser) {
+              cancelScheduledPersistLocalData();
+              persistLocalData(globalHabits, globalLogs, globalCurrentUser.id);
             }
           }
           if (removedAny && globalCurrentUser) {
             schedulePersistPendingKeys(globalCurrentUser.id);
+            if (prunedLogKeys.length > 0) {
+              flushPendingKeysPersistence();
+            }
           }
         });
       }
@@ -872,6 +912,7 @@ export function clearLocalUserData() {
           `zenith_last_ack_absence_at_${prevUserId}`,
           `zenith_pending_keys_${prevUserId}`,
           'zenith_player_level',
+          'zenith_last_celebrated_date',
         ];
         for (const key of keysToPurge) {
           localStorage.removeItem(key);
@@ -1193,11 +1234,14 @@ async function executeHistoricalLogLoad(): Promise<void> {
   return activeHistoryPromise;
 }
 
-async function executeCloudSync(isBackground = false): Promise<void> {
+async function executeCloudSync(
+  isBackground = false,
+  ignoreMutationCooldown = false
+): Promise<void> {
   const user = globalCurrentUser;
   if (!isUnlocked() || !user) return;
   if (activeSyncPromise) return activeSyncPromise;
-  if (isBackground && Date.now() - lastLocalMutationTime < 3500) return;
+  if (isBackground && !ignoreMutationCooldown && Date.now() - lastLocalMutationTime < 3500) return;
 
   const generation = sessionGeneration;
   activeSyncPromise = (async () => {
@@ -1330,7 +1374,7 @@ let hasStartedSyncLoop = false;
 let lastSuccessfulSyncTime = 0;
 let lastUserInteractionTime = Date.now();
 
-function initGlobalSyncCoordinator() {
+export function initGlobalSyncCoordinator() {
   if (typeof window === 'undefined' || hasStartedSyncLoop) return;
   hasStartedSyncLoop = true;
   ensurePersistenceLifecycleListeners();
@@ -1349,7 +1393,7 @@ function initGlobalSyncCoordinator() {
   window.addEventListener('touchstart', recordInteraction, { passive: true });
   window.addEventListener('click', recordInteraction, { passive: true });
 
-  setInterval(() => {
+  const syncInterval = setInterval(() => {
     if (typeof document === 'undefined') return;
     if (document.visibilityState !== 'visible') return;
     if (Date.now() - lastUserInteractionTime > 5 * 60 * 1000) return;
@@ -1357,6 +1401,9 @@ function initGlobalSyncCoordinator() {
 
     void executeCloudSync(true);
   }, 60000);
+  if (typeof syncInterval === 'object' && syncInterval !== null && 'unref' in syncInterval) {
+    (syncInterval as { unref?: () => void }).unref?.();
+  }
 
   const handleFocusOrVisibility = () => {
     recordInteraction();
@@ -1367,7 +1414,12 @@ function initGlobalSyncCoordinator() {
     }
   };
 
+  const handleOnline = () => {
+    void executeCloudSync(true, true);
+  };
+
   window.addEventListener('focus', handleFocusOrVisibility);
+  window.addEventListener('online', handleOnline);
   document.addEventListener('visibilitychange', handleFocusOrVisibility);
 }
 

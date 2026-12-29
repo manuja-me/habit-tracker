@@ -48,7 +48,7 @@ export function isPlannerNoteExpired(
     const createdDate = /^\d{4}-\d{2}-\d{2}$/.test(createdAtIso)
       ? parseISO(createdAtIso)
       : new Date(createdAtIso);
-    if (!isNaN(createdDate.getTime())) {
+    if (!Number.isNaN(createdDate.getTime())) {
       if (addMonths(createdDate, PLANNER_RETENTION_MONTHS).getTime() <= now.getTime()) {
         return true;
       }
@@ -62,7 +62,7 @@ export function isPlannerNoteExpired(
     const noteDate = parseISO(dateStr);
     const todayStart = parseISO(format(now, 'yyyy-MM-dd'));
     if (
-      !isNaN(noteDate.getTime()) &&
+      !Number.isNaN(noteDate.getTime()) &&
       addMonths(noteDate, PLANNER_RETENTION_MONTHS).getTime() <= todayStart.getTime()
     ) {
       return true;
@@ -102,17 +102,6 @@ export function formatDayName(dateStr: string): string {
   return format(date, 'EEE');
 }
 
-export function formatRelativeDate(dateStr: string): string {
-  const today = getTodayDateString();
-  const yesterday = format(subDays(new Date(), 1), 'yyyy-MM-dd');
-  const tomorrow = format(addDays(new Date(), 1), 'yyyy-MM-dd');
-
-  if (dateStr === today) return 'Today';
-  if (dateStr === yesterday) return 'Yesterday';
-  if (dateStr === tomorrow) return 'Tomorrow';
-  return formatDisplayDate(dateStr);
-}
-
 export function getWeekDays(referenceDateStr: string = getTodayDateString()): string[] {
   const refDate = parseISO(referenceDateStr);
   // Start week on Monday
@@ -124,20 +113,11 @@ export function getWeekDays(referenceDateStr: string = getTodayDateString()): st
   return days;
 }
 
-export function getLastNDays(n: number): string[] {
-  const days: string[] = [];
-  const today = new Date();
-  for (let i = n - 1; i >= 0; i--) {
-    days.push(format(subDays(today, i), 'yyyy-MM-dd'));
-  }
-  return days;
-}
-
 export function getHabitCreatedDateString(habit: Habit, fallbackStr?: string): string {
   if (!habit.created_at) return fallbackStr || getTodayDateString();
   if (/^\d{4}-\d{2}-\d{2}$/.test(habit.created_at)) return habit.created_at;
   const parsed = new Date(habit.created_at);
-  if (isNaN(parsed.getTime())) return habit.created_at.split('T')[0];
+  if (Number.isNaN(parsed.getTime())) return habit.created_at.split('T')[0];
   return format(parsed, 'yyyy-MM-dd');
 }
 
