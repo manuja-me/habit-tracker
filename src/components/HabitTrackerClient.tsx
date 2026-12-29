@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo, useEffect, useCallback, useSyncExternalStore } from 'react';
+import { useState, useMemo, useEffect, useCallback, useRef, useSyncExternalStore } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { Award, X } from 'lucide-react';
@@ -37,6 +37,14 @@ import { DailyHabitsList } from './DailyHabitsList';
 import type { HabitFormData } from './HabitModal';
 import { LoadingScreen } from './LoadingScreen';
 import { AppFooter } from './AppFooter';
+import { UndoToast } from './UndoToast';
+import {
+  formatArchiveUndoMessage,
+  formatHabitToggleUndoMessage,
+  getHabitLogUndoSnapshot,
+  isHabitLogMutationAllowed,
+  type UndoToastEntry,
+} from '../lib/utils/undo';
 import {
   checkInactivity,
   recordCurrentVisit,
@@ -177,6 +185,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     addHabit,
     updateHabit,
     archiveHabit,
+    restoreHabit,
     deleteHabit,
     reorderHabits,
     loadHistoricalLogs,
@@ -195,6 +204,8 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
   const [absenceInfo, setAbsenceInfo] = useState<AbsenceDetectionResult | null>(null);
   const [isAbsenceModalOpen, setIsAbsenceModalOpen] = useState(false);
   const [dismissedToastLevel, setDismissedToastLevel] = useState<number | null>(null);
+  const [undoEntry, setUndoEntry] = useState<UndoToastEntry | null>(null);
+  const undoIdRef = useRef(0);
 
   const [focusedIndex, setFocusedIndex] = useState<number>(0);
   const [focusRequestId, setFocusRequestId] = useState<number>(0);
@@ -516,6 +527,69 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     setFocusRequestId((prev) => prev + 1);
   }, []);
 
+  const handleDismissUndo = useCallback(() => {
+    setUndoEntry(null);
+  }, []);
+
+  const handleUndoAction = useCallback(() => {
+    if (!undoEntry) return false;
+    const { undo } = undoEntry;
+    setUndoEntry(null);
+    undo();
+    return true;
+  }, [undoEntry]);
+
+  const handleArchiveHabitWithUndo = useCallback(
+    (habitId: string) => {
+      const habit = habits.find((h) => h.id === habitId);
+      void archiveHabit(habitId);
+      if (!habit) return;
+      undoIdRef.current += 1;
+      setUndoEntry({
+        id: undoIdRef.current,
+        message: formatArchiveUndoMessage(habit.title),
+        undo: () => {
+          void restoreHabit(habitId);
+        },
+      });
+    },
+    [habits, archiveHabit, restoreHabit]
+  );
+
+  const handleToggleHabitWithUndo = useCallback(
+    (
+      habitId: string,
+      dateStr: string,
+      completed?: boolean,
+      value?: number,
+      status?: HabitLogStatus
+    ) => {
+      const habit = habits.find((h) => h.id === habitId);
+      const priorLog = logs[`${habitId}_${dateStr}`];
+      const allowed = habit ? isHabitLogMutationAllowed(habit, dateStr, status) : false;
+
+      void toggleHabit(habitId, dateStr, completed, value, status);
+
+      if (!habit || !allowed) return;
+      const snapshot = getHabitLogUndoSnapshot(habit, priorLog);
+      undoIdRef.current += 1;
+      setUndoEntry({
+        id: undoIdRef.current,
+        message: formatHabitToggleUndoMessage({
+          habit,
+          priorLog,
+          completed,
+          value,
+          status,
+        }),
+        undo: () => {
+          void toggleHabit(habitId, dateStr, snapshot.completed, snapshot.value, snapshot.status);
+        },
+      });
+    },
+    [habits, logs, toggleHabit]
+  );
+
   const hasOpenModal =
     isSettingsModalOpen ||
     isImportModalOpen ||
@@ -537,11 +611,12 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     logs,
     selectedDate,
     setSelectedDate,
-    toggleHabit,
+    toggleHabit: handleToggleHabitWithUndo,
     onOpenAddModal: () => handleOpenAddModal('do'),
     onOpenSettingsModal: () => setIsSettingsModalOpen(true),
     onOpenShortcutsModal: () => setIsShortcutsModalOpen(true),
     setActiveTab,
+    onUndo: undoEntry ? handleUndoAction : undefined,
   });
 
   if (!isUnlocked || !isVaultReady) {
@@ -603,9 +678,9 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
                   safeFocusedIndex={safeFocusedIndex}
                   focusRequestId={focusRequestId}
                   onFocusIndex={setFocusedIndex}
-                  onToggleHabit={toggleHabit}
+                  onToggleHabit={handleToggleHabitWithUndo}
                   onEditHabit={handleEditHabit}
-                  onArchiveHabit={archiveHabit}
+                  onArchiveHabit={handleArchiveHabitWithUndo}
                   onDeleteHabit={deleteHabit}
                   onReorderHabits={reorderHabits}
                   onOpenAddModal={handleOpenAddModal}
@@ -654,7 +729,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
               logs={logs}
               selectedDate={selectedDate}
               onSelectDate={setSelectedDate}
-              onToggle={toggleHabit}
+              onToggle={handleToggleHabitWithUndo}
             />
           )}
 
@@ -706,7 +781,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
           isOpen={isHabitModalOpen}
           onClose={() => setIsHabitModalOpen(false)}
           onSave={handleSaveHabit}
-          onArchive={archiveHabit}
+          onArchive={handleArchiveHabitWithUndo}
           editingHabit={editingHabit}
           initialNature={modalInitialNature}
           availableHabits={habits}
@@ -754,30 +829,36 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
         />
       )}
 
-      {/* Level Up Editorial Toast */}
-      {showLevelUpToast && levelUpToast && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="fixed bottom-24 md:bottom-6 right-4 sm:right-6 z-50 max-w-xs pl-4 pr-2 py-3 bg-card border border-main border-l-4 border-l-positive rounded-[12px] shadow-dialog dialog-panel-in flex items-center gap-3"
-        >
-          <div className="w-9 h-9 rounded-[8px] bg-positive-soft text-positive flex items-center justify-center shrink-0">
-            <Award className="w-5 h-5" aria-hidden="true" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="text-xs font-medium text-positive">Level reached</div>
-            <div className="text-sm font-medium text-main tabular-nums truncate">
-              Level {levelUpToast.level}, {levelUpToast.tierName}
+      {/* Stacked Editorial Toasts (Level Up + Undo) */}
+      {(showLevelUpToast || undoEntry) && (
+        <div className="fixed bottom-24 md:bottom-6 right-4 sm:right-6 z-50 flex flex-col items-end gap-3 pointer-events-none max-w-[calc(100vw-2rem)]">
+          {showLevelUpToast && levelUpToast && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="pointer-events-auto max-w-xs pl-4 pr-2 py-3 bg-card border border-main border-l-4 border-l-positive rounded-[12px] shadow-dialog dialog-panel-in flex items-center gap-3"
+            >
+              <div className="w-9 h-9 rounded-[8px] bg-positive-soft text-positive flex items-center justify-center shrink-0">
+                <Award className="w-5 h-5" aria-hidden="true" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="text-xs font-medium text-positive">Level reached</div>
+                <div className="text-sm font-medium text-main tabular-nums truncate">
+                  Level {levelUpToast.level}, {levelUpToast.tierName}
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Dismiss notification"
+                onClick={() => setDismissedToastLevel(levelUpToast.level)}
+                className="flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-[8px] text-sub hover:text-main hover:bg-subtle transition-colors"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
             </div>
-          </div>
-          <button
-            type="button"
-            aria-label="Dismiss notification"
-            onClick={() => setDismissedToastLevel(levelUpToast.level)}
-            className="flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-[8px] text-sub hover:text-main hover:bg-subtle transition-colors"
-          >
-            <X className="w-4 h-4" aria-hidden="true" />
-          </button>
+          )}
+
+          <UndoToast entry={undoEntry} onUndo={handleUndoAction} onDismiss={handleDismissUndo} />
         </div>
       )}
     </div>
