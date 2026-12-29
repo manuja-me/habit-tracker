@@ -2,18 +2,56 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { registerHooks } from 'node:module';
+import ts from 'typescript';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
+    if (specifier === 'next/dynamic') {
+      return {
+        url: 'data:text/javascript,export default function dynamic() { return () => null; }',
+        shortCircuit: true,
+      };
+    }
     try {
       return nextResolve(specifier, context);
     } catch (err) {
-      if (specifier.startsWith('.') && !specifier.endsWith('.ts')) {
-        return nextResolve(`${specifier}.ts`, context);
+      if (specifier.startsWith('.')) {
+        for (const ext of ['.ts', '.tsx']) {
+          if (!specifier.endsWith(ext)) {
+            try {
+              return nextResolve(`${specifier}${ext}`, context);
+            } catch {
+              // try next extension
+            }
+          }
+        }
       }
       throw err;
     }
+  },
+  load(url, context, nextLoad) {
+    if (url.includes('/src/') && (url.endsWith('.tsx') || url.endsWith('.ts'))) {
+      const source = readFileSync(fileURLToPath(url), 'utf8');
+      const transpiled = ts.transpileModule(source, {
+        compilerOptions: {
+          module: ts.ModuleKind.ESNext,
+          target: ts.ScriptTarget.ES2022,
+          jsx: ts.JsxEmit.React,
+          esModuleInterop: true,
+        },
+        fileName: fileURLToPath(url),
+      });
+      return {
+        format: 'module',
+        source: transpiled.outputText,
+        shortCircuit: true,
+      };
+    }
+    return nextLoad(url, context);
   },
 });
 
@@ -30,6 +68,11 @@ const {
 
 const { ALL_VIEW_TAB_IDS, getNextViewTab, getViewTabId, getViewTabPanelId } =
   await import('../src/lib/utils/viewTabs.ts');
+
+const { Switch } = await import('../src/components/ui/Switch.tsx');
+const { CycleStateButton, buildCycleStateAriaLabel } =
+  await import('../src/components/ui/CycleStateButton.tsx');
+const { MinimalHabitItem } = await import('../src/components/MinimalHabitItem.tsx');
 
 class FakeHTMLElement {
   constructor(tagName, id = '') {
@@ -304,4 +347,296 @@ test('component sources preserve required ARIA, portal, and semantic list contra
   assert.match(pageSrc, /role="tabpanel"/);
   assert.match(pageSrc, /id=\{getViewTabPanelId\(activeTab\)\}/);
   assert.match(pageSrc, /aria-labelledby=\{getViewTabId\(activeTab\)\}/);
+});
+
+test('Switch primitive renders role="switch", aria-checked, label associations, and 44px target without aria-pressed', () => {
+  const checkedHtml = renderToStaticMarkup(
+    React.createElement(Switch, {
+      checked: true,
+      onCheckedChange: () => {},
+      'aria-labelledby': 'reminder-label',
+      'aria-describedby': 'reminder-desc',
+      checkedLabel: 'Enabled',
+      uncheckedLabel: 'Disabled',
+    })
+  );
+
+  assert.match(checkedHtml, /<button[^>]*type="button"/);
+  assert.match(checkedHtml, /role="switch"/);
+  assert.match(checkedHtml, /aria-checked="true"/);
+  assert.match(checkedHtml, /aria-labelledby="reminder-label"/);
+  assert.match(checkedHtml, /aria-describedby="reminder-desc"/);
+  assert.match(checkedHtml, /min-h-\[44px\]/);
+  assert.match(checkedHtml, /min-w-\[44px\]/);
+  assert.match(checkedHtml, /Enabled/);
+  assert.doesNotMatch(checkedHtml, /aria-pressed/);
+
+  const uncheckedHtml = renderToStaticMarkup(
+    React.createElement(Switch, {
+      checked: false,
+      onCheckedChange: () => {},
+      'aria-labelledby': 'reminder-label',
+      'aria-describedby': 'reminder-desc',
+      checkedLabel: 'Enabled',
+      uncheckedLabel: 'Disabled',
+    })
+  );
+
+  assert.match(uncheckedHtml, /aria-checked="false"/);
+  assert.match(uncheckedHtml, /Disabled/);
+
+  // Verify onCheckedChange toggles value on click
+  let nextValue = null;
+  const element = Switch({
+    checked: false,
+    onCheckedChange: (val) => {
+      nextValue = val;
+    },
+    'aria-labelledby': 'reminder-label',
+  });
+  element.props.onClick();
+  assert.equal(nextValue, true);
+});
+
+test('CycleStateButton renders structured aria-label without aria-pressed and invokes onCycle and onAnnounce', () => {
+  assert.equal(
+    buildCycleStateAriaLabel('Coffee, Dec 27', 'clean', 'Mark slipped'),
+    'Coffee, Dec 27: clean. Mark slipped.'
+  );
+
+  const html = renderToStaticMarkup(
+    React.createElement(
+      CycleStateButton,
+      {
+        subjectLabel: 'Coffee, Dec 27',
+        currentStateLabel: 'clean',
+        nextActionLabel: 'Mark slipped',
+        nextStateLabel: 'slipped',
+        onCycle: () => {},
+        onAnnounce: () => {},
+      },
+      '27'
+    )
+  );
+
+  assert.match(html, /<button[^>]*type="button"/);
+  assert.match(html, /aria-label="Coffee, Dec 27: clean\. Mark slipped\."/);
+  assert.match(html, /min-h-\[44px\]/);
+  assert.match(html, /min-w-\[44px\]/);
+  assert.doesNotMatch(html, /aria-pressed/);
+
+  let cycled = 0;
+  let announced = '';
+  const element = CycleStateButton({
+    subjectLabel: 'Coffee, Dec 27',
+    currentStateLabel: 'clean',
+    nextActionLabel: 'Mark slipped',
+    nextStateLabel: 'slipped',
+    onCycle: () => {
+      cycled += 1;
+    },
+    onAnnounce: (msg) => {
+      announced = msg;
+    },
+    children: '27',
+  });
+  element.props.onClick({});
+  assert.equal(cycled, 1);
+  assert.equal(announced, 'Coffee, Dec 27 marked as slipped.');
+});
+
+test('MinimalHabitItem renders one composite toggle button with accurate build, quit, and skipped semantics', () => {
+  const baseStats = {
+    currentStreak: 3,
+    longestStreak: 5,
+    totalCompletions: 10,
+    completionRate30Days: 80,
+  };
+  const dateStr = '2026-12-28';
+
+  const buildHabit = {
+    id: 'h-build',
+    title: 'Read 20 pages',
+    description: 'Before bed',
+    category: 'learning',
+    color: '#FE8019',
+    icon: 'Flame',
+    type: 'boolean',
+    nature: 'do',
+    target_value: 1,
+    target_unit: '',
+    frequency: 'daily',
+    created_at: '2026-12-01T00:00:00Z',
+    archived: false,
+    sort_order: 0,
+  };
+
+  // Build habit: incomplete
+  const incompleteHtml = renderToStaticMarkup(
+    React.createElement(MinimalHabitItem, {
+      habit: buildHabit,
+      stats: baseStats,
+      dateStr,
+      onToggle: () => {},
+      onEdit: () => {},
+      onDelete: () => {},
+    })
+  );
+  assert.match(incompleteHtml, /aria-pressed="false"/);
+  assert.match(incompleteHtml, /aria-label="Read 20 pages: not completed"/);
+  // Title is inside the composite button, not a separate unlabeled button
+  assert.doesNotMatch(incompleteHtml, /<button[^>]*>Read 20 pages<\/button>/);
+
+  // Build habit: completed
+  const completedHtml = renderToStaticMarkup(
+    React.createElement(MinimalHabitItem, {
+      habit: buildHabit,
+      log: {
+        id: 'l-1',
+        habit_id: 'h-build',
+        date: dateStr,
+        completed: true,
+        value: 1,
+        status: 'completed',
+      },
+      stats: baseStats,
+      dateStr,
+      onToggle: () => {},
+      onEdit: () => {},
+      onDelete: () => {},
+    })
+  );
+  assert.match(completedHtml, /aria-pressed="true"/);
+  assert.match(completedHtml, /aria-label="Read 20 pages: completed"/);
+
+  // Build habit: skipped (composite toggle omits aria-pressed, announces skipped status)
+  const skippedHtml = renderToStaticMarkup(
+    React.createElement(MinimalHabitItem, {
+      habit: buildHabit,
+      log: {
+        id: 'l-2',
+        habit_id: 'h-build',
+        date: dateStr,
+        completed: false,
+        value: 0,
+        status: 'skipped',
+      },
+      stats: baseStats,
+      dateStr,
+      onToggle: () => {},
+      onEdit: () => {},
+      onDelete: () => {},
+    })
+  );
+  assert.match(skippedHtml, /aria-label="Read 20 pages: skipped\. Mark complete"/);
+  assert.doesNotMatch(
+    skippedHtml,
+    /<button[^>]*aria-pressed="[^"]*"[^>]*aria-label="Read 20 pages: skipped\. Mark complete"/
+  );
+
+  // Quit habit: clean & slipped (composite toggle omits aria-pressed, announces clean/slipped)
+  const quitHabit = {
+    ...buildHabit,
+    id: 'h-quit',
+    title: 'No caffeine',
+    nature: 'dont',
+  };
+
+  const cleanHtml = renderToStaticMarkup(
+    React.createElement(MinimalHabitItem, {
+      habit: quitHabit,
+      stats: baseStats,
+      dateStr,
+      onToggle: () => {},
+      onEdit: () => {},
+      onDelete: () => {},
+    })
+  );
+  assert.match(cleanHtml, /aria-label="No caffeine: clean today\. Mark as slipped"/);
+  assert.doesNotMatch(
+    cleanHtml,
+    /<button[^>]*aria-pressed="[^"]*"[^>]*aria-label="No caffeine: clean today\. Mark as slipped"/
+  );
+
+  const slippedHtml = renderToStaticMarkup(
+    React.createElement(MinimalHabitItem, {
+      habit: quitHabit,
+      log: {
+        id: 'l-3',
+        habit_id: 'h-quit',
+        date: dateStr,
+        completed: false,
+        value: 1,
+        status: 'incomplete',
+      },
+      stats: baseStats,
+      dateStr,
+      onToggle: () => {},
+      onEdit: () => {},
+      onDelete: () => {},
+    })
+  );
+  assert.match(slippedHtml, /aria-label="No caffeine: slipped today\. Mark as clean"/);
+  assert.doesNotMatch(
+    slippedHtml,
+    /<button[^>]*aria-pressed="[^"]*"[^>]*aria-label="No caffeine: slipped today\. Mark as clean"/
+  );
+});
+
+test('updated components adopt Switch, CycleStateButton, and non-conflicting toggle semantics', () => {
+  const root = process.cwd();
+  const urgeSurferSrc = readFileSync(resolve(root, 'src/components/UrgeSurferModal.tsx'), 'utf8');
+  const notificationSrc = readFileSync(
+    resolve(root, 'src/components/NotificationModal.tsx'),
+    'utf8'
+  );
+  const settingsSrc = readFileSync(resolve(root, 'src/components/SettingsModal.tsx'), 'utf8');
+  const absenceSrc = readFileSync(resolve(root, 'src/components/AbsenceCatchUpModal.tsx'), 'utf8');
+  const habitItemSrc = readFileSync(resolve(root, 'src/components/MinimalHabitItem.tsx'), 'utf8');
+
+  // UrgeSurferModal: Pause/Resume action button omits aria-pressed
+  assert.doesNotMatch(urgeSurferSrc, /aria-pressed/);
+  assert.match(urgeSurferSrc, /<span>Pause<\/span>/);
+  assert.match(urgeSurferSrc, /<span>Resume<\/span>/);
+
+  // NotificationModal: uses shared Switch with stable aria-labelledby and aria-describedby IDs
+  assert.match(notificationSrc, /import\s+\{\s*Switch\s*\}\s+from\s+['"]\.\/ui\/Switch['"]/);
+  assert.match(
+    notificationSrc,
+    /<Switch[\s\S]*?aria-labelledby="notification-reminder-status-label"/
+  );
+  assert.match(notificationSrc, /aria-describedby="notification-reminder-status-desc"/);
+  assert.match(notificationSrc, /id="notification-reminder-status-label"/);
+  assert.match(notificationSrc, /id="notification-reminder-status-desc"/);
+  assert.doesNotMatch(notificationSrc, /aria-pressed/);
+
+  // SettingsModal: reuses shared Switch primitive
+  assert.match(settingsSrc, /import\s+\{\s*Switch\s*\}\s+from\s+['"]\.\/ui\/Switch['"]/);
+  assert.match(settingsSrc, /<Switch[\s\S]*?aria-labelledby="settings-single-key-shortcuts-label"/);
+  assert.match(settingsSrc, /aria-describedby="settings-single-key-shortcuts-desc"/);
+  assert.doesNotMatch(settingsSrc, /role="switch"/);
+
+  // AbsenceCatchUpModal: uses CycleStateButton for both quit & build dates, omits aria-pressed, renders polite live region
+  assert.match(
+    absenceSrc,
+    /import\s+\{\s*CycleStateButton\s*\}\s+from\s+['"]\.\/ui\/CycleStateButton['"]/
+  );
+  const cycleButtonMatches = absenceSrc.match(/<CycleStateButton\b/g) ?? [];
+  assert.equal(
+    cycleButtonMatches.length,
+    2,
+    'AbsenceCatchUpModal must use CycleStateButton for both quit and build habit dates'
+  );
+  assert.doesNotMatch(absenceSrc, /aria-pressed/);
+  assert.match(absenceSrc, /aria-live="polite"/);
+  assert.match(absenceSrc, /className="sr-only"/);
+
+  // MinimalHabitItem: preserves setToggleButtonRef and uses one handleToggleClick button
+  assert.match(habitItemSrc, /ref=\{setToggleButtonRef\}/);
+  const toggleClickMatches = habitItemSrc.match(/onClick=\{handleToggleClick\}/g) ?? [];
+  assert.equal(
+    toggleClickMatches.length,
+    1,
+    'MinimalHabitItem must have only one composite toggle button bound to handleToggleClick'
+  );
 });
