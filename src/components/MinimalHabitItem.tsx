@@ -1,9 +1,11 @@
 'use client';
 
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import {
   Archive,
+  ArrowDown,
+  ArrowUp,
   Check,
   Flame,
   Edit3,
@@ -33,6 +35,8 @@ import {
   isHabitSlipped,
 } from '../lib/utils/habit-input';
 import { calculateWeaningStatus, type WeaningStatus } from '../lib/utils/tapering';
+import type { ReorderDirection } from '../lib/utils/habit-reorder';
+import { ActionMenu, type ActionMenuItem } from './ui/ActionMenu';
 import { Progress } from './ui/progress';
 
 const UrgeSurferModal = dynamic(
@@ -60,8 +64,12 @@ export interface MinimalHabitItemProps {
   dateStr: string;
   isFocused?: boolean;
   isDraggable?: boolean;
+  canMoveUp?: boolean;
+  canMoveDown?: boolean;
+  sectionIndex?: number;
   onRegisterToggleButton?: (habitId: string, el: HTMLButtonElement | null) => void;
   onFocusRow?: (habitId: string) => void;
+  onMoveHabit?: (habitId: string, direction: ReorderDirection) => void;
   onToggle: (
     habitId: string,
     dateStr: string,
@@ -90,8 +98,12 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
   dateStr,
   isFocused,
   isDraggable = true,
+  canMoveUp = false,
+  canMoveDown = false,
+  sectionIndex,
   onRegisterToggleButton,
   onFocusRow,
+  onMoveHabit,
   onToggle,
   onEdit,
   onArchive,
@@ -104,6 +116,7 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
   const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
   const [isUrgeSurferOpen, setIsUrgeSurferOpen] = useState(false);
   const [numericDraft, setNumericDraft] = useState<string | null>(null);
+  const didDragRef = useRef(false);
 
   const setToggleButtonRef = useCallback(
     (el: HTMLButtonElement | null) => {
@@ -115,6 +128,45 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
   const handleFocusCapture = useCallback(() => {
     onFocusRow?.(habit.id);
   }, [habit.id, onFocusRow]);
+
+  const handleRowDragStart = useCallback(
+    (e: React.DragEvent<HTMLDivElement>) => {
+      didDragRef.current = true;
+      onDragStart?.(habit.id, e);
+    },
+    [habit.id, onDragStart]
+  );
+
+  const handleRowDragEnd = useCallback(() => {
+    onDragEnd?.();
+    window.setTimeout(() => {
+      didDragRef.current = false;
+    }, 0);
+  }, [onDragEnd]);
+
+  const handleBeforeOpenReorderMenu = useCallback(() => !didDragRef.current, []);
+
+  const reorderMenuItems = useMemo<ActionMenuItem[]>(
+    () => [
+      {
+        id: 'move-up',
+        label: 'Move up',
+        icon: <ArrowUp className="w-4 h-4 shrink-0 text-sub" aria-hidden="true" />,
+        disabled: !canMoveUp,
+        keepOpen: true,
+        onSelect: () => onMoveHabit?.(habit.id, 'up'),
+      },
+      {
+        id: 'move-down',
+        label: 'Move down',
+        icon: <ArrowDown className="w-4 h-4 shrink-0 text-sub" aria-hidden="true" />,
+        disabled: !canMoveDown,
+        keepOpen: true,
+        onSelect: () => onMoveHabit?.(habit.id, 'down'),
+      },
+    ],
+    [canMoveUp, canMoveDown, habit.id, onMoveHabit]
+  );
 
   const isDont = habit.nature === 'dont';
   const isWeekly = isWeeklyQuotaHabit(habit);
@@ -223,10 +275,10 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
       role="listitem"
       draggable={isDraggable}
       onFocusCapture={onFocusRow ? handleFocusCapture : undefined}
-      onDragStart={onDragStart ? (e) => onDragStart(habit.id, e) : undefined}
+      onDragStart={onDragStart ? handleRowDragStart : undefined}
       onDragOver={onDragOver}
       onDrop={onDrop ? (e) => onDrop(habit.id, e) : undefined}
-      onDragEnd={onDragEnd}
+      onDragEnd={onDragEnd ? handleRowDragEnd : undefined}
       className={`group relative px-2.5 sm:px-3.5 py-2.5 sm:py-3 transition-colors ${
         isFocused
           ? 'bg-subtle/55 shadow-[inset_3px_0_0_var(--accent)]'
@@ -242,13 +294,17 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
         {/* Left: Drag Handle, 44x44 Toggle, Title & Metadata */}
         <div className="flex items-start sm:items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
           {isDraggable && (
-            <div
-              className="hidden sm:flex items-center justify-center w-5 h-11 text-muted/60 hover:text-sub cursor-grab active:cursor-grabbing shrink-0"
-              title="Drag to reorder"
-              aria-hidden="true"
-            >
-              <GripVertical className="w-3.5 h-3.5" aria-hidden="true" />
-            </div>
+            <ActionMenu
+              items={reorderMenuItems}
+              triggerLabel={`Reorder ${habit.title}`}
+              triggerTitle="Drag or press to reorder"
+              menuLabel={`Reorder ${habit.title}`}
+              disabled={!onMoveHabit || (!canMoveUp && !canMoveDown)}
+              anchorKey={sectionIndex}
+              onBeforeOpen={handleBeforeOpenReorderMenu}
+              triggerClassName="flex items-center justify-center w-7 h-11 min-w-[28px] min-h-[44px] rounded-[6px] text-muted hover:text-main hover:bg-subtle/60 cursor-grab active:cursor-grabbing shrink-0 transition-colors touch-manipulation disabled:opacity-35 disabled:cursor-default"
+              triggerContent={<GripVertical className="w-4 h-4" aria-hidden="true" />}
+            />
           )}
 
           {/* Composite Completion / Status + Title Toggle Control */}
