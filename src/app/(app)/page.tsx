@@ -42,6 +42,7 @@ export default async function HabitTrackerPage({
         dayNotes: data.dayNotes,
         lastActiveAt: data.lastActiveAt,
         isConfigured: data.isConfigured,
+        windowStartDate: data.windowStartDate,
         initialTab,
         initialDate: data.initialDate,
       }}

@@ -11,6 +11,22 @@ import {
 import type { Habit } from '../types';
 
 export const PLANNER_RETENTION_MONTHS = 3;
+export const RECENT_HISTORY_WINDOW_DAYS = 60;
+
+export function getRecentHistoryWindowStartDate(now: Date = new Date()): string {
+  return format(subDays(now, RECENT_HISTORY_WINDOW_DAYS), 'yyyy-MM-dd');
+}
+
+export function hasHabitsOlderThanRecentWindow(
+  habits: Habit[],
+  nowMs: number = Date.now()
+): boolean {
+  const cutoffMs = nowMs - RECENT_HISTORY_WINDOW_DAYS * 24 * 60 * 60 * 1000;
+  return habits.some((habit) => {
+    const createdMs = Date.parse(habit.created_at);
+    return Number.isFinite(createdMs) && createdMs < cutoffMs;
+  });
+}
 
 export function getPlannerCutoffDate(now: Date = new Date()): Date {
   return subMonths(now, PLANNER_RETENTION_MONTHS);
