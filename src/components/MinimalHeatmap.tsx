@@ -1,10 +1,14 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Flame, LucideIcon } from 'lucide-react';
+import { ChevronRight, Flame, LucideIcon } from 'lucide-react';
 import { loadHistoricalLogs, shallowEqual, useHabitStoreSelector } from '../lib/store';
 import { Habit, HabitLog, HabitStats, HeatmapCalendarDay, HeatmapDay } from '../lib/types';
-import { getRecentHistoryWindowStartDate, hasHabitsOlderThanRecentWindow } from '../lib/utils/date';
+import {
+  getRecentHistoryWindowStartDate,
+  hasHabitsOlderThanRecentWindow,
+  isWeeklyQuotaHabit,
+} from '../lib/utils/date';
 import { getHabitIcon } from '../lib/utils/icons';
 import {
   buildHeatmapCalendarWindow,
@@ -17,6 +21,7 @@ interface MinimalHeatmapProps {
   habits: Habit[];
   logs: Record<string, HabitLog>;
   statsMap?: Record<string, HabitStats>;
+  onInspectHabit?: (habit: Habit) => void;
 }
 
 interface SelectedDayDetail {
@@ -356,6 +361,7 @@ interface HabitHeatmapRowProps {
   selectedDate: string | null;
   isIntersecting: boolean;
   onSelectDay: (day: HeatmapDay, scopeLabel: string) => void;
+  onInspectHabit?: (habit: Habit) => void;
   onRegisterRow?: (habitId: string, node: HTMLDivElement | null) => void;
   isLoadingHistory?: boolean;
   isLimitedTo60Days?: boolean;
@@ -374,11 +380,13 @@ function areHabitHeatmapRowPropsEqual(
     prev.selectedDate === next.selectedDate &&
     prev.isIntersecting === next.isIntersecting &&
     prev.onSelectDay === next.onSelectDay &&
+    prev.onInspectHabit === next.onInspectHabit &&
     prev.onRegisterRow === next.onRegisterRow &&
     prev.isLoadingHistory === next.isLoadingHistory &&
     prev.isLimitedTo60Days === next.isLimitedTo60Days &&
     prev.recentWindowStartDate === next.recentWindowStartDate &&
     prev.stats.currentStreak === next.stats.currentStreak &&
+    prev.stats.habitStrength === next.stats.habitStrength &&
     prev.stats.completionRate30Days === next.stats.completionRate30Days &&
     prev.stats.totalCompletions === next.stats.totalCompletions
   );
@@ -393,6 +401,7 @@ const HabitHeatmapRow = React.memo(function HabitHeatmapRow({
   selectedDate,
   isIntersecting,
   onSelectDay,
+  onInspectHabit,
   onRegisterRow,
   isLoadingHistory = false,
   isLimitedTo60Days = false,
@@ -426,6 +435,50 @@ const HabitHeatmapRow = React.memo(function HabitHeatmapRow({
     }
   }, []);
 
+  const streakUnit = isWeeklyQuotaHabit(habit) ? 'w' : 'd';
+
+  const headerContent = (
+    <>
+      <div className="flex items-center gap-2.5 min-w-0">
+        <span
+          className={`w-7 h-7 rounded-[6px] flex items-center justify-center shrink-0 ${
+            habit.nature === 'dont' ? 'bg-destructive-soft text-destructive' : 'bg-subtle text-sub'
+          }`}
+          aria-hidden="true"
+        >
+          <IconComp className="w-3.5 h-3.5" />
+        </span>
+        <span className="text-sm font-medium text-main truncate">{habit.title}</span>
+        <span className="text-xs text-muted px-2 py-0.5 rounded-[4px] bg-subtle shrink-0">
+          {habit.category}
+        </span>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-3 text-xs font-mono tabular-nums text-sub shrink-0">
+        <span className="inline-flex items-center gap-1 text-accent font-medium">
+          <Flame className="w-3.5 h-3.5" aria-hidden="true" />
+          {stats.currentStreak}
+          {streakUnit} streak
+        </span>
+        <span className="text-positive font-medium">{stats.habitStrength}% strength</span>
+        <span className="text-sub">{stats.completionRate30Days}% (30d)</span>
+        {isLoadingHistory ? (
+          <span
+            role="status"
+            aria-label={`Loading ${habit.title} total completions`}
+            className="inline-block h-4 w-16 rounded-[4px] bg-subtle animate-pulse align-middle"
+          />
+        ) : (
+          <span className="text-muted">
+            {stats.totalCompletions} {habit.nature === 'dont' ? 'clean' : 'logged'}
+            {isLimitedTo60Days ? ' (60d)' : ''}
+          </span>
+        )}
+        {onInspectHabit && <ChevronRight className="w-3.5 h-3.5 text-muted" aria-hidden="true" />}
+      </div>
+    </>
+  );
+
   return (
     <div
       ref={rowRefCallback}
@@ -434,43 +487,20 @@ const HabitHeatmapRow = React.memo(function HabitHeatmapRow({
       onBlurCapture={handleBlurCapture}
       className="py-5 first:pt-4 last:pb-1 space-y-3"
     >
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <span
-            className={`w-7 h-7 rounded-[6px] flex items-center justify-center shrink-0 ${
-              habit.nature === 'dont'
-                ? 'bg-destructive-soft text-destructive'
-                : 'bg-subtle text-sub'
-            }`}
-            aria-hidden="true"
-          >
-            <IconComp className="w-3.5 h-3.5" />
-          </span>
-          <span className="text-sm font-medium text-main truncate">{habit.title}</span>
-          <span className="text-xs text-muted px-2 py-0.5 rounded-[4px] bg-subtle shrink-0">
-            {habit.category}
-          </span>
+      {onInspectHabit ? (
+        <button
+          type="button"
+          onClick={() => onInspectHabit(habit)}
+          aria-label={`Inspect ${habit.title} details`}
+          className="w-full flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-left rounded-[8px] px-2 py-1.5 -mx-2 hover:bg-subtle/50 transition-colors"
+        >
+          {headerContent}
+        </button>
+      ) : (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          {headerContent}
         </div>
-
-        <div className="flex flex-wrap items-center gap-3 text-xs font-mono tabular-nums text-sub shrink-0">
-          <span className="inline-flex items-center gap-1 text-accent font-medium">
-            <Flame className="w-3.5 h-3.5" aria-hidden="true" />
-            {stats.currentStreak}d streak
-          </span>
-          <span className="text-positive font-medium">{stats.completionRate30Days}% (30d)</span>
-          {isLoadingHistory ? (
-            <span
-              role="status"
-              aria-label={`Loading ${habit.title} total completions`}
-              className="inline-block h-4 w-16 rounded-[4px] bg-subtle animate-pulse align-middle"
-            />
-          ) : (
-            <span className="text-muted">
-              {stats.totalCompletions} logged{isLimitedTo60Days ? ' (60d)' : ''}
-            </span>
-          )}
-        </div>
-      </div>
+      )}
 
       {days ? (
         <HeatmapGrid
@@ -495,7 +525,7 @@ const HabitHeatmapRow = React.memo(function HabitHeatmapRow({
   );
 }, areHabitHeatmapRowPropsEqual);
 
-export function MinimalHeatmap({ habits, logs, statsMap }: MinimalHeatmapProps) {
+export function MinimalHeatmap({ habits, logs, statsMap, onInspectHabit }: MinimalHeatmapProps) {
   const { isLoadingHistory, isHistoryLoaded, historyError, hasCloudUser } = useHabitStoreSelector(
     (state) => ({
       isLoadingHistory: state.isLoadingHistory,
@@ -817,6 +847,7 @@ export function MinimalHeatmap({ habits, logs, statsMap }: MinimalHeatmapProps) 
                   selectedDate={activeDetail?.scopeLabel === habit.title ? activeDetail.date : null}
                   isIntersecting={isIntersecting}
                   onSelectDay={handleSelectDay}
+                  onInspectHabit={onInspectHabit}
                   onRegisterRow={registerRow}
                   isLoadingHistory={showHistoryLoading}
                   isLimitedTo60Days={isLimitedTo60Days}

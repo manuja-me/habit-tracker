@@ -6,6 +6,7 @@ import {
   Archive,
   ArrowDown,
   ArrowUp,
+  BarChart2,
   Check,
   Flame,
   Edit3,
@@ -84,6 +85,7 @@ export interface MinimalHabitItemProps {
     value?: number,
     status?: HabitLogStatus
   ) => void;
+  onInspect?: (habit: Habit) => void;
   onEdit: (habit: Habit) => void;
   onArchive?: (habitId: string) => void;
   onDelete: (habitId: string) => void;
@@ -118,6 +120,7 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
   onMoveHabit,
   onBeforeOpenReorderMenu,
   onToggle,
+  onInspect,
   onEdit,
   onArchive,
   onDelete,
@@ -532,6 +535,17 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
                 <SkipForward className="w-3.5 h-3.5" aria-hidden="true" />
                 <span className="hidden sm:inline">{isSkipped ? 'Skipped' : 'Skip'}</span>
               </button>
+              {onInspect && (
+                <button
+                  type="button"
+                  onClick={() => onInspect(habit)}
+                  aria-label={`Inspect ${habit.title} stats`}
+                  title={`Inspect ${habit.title} stats`}
+                  className="w-10 h-10 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-[8px] text-muted hover:text-main hover:bg-subtle transition-colors"
+                >
+                  <BarChart2 className="w-4 h-4" aria-hidden="true" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => onEdit(habit)}
