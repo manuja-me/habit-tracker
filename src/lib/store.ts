@@ -1882,6 +1882,9 @@ export function useHabitStoreActions(sessionIdOverride?: string) {
       let habitsUpdated = 0;
       for (const habit of payload.habits) {
         if (habitMap.has(habit.id)) {
+          if (payload.duplicateMode === 'skip') {
+            continue;
+          }
           habitsUpdated++;
         } else {
           habitsCreated++;
