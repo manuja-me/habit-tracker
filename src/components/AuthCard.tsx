@@ -155,6 +155,62 @@ export function AuthAlert({ variant, children }: AuthAlertProps) {
   );
 }
 
+interface AuthDividerProps {
+  ariaLabel: string;
+  label?: string;
+}
+
+export function AuthDivider({ ariaLabel, label = 'or with email' }: AuthDividerProps) {
+  return (
+    <div className="flex items-center gap-3" role="separator" aria-label={ariaLabel}>
+      <div className="h-px flex-1 bg-border-subtle" />
+      <span className="text-xs text-muted whitespace-nowrap">{label}</span>
+      <div className="h-px flex-1 bg-border-subtle" />
+    </div>
+  );
+}
+
+interface EmailFieldProps {
+  id: string;
+  label?: string;
+  value: string;
+  onChange: (value: string) => void;
+  placeholder?: string;
+  required?: boolean;
+  disabled?: boolean;
+}
+
+export function EmailField({
+  id,
+  label = 'Email',
+  value,
+  onChange,
+  placeholder = 'you@example.com',
+  required = true,
+  disabled = false,
+}: EmailFieldProps) {
+  return (
+    <div className="space-y-1.5">
+      <label htmlFor={id} className="block text-sm font-medium text-main">
+        {label}
+      </label>
+      <input
+        id={id}
+        name="email"
+        type="email"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        autoComplete="email"
+        inputMode="email"
+        placeholder={placeholder}
+        required={required}
+        disabled={disabled}
+        className="input-editorial"
+      />
+    </div>
+  );
+}
+
 interface PasswordFieldProps {
   id: string;
   label: string;
