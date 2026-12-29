@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#F5F2EB" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#161513" media="(prefers-color-scheme: dark)" />
+    <title>Offline — Zenith</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg-main: #161513;
+        --bg-card: #1f1d1a;
+        --bg-subtle: #2a2723;
+        --border-main: #3a352e;
+        --border-subtle: #2b2722;
+        --border-strong: #7a7266;
+        --text-main: #f3efe6;
+        --text-sub: #cbc4b8;
+        --text-muted: #aba396;
+        --accent: #e07456;
+        --accent-hover: #ea8b70;
+        --accent-fg: #161513;
+        --radius-md: 8px;
+        --radius-lg: 12px;
+      }
+
+      @media (prefers-color-scheme: light) {
+        :root {
+          color-scheme: light;
+          --bg-main: #f5f2eb;
+          --bg-card: #faf8f4;
+          --bg-subtle: #eae5db;
+          --border-main: #cfc7b8;
+          --border-subtle: #e2dcd0;
+          --border-strong: #7c7468;
+          --text-main: #1c1917;
+          --text-sub: #4a453f;
+          --text-muted: #5a534a;
+          --accent: #a83b24;
+          --accent-hover: #8b2e1b;
+          --accent-fg: #faf8f4;
+        }
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        min-height: 100%;
+        background-color: var(--bg-main);
+        color: var(--text-main);
+        font-family:
+          ui-sans-serif,
+          system-ui,
+          -apple-system,
+          BlinkMacSystemFont,
+          'Segoe UI',
+          sans-serif;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+      }
+
+      main {
+        min-height: 100dvh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 3rem 1rem;
+      }
+
+      .card {
+        width: 100%;
+        max-width: 440px;
+        background-color: var(--bg-card);
+        border: 1px solid var(--border-main);
+        border-radius: var(--radius-lg);
+        padding: 2rem;
+      }
+
+      .card-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.75rem;
+        padding-bottom: 1.25rem;
+        border-bottom: 1px solid var(--border-subtle);
+      }
+
+      .wordmark {
+        font-family: Georgia, Cambria, 'Times New Roman', serif;
+        font-size: 1.25rem;
+        font-weight: 600;
+        letter-spacing: -0.02em;
+        line-height: 1;
+        color: var(--text-main);
+      }
+
+      .status-label {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 0.75rem;
+        color: var(--text-muted);
+      }
+
+      .card-body {
+        padding: 1.5rem 0;
+      }
+
+      h1 {
+        margin: 0;
+        font-family: Georgia, Cambria, 'Times New Roman', serif;
+        font-size: 1.75rem;
+        font-weight: 500;
+        line-height: 1.2;
+        letter-spacing: -0.02em;
+        color: var(--text-main);
+      }
+
+      p {
+        margin: 0.625rem 0 0;
+        font-size: 0.875rem;
+        line-height: 1.625;
+        color: var(--text-sub);
+      }
+
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.75rem;
+      }
+
+      .btn-primary {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 44px;
+        padding: 0.5rem 1rem;
+        border-radius: var(--radius-md);
+        border: 1px solid transparent;
+        background-color: var(--accent);
+        color: var(--accent-fg);
+        font-size: 0.875rem;
+        font-weight: 500;
+        line-height: 1.25;
+        text-decoration: none;
+        transition:
+          background-color 150ms ease,
+          transform 120ms ease;
+      }
+
+      .btn-primary:hover {
+        background-color: var(--accent-hover);
+      }
+
+      .btn-primary:active {
+        transform: scale(0.985);
+      }
+
+      .btn-primary:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .btn-primary {
+          transition: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <section class="card" role="status" aria-live="polite">
+        <div class="card-header">
+          <span class="wordmark">Zenith</span>
+          <span class="status-label">Offline</span>
+        </div>
+
+        <div class="card-body">
+          <h1>You&apos;re offline</h1>
+          <p>
+            Zenith needs an internet connection to open your habit ledger. Any cached habits and
+            pending check-ins on this device will sync automatically once you&apos;re back online.
+          </p>
+        </div>
+
+        <div class="actions">
+          <a class="btn-primary" href="/">Try again</a>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

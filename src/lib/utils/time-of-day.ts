@@ -1,5 +1,5 @@
 import type { Habit, HabitCategory, HabitLog, HabitTimeOfDay } from '../types';
-import { isDaySkipped, isDaySuccessful } from './streaks';
+import { evaluateHabitDayState } from './streaks';
 
 export interface HabitTimeOfDayOption {
   id: HabitTimeOfDay;
@@ -97,14 +97,10 @@ export function filterDailyHabits(params: {
   const trimmedQuery = searchQuery.trim().toLowerCase();
 
   const filtered = dueHabits.filter((habit) => {
-    if (filterStatus === 'completed' && !isDaySuccessful(habit, selectedDate, logs)) {
-      return false;
-    }
-    if (
-      filterStatus === 'pending' &&
-      (isDaySuccessful(habit, selectedDate, logs) || isDaySkipped(habit, selectedDate, logs))
-    ) {
-      return false;
+    if (filterStatus === 'completed' || filterStatus === 'pending') {
+      if (evaluateHabitDayState(habit, selectedDate, logs) !== filterStatus) {
+        return false;
+      }
     }
     if (filterCategory !== 'all' && habit.category !== filterCategory) {
       return false;

@@ -30,6 +30,7 @@ import {
 } from '../lib/utils/habit-input';
 import { getHabitIcon } from '../lib/utils/icons';
 import { getWeeklyQuotaProgress } from '../lib/utils/streaks';
+import { EmptyHabitsState } from './EmptyHabitsState';
 
 interface WeeklyGridProps {
   habits: Habit[];
@@ -43,6 +44,8 @@ interface WeeklyGridProps {
     value?: number,
     status?: HabitLogStatus
   ) => void;
+  onOpenAddModal?: (nature?: 'do' | 'dont') => void;
+  onOpenImportModal?: () => void;
 }
 
 export function WeeklyGrid({
@@ -51,6 +54,8 @@ export function WeeklyGrid({
   selectedDate,
   onSelectDate,
   onToggle,
+  onOpenAddModal,
+  onOpenImportModal,
 }: WeeklyGridProps) {
   const [isSkipMode, setIsSkipMode] = useState(false);
   const weekDays = useMemo(() => getWeekDays(selectedDate), [selectedDate]);
@@ -298,12 +303,12 @@ export function WeeklyGrid({
       <div className="bg-card border border-main rounded-[12px] p-4 sm:p-6 overflow-hidden">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-4 border-b border-subtle">
           <div>
-            <h2
+            <h1
               id="weekly-overview-heading"
               className="font-serif text-2xl sm:text-[26px] font-medium tracking-[-0.02em] leading-[1.2] text-main"
             >
               Weekly overview
-            </h2>
+            </h1>
             <p className="text-xs sm:text-sm font-mono tabular-nums text-muted mt-1">
               {weekRangeLabel}
             </p>
@@ -364,13 +369,13 @@ export function WeeklyGrid({
         </div>
 
         {activeHabits.length === 0 ? (
-          <div className="py-12 px-4 text-center max-w-md mx-auto">
-            <h3 className="font-serif text-xl font-medium text-main">No active habits yet</h3>
-            <p className="text-sm text-sub mt-2 leading-relaxed">
-              This grid shows Monday through Sunday check-ins once you have active habits. Add a
-              habit from the Today view to start tracking your week.
-            </p>
-          </div>
+          <EmptyHabitsState
+            headingLevel="h2"
+            title="No active habits yet"
+            description="This grid shows Monday through Sunday check-ins once you have active habits. Add a habit or import existing data to start tracking your week."
+            onOpenAddModal={onOpenAddModal}
+            onOpenImportModal={onOpenImportModal}
+          />
         ) : (
           <>
             <div className="overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0 mt-2">

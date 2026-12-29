@@ -56,6 +56,7 @@ export interface HabitStats {
   longestStreak: number;
   totalCompletions: number;
   completionRate30Days: number;
+  habitStrength: number;
   isCompletedToday: boolean;
   todayValue: number;
 }
@@ -84,6 +85,7 @@ export interface HeatmapDay {
   displayDate: string;
   count: number;
   total: number;
+  skippedCount: number;
   level: 0 | 1 | 2 | 3 | 4;
   completedHabits: string[];
 }

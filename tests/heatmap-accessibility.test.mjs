@@ -16,6 +16,18 @@ registerHooks({
         shortCircuit: true,
       };
     }
+    if (specifier === 'next/dynamic') {
+      return {
+        url: 'data:text/javascript,export default () => () => null;',
+        shortCircuit: true,
+      };
+    }
+    if (specifier === './ui/ModalShell') {
+      return {
+        url: 'data:text/javascript,export function ModalShell({ isOpen, children, footer }) { return isOpen ? [children, footer] : null; }',
+        shortCircuit: true,
+      };
+    }
     if (specifier === 'next/server') {
       return nextResolve('next/server.js', context);
     }
@@ -192,4 +204,226 @@ test('MinimalHeatmap empty state renders without initializing any heatmap grids'
     'should not render any grid when no active habits'
   );
   assert.equal(html.includes('By habit'), false, 'should not render By habit section when empty');
+});
+
+test('MinimalHeatmap announces skipped days as skipped and renders w/d streak units per habit frequency', () => {
+  const today = new Date();
+  const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+
+  const dailyHabit = makeHabit({
+    id: 'h-hm-daily',
+    title: 'Morning Run',
+    frequency: 'daily',
+    created_at: todayStr,
+  });
+  const weeklyHabit = makeHabit({
+    id: 'h-hm-weekly',
+    title: 'Strength Training',
+    frequency: 'weekly',
+    weekly_target: 3,
+    created_at: todayStr,
+  });
+
+  const logs = {
+    [`h-hm-daily_${todayStr}`]: {
+      id: 'skip-daily',
+      habit_id: 'h-hm-daily',
+      date: todayStr,
+      completed: false,
+      value: 0,
+      status: 'skipped',
+      created_at: todayStr,
+      updated_at: todayStr,
+    },
+    [`h-hm-weekly_${todayStr}`]: {
+      id: 'skip-weekly',
+      habit_id: 'h-hm-weekly',
+      date: todayStr,
+      completed: false,
+      value: 0,
+      status: 'skipped',
+      created_at: todayStr,
+      updated_at: todayStr,
+    },
+  };
+
+  const statsMap = {
+    'h-hm-daily': {
+      currentStreak: 4,
+      longestStreak: 4,
+      totalCompletions: 4,
+      completionRate30Days: 100,
+      isCompletedToday: false,
+      todayValue: 0,
+    },
+    'h-hm-weekly': {
+      currentStreak: 2,
+      longestStreak: 3,
+      totalCompletions: 6,
+      completionRate30Days: 100,
+      isCompletedToday: false,
+      todayValue: 0,
+    },
+  };
+
+  const html = renderToStaticMarkup(
+    React.createElement(MinimalHeatmap, {
+      habits: [dailyHabit, weeklyHabit],
+      logs,
+      statsMap,
+    })
+  );
+
+  // Overall grid and detail bar announce skipped habits instead of "No habits due"
+  assert.ok(html.includes('2 habits skipped'), 'overall heatmap should announce 2 habits skipped');
+  assert.ok(
+    html.includes('Rest day — skipped habits protect streaks.'),
+    'detail bar should explain skipped rest day'
+  );
+  // Per-habit grid announces "Skipped" instead of "Not scheduled"
+  assert.ok(
+    html.includes('Morning Run, ') && html.includes(': Skipped"'),
+    'per-habit heatmap should announce skipped date as Skipped'
+  );
+  // Streak units match habit frequency
+  assert.ok(html.includes('4d streak'), 'daily habit should render d streak');
+  assert.ok(html.includes('2w streak'), 'weekly habit should render w streak');
+});
+
+test('DailyHabitsList passes allLogs to MinimalHabitItem and renders real weekly quota counts on Today', async () => {
+  const { DailyHabitsList } = await import('../src/components/DailyHabitsList.tsx');
+  const weeklyHabit = makeHabit({
+    id: 'h-today-weekly',
+    title: 'Yoga',
+    frequency: 'weekly',
+    weekly_target: 3,
+    created_at: '2026-12-21',
+  });
+
+  const logs = {
+    'h-today-weekly_2026-12-21': {
+      id: 'y1',
+      habit_id: 'h-today-weekly',
+      date: '2026-12-21',
+      completed: true,
+      value: 1,
+      created_at: '2026-12-21',
+      updated_at: '2026-12-21',
+    },
+    'h-today-weekly_2026-12-22': {
+      id: 'y2',
+      habit_id: 'h-today-weekly',
+      date: '2026-12-22',
+      completed: true,
+      value: 1,
+      created_at: '2026-12-22',
+      updated_at: '2026-12-22',
+    },
+  };
+
+  const statsMap = {
+    'h-today-weekly': {
+      currentStreak: 1,
+      longestStreak: 1,
+      totalCompletions: 2,
+      completionRate30Days: 67,
+      isCompletedToday: false,
+      todayValue: 0,
+    },
+  };
+
+  const html = renderToStaticMarkup(
+    React.createElement(DailyHabitsList, {
+      habits: [weeklyHabit],
+      displayedDailyHabits: [weeklyHabit],
+      doHabits: [weeklyHabit],
+      dontHabits: [],
+      filterCategory: 'all',
+      onSelectFilterCategory: () => {},
+      logs,
+      statsMap,
+      selectedDate: '2026-12-24',
+      safeFocusedIndex: 0,
+      onToggleHabit: () => {},
+      onEditHabit: () => {},
+      onArchiveHabit: () => {},
+      onDeleteHabit: () => {},
+      onReorderHabits: () => {},
+      onOpenAddModal: () => {},
+    })
+  );
+
+  assert.ok(
+    html.includes('2/3 this week'),
+    'DailyHabitsList must pass allLogs so weekly habit shows 2/3 this week on Today'
+  );
+  assert.ok(html.includes('1w streak'), 'weekly habit should render 1w streak on Today');
+});
+
+test('ShareStreakModal renders w for weekly habit streaks and d for daily habit streaks across preview, text, and PNG export', async () => {
+  const { ShareStreakModal } = await import('../src/components/ShareStreakModal.tsx');
+  const today = new Date();
+  const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+
+  const dailyHabit = makeHabit({
+    id: 'h-share-daily',
+    title: 'Meditate',
+    frequency: 'daily',
+    created_at: todayStr,
+  });
+  const weeklyHabit = makeHabit({
+    id: 'h-share-weekly',
+    title: 'Long Run',
+    frequency: 'weekly',
+    weekly_target: 1,
+    created_at: todayStr,
+  });
+
+  const logs = {
+    [`h-share-daily_${todayStr}`]: {
+      id: 'sd1',
+      habit_id: 'h-share-daily',
+      date: todayStr,
+      completed: true,
+      value: 1,
+      created_at: todayStr,
+      updated_at: todayStr,
+    },
+    [`h-share-weekly_${todayStr}`]: {
+      id: 'sw1',
+      habit_id: 'h-share-weekly',
+      date: todayStr,
+      completed: true,
+      value: 1,
+      created_at: todayStr,
+      updated_at: todayStr,
+    },
+  };
+
+  const html = renderToStaticMarkup(
+    React.createElement(ShareStreakModal, {
+      isOpen: true,
+      onClose: () => {},
+      habits: [dailyHabit, weeklyHabit],
+      logs,
+    })
+  );
+
+  // Cross-habit normalized summary shows 7d (1 week = 7 days > 1 day)
+  assert.ok(html.includes('7d'), 'Summary active streak should show normalized 7d');
+  // Per-habit preview rows show 1d for daily and 1w for weekly
+  assert.ok(html.includes('1d (100%)'), 'Daily habit row in ShareStreakModal should show 1d');
+  assert.ok(html.includes('1w (100%)'), 'Weekly habit row in ShareStreakModal should show 1w');
+
+  // Verify clipboard text and canvas export paths both use formatHabitStreak
+  const shareSrc = readFileSync(
+    new URL('../src/components/ShareStreakModal.tsx', import.meta.url),
+    'utf8'
+  );
+  const formatCalls = shareSrc.match(/formatHabitStreak\(/g) ?? [];
+  assert.equal(
+    formatCalls.length,
+    3,
+    'ShareStreakModal must use formatHabitStreak in clipboard text, PNG canvas, and preview rows'
+  );
 });
