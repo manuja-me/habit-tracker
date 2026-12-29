@@ -19,7 +19,6 @@ export interface ModalShellProps {
   maxWidth?: 'sm' | 'md' | 'lg' | 'xl' | '2xl';
   children: React.ReactNode;
   footer?: React.ReactNode;
-  hideCloseButton?: boolean;
   className?: string;
 }
 
@@ -45,7 +44,6 @@ export function ModalShell({
   maxWidth = 'md',
   children,
   footer,
-  hideCloseButton = false,
   className = '',
 }: ModalShellProps) {
   const modalId = useId();
@@ -140,16 +138,14 @@ export function ModalShell({
                   </p>
                 ) : null}
               </div>
-              {!hideCloseButton ? (
-                <button
-                  type="button"
-                  onClick={onClose}
-                  aria-label="Close dialog"
-                  className="-mr-2 -mt-1.5 flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-[8px] text-sub hover:bg-subtle hover:text-main transition-colors"
-                >
-                  <X className="h-4 w-4" aria-hidden="true" />
-                </button>
-              ) : null}
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close dialog"
+                className="-mr-2 -mt-1.5 flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-[8px] text-sub hover:bg-subtle hover:text-main transition-colors"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
             </div>
 
             <div className="flex-1 overflow-y-auto px-5 pt-4 pb-6">{children}</div>
