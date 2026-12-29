@@ -2,7 +2,12 @@
 
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { Plus, Settings, RefreshCw, Sun, Moon, Check, AlertCircle } from 'lucide-react';
-import { useHabitStore } from '../lib/store';
+import { useHabitStoreSelector, shallowEqual, syncWithCloud } from '../lib/store';
+import {
+  focusFirstAvailable,
+  scheduleFocusFirstAvailable,
+  shouldRestoreFocus,
+} from './ui/focusManagement';
 import { PrestigeTier } from '../lib/utils/gamification';
 import { useTheme } from '../lib/theme';
 
@@ -41,7 +46,13 @@ export function Header({
   progressPercent,
   user,
 }: HeaderProps) {
-  const { isSyncing, syncError, syncWithCloud } = useHabitStore();
+  const { isSyncing, syncError } = useHabitStoreSelector(
+    (state) => ({
+      isSyncing: state.isSyncing,
+      syncError: state.syncError,
+    }),
+    shallowEqual
+  );
   const { theme, toggleTheme } = useTheme();
   const isHydrated = useIsHydrated();
   const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
@@ -49,6 +60,9 @@ export function Header({
   const [hadSyncError, setHadSyncError] = useState(Boolean(syncError));
   const syncContainerRef = useRef<HTMLDivElement>(null);
   const syncTriggerRef = useRef<HTMLButtonElement>(null);
+  const settingsButtonRef = useRef<HTMLButtonElement>(null);
+  const wasFocusInSyncContainerRef = useRef(false);
+  const prevHadSyncErrorRef = useRef(Boolean(syncError));
   const syncPopoverId = useId();
   const syncHeadingId = `${syncPopoverId}-title`;
 
@@ -62,13 +76,27 @@ export function Header({
   const showSyncPopover = Boolean(syncError) && isSyncPopoverOpen;
 
   useEffect(() => {
+    const hasError = Boolean(syncError);
+    const hadError = prevHadSyncErrorRef.current;
+    prevHadSyncErrorRef.current = hasError;
+
+    if (hadError && !hasError) {
+      const wasFocusedInside = wasFocusInSyncContainerRef.current;
+      wasFocusInSyncContainerRef.current = false;
+      if (wasFocusedInside && shouldRestoreFocus(syncContainerRef.current)) {
+        return scheduleFocusFirstAvailable([syncTriggerRef, settingsButtonRef]);
+      }
+    }
+  }, [syncError]);
+
+  useEffect(() => {
     if (!showSyncPopover) return;
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
         setIsSyncPopoverOpen(false);
-        syncTriggerRef.current?.focus();
+        focusFirstAvailable([syncTriggerRef, settingsButtonRef]);
       }
     };
 
@@ -77,9 +105,7 @@ export function Header({
       if (!target || syncContainerRef.current?.contains(target)) return;
       setIsSyncPopoverOpen(false);
       if (!target.closest('button, a, input, select, textarea, [tabindex]')) {
-        requestAnimationFrame(() => {
-          syncTriggerRef.current?.focus();
-        });
+        scheduleFocusFirstAvailable([syncTriggerRef, settingsButtonRef]);
       }
     };
 
@@ -155,7 +181,19 @@ export function Header({
           )}
 
           {/* Global Cloud Sync Status */}
-          <div ref={syncContainerRef} className="sm:relative shrink-0">
+          <div
+            ref={syncContainerRef}
+            onFocusCapture={() => {
+              wasFocusInSyncContainerRef.current = true;
+            }}
+            onBlurCapture={(event) => {
+              const nextFocused = event.relatedTarget as Node | null;
+              if (nextFocused && !syncContainerRef.current?.contains(nextFocused)) {
+                wasFocusInSyncContainerRef.current = false;
+              }
+            }}
+            className="sm:relative shrink-0"
+          >
             <span
               role="status"
               aria-live="polite"
@@ -163,24 +201,38 @@ export function Header({
                 syncError && !isSyncing ? 'text-destructive' : 'text-muted'
               }`}
             >
-              {isSyncing ? (
-                <>
-                  <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
-                  <span className="hidden xs:inline sm:inline">Syncing</span>
-                </>
-              ) : syncError ? (
+              {syncError ? (
                 <button
                   ref={syncTriggerRef}
                   type="button"
+                  aria-busy={isSyncing}
                   aria-expanded={showSyncPopover}
                   aria-controls={syncPopoverId}
                   aria-haspopup="dialog"
                   onClick={() => setIsSyncPopoverOpen((prev) => !prev)}
-                  className="inline-flex items-center gap-1 min-h-[44px] -my-2 px-2 rounded-[8px] text-destructive hover:bg-destructive-soft transition-colors touch-manipulation whitespace-nowrap"
+                  className={`inline-flex items-center gap-1 min-h-[44px] -my-2 px-2 rounded-[8px] transition-colors touch-manipulation whitespace-nowrap ${
+                    isSyncing
+                      ? 'text-muted hover:bg-subtle'
+                      : 'text-destructive hover:bg-destructive-soft'
+                  }`}
                 >
-                  <AlertCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                  <span>Sync issue</span>
+                  {isSyncing ? (
+                    <>
+                      <RefreshCw className="w-3.5 h-3.5 shrink-0 animate-spin" aria-hidden="true" />
+                      <span className="hidden xs:inline sm:inline">Syncing</span>
+                    </>
+                  ) : (
+                    <>
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>Sync issue</span>
+                    </>
+                  )}
                 </button>
+              ) : isSyncing ? (
+                <>
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+                  <span className="hidden xs:inline sm:inline">Syncing</span>
+                </>
               ) : (
                 <>
                   <Check className="w-3.5 h-3.5 text-positive shrink-0" aria-hidden="true" />
@@ -215,10 +267,12 @@ export function Header({
                   <button
                     type="button"
                     onClick={() => {
+                      if (isSyncing) return;
                       void syncWithCloud();
                     }}
-                    disabled={isSyncing}
-                    className="btn-primary min-h-[44px] flex-1 px-3 py-2 text-xs whitespace-nowrap touch-manipulation"
+                    aria-disabled={isSyncing}
+                    aria-busy={isSyncing}
+                    className="btn-primary min-h-[44px] flex-1 px-3 py-2 text-xs whitespace-nowrap touch-manipulation aria-disabled:opacity-50"
                   >
                     <RefreshCw
                       className={`w-3.5 h-3.5 shrink-0 ${isSyncing ? 'animate-spin' : ''}`}
@@ -269,6 +323,7 @@ export function Header({
           </button>
 
           <button
+            ref={settingsButtonRef}
             type="button"
             onClick={onOpenSettingsModal}
             aria-label="Open settings"
