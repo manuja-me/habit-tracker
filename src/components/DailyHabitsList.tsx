@@ -1,12 +1,17 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Plus } from 'lucide-react';
+import { Plus, Upload } from 'lucide-react';
 import { Habit, HabitLog, HabitLogStatus } from '../lib/types';
 import { isWeeklyQuotaHabit } from '../lib/utils/date';
 import { calculateHabitStats, getWeeklyQuotaProgress } from '../lib/utils/streaks';
 import { calculateWeaningStatusMap } from '../lib/utils/tapering';
-import { getHabitCategoryLabel, HABIT_CATEGORIES, isHabitCategory } from '../lib/utils/categories';
+import {
+  DEFAULT_HABIT_COLOR,
+  getHabitCategoryLabel,
+  HABIT_CATEGORIES,
+  isHabitCategory,
+} from '../lib/utils/categories';
 import {
   getHabitSection,
   moveHabitToTargetInSection,
@@ -15,7 +20,55 @@ import {
   type ReorderDirection,
 } from '../lib/utils/habit-reorder';
 import { MinimalHabitItem } from './MinimalHabitItem';
+import type { HabitFormData } from './HabitModal';
 import type { FocusTarget } from './ui/focusManagement';
+
+export const STARTER_HABITS: readonly HabitFormData[] = [
+  {
+    nature: 'do',
+    title: 'Morning walk',
+    description: '',
+    category: 'fitness',
+    color: DEFAULT_HABIT_COLOR,
+    icon: 'Sun',
+    type: 'boolean',
+    target_value: 1,
+    frequency: 'daily',
+  },
+  {
+    nature: 'do',
+    title: 'Read 20 pages',
+    description: '',
+    category: 'learning',
+    color: DEFAULT_HABIT_COLOR,
+    icon: 'BookOpen',
+    type: 'boolean',
+    target_value: 1,
+    frequency: 'daily',
+  },
+  {
+    nature: 'do',
+    title: 'Drink water',
+    description: '',
+    category: 'health',
+    color: DEFAULT_HABIT_COLOR,
+    icon: 'Droplets',
+    type: 'boolean',
+    target_value: 1,
+    frequency: 'daily',
+  },
+  {
+    nature: 'do',
+    title: '10 min meditation',
+    description: '',
+    category: 'mindfulness',
+    color: DEFAULT_HABIT_COLOR,
+    icon: 'Sparkles',
+    type: 'boolean',
+    target_value: 1,
+    frequency: 'daily',
+  },
+];
 
 export interface ReorderAnnouncement {
   ts: number;
@@ -68,6 +121,8 @@ interface DailyHabitsListProps {
   onDeleteHabit: (habitId: string) => void;
   onReorderHabits: (habits: Habit[]) => void;
   onOpenAddModal: (nature?: 'do' | 'dont') => void;
+  onOpenImportModal?: () => void;
+  onQuickAddHabit?: (data: HabitFormData) => void;
 }
 
 const FILTER_OPTIONS = [
@@ -107,6 +162,8 @@ export function DailyHabitsList({
   onDeleteHabit,
   onReorderHabits,
   onOpenAddModal,
+  onOpenImportModal,
+  onQuickAddHabit,
 }: DailyHabitsListProps) {
   const dragSessionRef = useRef<DragSession | null>(null);
   const suppressNextMenuOpenRef = useRef(false);
@@ -441,7 +498,7 @@ export function DailyHabitsList({
   const emptyState = isFirstRun
     ? {
         title: 'No habits yet',
-        body: 'Add a daily routine to build or a habit you want to quit to start today’s ledger.',
+        body: 'Pick a starter routine below, add a custom habit, or import existing data to start today’s ledger.',
         actionLabel: 'Add habit',
         onAction: () => onOpenAddModal('do'),
         primary: true,
@@ -622,10 +679,32 @@ export function DailyHabitsList({
       {displayedDailyHabits.length === 0 ? (
         <div className="border-t border-b border-main bg-card px-6 py-12 text-center">
           <h2 className="font-serif text-xl font-medium text-main">{emptyState.title}</h2>
-          <p className="mt-2 text-sm text-sub max-w-sm mx-auto leading-relaxed">
+          <p className="mt-2 text-sm text-sub max-w-md mx-auto leading-relaxed">
             {emptyState.body}
           </p>
-          <div className="mt-5">
+          {isFirstRun ? (
+            <div
+              role="group"
+              aria-label="Starter habits"
+              className="mt-5 flex flex-wrap items-center justify-center gap-2 max-w-lg mx-auto"
+            >
+              {STARTER_HABITS.map((starter) => (
+                <button
+                  key={starter.title}
+                  type="button"
+                  onClick={() => {
+                    if (filterCategory !== 'all') onSelectFilterCategory('all');
+                    onQuickAddHabit?.(starter);
+                  }}
+                  className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 rounded-[8px] border border-control bg-input text-sm font-medium text-main hover:border-strong hover:bg-subtle transition-colors"
+                >
+                  <Plus className="w-3.5 h-3.5 text-accent" aria-hidden="true" />
+                  <span>{starter.title}</span>
+                </button>
+              ))}
+            </div>
+          ) : null}
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
             <button
               ref={emptyStateActionRef}
               type="button"
@@ -637,6 +716,16 @@ export function DailyHabitsList({
               {!isFilteredEmpty && <Plus className="w-4 h-4" aria-hidden="true" />}
               <span>{emptyState.actionLabel}</span>
             </button>
+            {isFirstRun ? (
+              <button
+                type="button"
+                onClick={() => onOpenImportModal?.()}
+                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 rounded-[8px] text-sm font-medium text-sub hover:text-main hover:bg-subtle underline underline-offset-4 decoration-(--border-main) hover:decoration-(--border-strong) transition-colors"
+              >
+                <Upload className="w-4 h-4" aria-hidden="true" />
+                <span>Import data</span>
+              </button>
+            ) : null}
           </div>
         </div>
       ) : (

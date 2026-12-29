@@ -543,6 +543,10 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     setIsHabitModalOpen(true);
   }, []);
 
+  const handleOpenImportModal = useCallback(() => {
+    setIsImportModalOpen(true);
+  }, []);
+
   const handleEditHabit = useCallback((habit: Habit) => {
     setEditingHabit(habit);
     setIsHabitModalOpen(true);
@@ -756,6 +760,8 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
                 onDeleteHabit={deleteHabit}
                 onReorderHabits={reorderHabits}
                 onOpenAddModal={handleOpenAddModal}
+                onOpenImportModal={handleOpenImportModal}
+                onQuickAddHabit={handleSaveHabit}
               />
 
               {/* Right Column: Desktop Daily Planner Sidebar separated by hairline */}
@@ -802,6 +808,8 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
             selectedDate={selectedDate}
             onSelectDate={setSelectedDate}
             onToggle={handleToggleHabitWithUndo}
+            onOpenAddModal={handleOpenAddModal}
+            onOpenImportModal={handleOpenImportModal}
           />
         )}
 
@@ -810,6 +818,8 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
             habits={habits}
             logs={logs}
             statsMap={statsMap}
+            onOpenAddModal={handleOpenAddModal}
+            onOpenImportModal={handleOpenImportModal}
             onInspectHabit={handleInspectHabit}
           />
         )}
@@ -820,6 +830,8 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
             logs={logs}
             profile={gamificationProfile}
             statsMap={statsMap}
+            onOpenAddModal={handleOpenAddModal}
+            onOpenImportModal={handleOpenImportModal}
             onInspectHabit={handleInspectHabit}
           />
         )}
@@ -858,7 +870,10 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
       {isHabitModalOpen && (
         <HabitModal
           isOpen={isHabitModalOpen}
-          onClose={() => setIsHabitModalOpen(false)}
+          onClose={() => {
+            setIsHabitModalOpen(false);
+            setEditingHabit(null);
+          }}
           onSave={handleSaveHabit}
           onArchive={handleArchiveHabitWithUndo}
           editingHabit={editingHabit}

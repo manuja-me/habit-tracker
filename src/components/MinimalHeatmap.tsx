@@ -15,12 +15,15 @@ import {
   calculateHabitStats,
   generateHeatmapData,
 } from '../lib/utils/streaks';
+import { EmptyHabitsState } from './EmptyHabitsState';
 import { HistoryLoadErrorBanner } from './HistoryLoadErrorBanner';
 
 interface MinimalHeatmapProps {
   habits: Habit[];
   logs: Record<string, HabitLog>;
   statsMap?: Record<string, HabitStats>;
+  onOpenAddModal?: (nature?: 'do' | 'dont') => void;
+  onOpenImportModal?: () => void;
   onInspectHabit?: (habit: Habit) => void;
 }
 
@@ -525,7 +528,14 @@ const HabitHeatmapRow = React.memo(function HabitHeatmapRow({
   );
 }, areHabitHeatmapRowPropsEqual);
 
-export function MinimalHeatmap({ habits, logs, statsMap, onInspectHabit }: MinimalHeatmapProps) {
+export function MinimalHeatmap({
+  habits,
+  logs,
+  statsMap,
+  onOpenAddModal,
+  onOpenImportModal,
+  onInspectHabit,
+}: MinimalHeatmapProps) {
   const { isLoadingHistory, isHistoryLoaded, historyError, hasCloudUser } = useHabitStoreSelector(
     (state) => ({
       isLoadingHistory: state.isLoadingHistory,
@@ -757,13 +767,13 @@ export function MinimalHeatmap({ habits, logs, statsMap, onInspectHabit }: Minim
         )}
 
         {activeHabits.length === 0 ? (
-          <div className="py-12 px-4 text-center max-w-md mx-auto">
-            <h3 className="font-serif text-xl font-medium text-main">No habits to plot yet</h3>
-            <p className="text-sm text-sub mt-2 leading-relaxed">
-              Your 52-week consistency grid fills in as you log habits. Add a habit from the Today
-              view to begin recording daily history.
-            </p>
-          </div>
+          <EmptyHabitsState
+            headingLevel="h3"
+            title="No habits to plot yet"
+            description="Your 52-week consistency grid fills in as you log habits. Add a habit or import existing data to begin recording daily history."
+            onOpenAddModal={onOpenAddModal}
+            onOpenImportModal={onOpenImportModal}
+          />
         ) : (
           <>
             <HeatmapGrid
