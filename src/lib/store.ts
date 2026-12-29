@@ -31,6 +31,7 @@ import {
   loadLocalData,
 } from './utils/storage';
 import { getHabitCreatedDateString, getTodayDateString, isPlannerNoteExpired } from './utils/date';
+import { isAuthError } from './auth/errors';
 
 export { generateId };
 
@@ -529,11 +530,27 @@ function queueCloudWrite(
   });
 }
 
+export const SIGN_OUT_STORAGE_KEY = 'zenith_auth_sign_out_at';
+
+const signOutListeners = new Set<() => void>();
+
+function notifySignOutListeners() {
+  if (!globalCurrentUser) return;
+  for (const listener of Array.from(signOutListeners)) {
+    listener();
+  }
+}
+
 let broadcastChannel: BroadcastChannel | null = null;
 if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
   try {
     broadcastChannel = new BroadcastChannel('zenith_cross_tab_sync');
     broadcastChannel.onmessage = (event) => {
+      if (event.data?.type === 'SIGNED_OUT') {
+        notifySignOutListeners();
+        return;
+      }
+
       if (
         !globalCurrentUser ||
         event.data?.userId !== globalCurrentUser.id ||
@@ -615,6 +632,54 @@ function broadcastLogDelta(
       });
     } catch {}
   }
+}
+
+export function broadcastSignOut(userId?: string): void {
+  const timestamp = Date.now();
+  const resolvedUserId = userId ?? globalCurrentUser?.id;
+  if (broadcastChannel) {
+    try {
+      broadcastChannel.postMessage({
+        type: 'SIGNED_OUT',
+        userId: resolvedUserId,
+        timestamp,
+      });
+    } catch {}
+  }
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(SIGN_OUT_STORAGE_KEY, `${timestamp}:${generateId()}`);
+    } catch {}
+  }
+}
+
+export function subscribeToSignOut(listener: () => void): () => void {
+  signOutListeners.add(listener);
+  let handleStorage: ((event: StorageEvent) => void) | null = null;
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    handleStorage = (event: StorageEvent) => {
+      if (event.key !== SIGN_OUT_STORAGE_KEY || !event.newValue) return;
+      if (!globalCurrentUser) return;
+      listener();
+    };
+    try {
+      window.addEventListener('storage', handleStorage);
+    } catch {
+      handleStorage = null;
+    }
+  }
+  return () => {
+    signOutListeners.delete(listener);
+    if (
+      handleStorage &&
+      typeof window !== 'undefined' &&
+      typeof window.removeEventListener === 'function'
+    ) {
+      try {
+        window.removeEventListener('storage', handleStorage);
+      } catch {}
+    }
+  };
 }
 
 let hasRegisteredLifecycleFlush = false;
@@ -958,6 +1023,9 @@ async function executeHistoricalLogLoad(): Promise<void> {
         return;
       }
       if (!res.success) {
+        if (isAuthError(res.error)) {
+          globalSyncError = res.error ?? 'Unauthorized: Valid session required.';
+        }
         globalHistoryError = HISTORY_LOAD_ERROR_MESSAGE;
         return;
       }
