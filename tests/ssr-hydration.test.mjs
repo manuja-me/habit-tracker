@@ -5,11 +5,14 @@ import test from 'node:test';
 
 const storage = new Map();
 let readCalls = 0;
+let historicalReadCalls = 0;
+let lastSyncOptions = undefined;
 let logWriteCalls = 0;
 let noteWriteCalls = 0;
 const callOrder = [];
-let proxyGetUserCalls = 0;
+let proxyGetClaimsCalls = 0;
 let proxyAuthUser = null;
+let mockServerSupabase = null;
 
 globalThis.window = globalThis;
 globalThis.BroadcastChannel = class {
@@ -22,9 +25,11 @@ globalThis.localStorage = {
 };
 
 globalThis.__ssrTestHooks = {
-  getHabitsAndLogsAction: async (expectedUser) => {
+  getHabitsAndLogsAction: async (expectedUser, options) => {
     readCalls++;
+    lastSyncOptions = options;
     callOrder.push(`read:${expectedUser}`);
+    const isDelta = Boolean(options?.sinceUpdatedAt);
     return {
       success: true,
       isConfigured: true,
@@ -39,8 +44,15 @@ globalThis.__ssrTestHooks = {
       logs: {},
       dayNotes: {},
       lastActiveAt: null,
+      syncMode: isDelta ? 'delta' : 'window',
+      syncedAt: new Date().toISOString(),
     };
   },
+  getHistoricalHabitLogsAction: async () => {
+    historicalReadCalls++;
+    return { success: true, isConfigured: true, logs: {} };
+  },
+  createServerSupabaseClient: async () => mockServerSupabase,
   saveHabitLogAction: async (log) => {
     logWriteCalls++;
     callOrder.push(`write-log:${log.habit_id}_${log.date}:${log.completed}`);
@@ -53,9 +65,11 @@ globalThis.__ssrTestHooks = {
   },
   createServerClient: () => ({
     auth: {
-      getUser: async () => {
-        proxyGetUserCalls++;
-        return { data: { user: proxyAuthUser }, error: null };
+      getClaims: async () => {
+        proxyGetClaimsCalls++;
+        return proxyAuthUser
+          ? { data: { claims: { sub: proxyAuthUser.id } }, error: null }
+          : { data: null, error: null };
       },
     },
   }),
@@ -71,7 +85,13 @@ registerHooks({
     }
     if (specifier === './server/actions') {
       return {
-        url: 'data:text/javascript,export const getHabitsAndLogsAction = (...a) => globalThis.__ssrTestHooks.getHabitsAndLogsAction(...a); export const getHistoricalHabitLogsAction = async () => ({ success: true, isConfigured: true, logs: {} }); export const saveHabitAction = async () => ({ success: true }), deleteHabitAction = async () => ({ success: true }), saveHabitLogAction = (...a) => globalThis.__ssrTestHooks.saveHabitLogAction(...a), saveHabitLogsBatchAction = async (logs) => { for (const l of logs) await globalThis.__ssrTestHooks.saveHabitLogAction(l); return { success: true }; }, reorderHabitsAction = async () => ({ success: true }), saveDayNoteAction = (...a) => globalThis.__ssrTestHooks.saveDayNoteAction(...a);',
+        url: 'data:text/javascript,export const getHabitsAndLogsAction = (...a) => globalThis.__ssrTestHooks.getHabitsAndLogsAction(...a); export const getHistoricalHabitLogsAction = (...a) => globalThis.__ssrTestHooks.getHistoricalHabitLogsAction(...a); export const saveHabitAction = async () => ({ success: true }), deleteHabitAction = async () => ({ success: true }), saveHabitLogAction = (...a) => globalThis.__ssrTestHooks.saveHabitLogAction(...a), saveHabitLogsBatchAction = async (logs) => { for (const l of logs) await globalThis.__ssrTestHooks.saveHabitLogAction(l); return { success: true }; }, reorderHabitsAction = async () => ({ success: true }), saveDayNoteAction = (...a) => globalThis.__ssrTestHooks.saveDayNoteAction(...a);',
+        shortCircuit: true,
+      };
+    }
+    if (specifier === '../supabase/server') {
+      return {
+        url: 'data:text/javascript,export const createServerSupabaseClient = () => globalThis.__ssrTestHooks.createServerSupabaseClient();',
         shortCircuit: true,
       };
     }
@@ -104,6 +124,7 @@ const {
   createHabitStoreSnapshot,
 } = await import('../src/lib/store.ts');
 const { getTodayDateString } = await import('../src/lib/utils/date.ts');
+const { loadInitialHabitData } = await import('../src/lib/server/habit-data.ts');
 const { proxy } = await import('../src/proxy.ts');
 const { NextRequest } = await import('next/server');
 
@@ -251,44 +272,48 @@ test('reconcileHydratedLocalData preserves pending local edits and flushes them 
   assert.ok(noteIndex >= 0 && noteIndex < readIndex, 'pending note must flush before server read');
 });
 
-test('proxy skips supabase.auth.getUser() for Server Action next-action requests while guarding GET navigation', async () => {
+test('proxy skips supabase.auth.getClaims() for Server Action next-action requests while guarding GET navigation', async () => {
   const prevUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const prevKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   process.env.NEXT_PUBLIC_SUPABASE_URL = 'http://127.0.0.1:54321';
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'test-anon-key';
 
   try {
-    // 1. Server Action POST with next-action header must skip getUser()
-    proxyGetUserCalls = 0;
+    // 1. Server Action POST with next-action header must skip getClaims()
+    proxyGetClaimsCalls = 0;
     proxyAuthUser = null;
     const actionReq = new NextRequest('http://127.0.0.1:3000/', {
       method: 'POST',
       headers: { 'next-action': 'deadbeef1234' },
     });
     const actionRes = await proxy(actionReq);
-    assert.equal(proxyGetUserCalls, 0, 'proxy must skip getUser() when next-action header is set');
+    assert.equal(
+      proxyGetClaimsCalls,
+      0,
+      'proxy must skip getClaims() when next-action header is set'
+    );
     assert.equal(actionRes.status, 200);
     assert.ok(actionRes.headers.get('Content-Security-Policy'));
     assert.equal(actionRes.headers.get('X-Content-Type-Options'), 'nosniff');
 
-    // 2. Unauthenticated GET / must still call getUser() and redirect to /login
-    proxyGetUserCalls = 0;
+    // 2. Unauthenticated GET / must still call getClaims() and redirect to /login
+    proxyGetClaimsCalls = 0;
     proxyAuthUser = null;
     const unauthGet = new NextRequest('http://127.0.0.1:3000/', { method: 'GET' });
     const unauthRes = await proxy(unauthGet);
-    assert.equal(proxyGetUserCalls, 1, 'proxy must call getUser() on GET /');
+    assert.equal(proxyGetClaimsCalls, 1, 'proxy must call getClaims() on GET /');
     assert.equal(unauthRes.status, 307);
     assert.equal(new URL(unauthRes.headers.get('location')).pathname, '/login');
 
-    // 3. Authenticated GET /login must still call getUser() and redirect to /
-    proxyGetUserCalls = 0;
+    // 3. Authenticated GET /login must still call getClaims() and redirect to /
+    proxyGetClaimsCalls = 0;
     proxyAuthUser = { id: USER_ID };
     const authLoginGet = new NextRequest('http://127.0.0.1:3000/login', {
       method: 'GET',
       headers: { cookie: 'sb-test-auth-token=session-token' },
     });
     const authLoginRes = await proxy(authLoginGet);
-    assert.equal(proxyGetUserCalls, 1, 'proxy must call getUser() on GET /login');
+    assert.equal(proxyGetClaimsCalls, 1, 'proxy must call getClaims() on GET /login');
     assert.equal(authLoginRes.status, 307);
     assert.equal(new URL(authLoginRes.headers.get('location')).pathname, '/');
   } finally {
@@ -321,4 +346,332 @@ test('root page is a Server Component and LoadingScreen uses CSS animation inste
     loadingSource.includes('animate-loading-bar'),
     'LoadingScreen.tsx must use lightweight CSS animation'
   );
+  assert.ok(
+    pageSource.includes('syncedAt: data.syncedAt'),
+    'src/app/(app)/page.tsx must forward syncedAt from loadInitialHabitData'
+  );
+  assert.ok(
+    pageSource.includes('windowStartDate: data.windowStartDate'),
+    'src/app/(app)/page.tsx must forward windowStartDate from loadInitialHabitData'
+  );
+
+  const habitDataSource = readFileSync(
+    new URL('../src/lib/server/habit-data.ts', import.meta.url),
+    'utf8'
+  );
+  assert.ok(
+    habitDataSource.includes('fetchActiveHabitLogs('),
+    'loadInitialHabitData must reuse fetchActiveHabitLogs from log-sync.ts'
+  );
+  assert.equal(
+    habitDataSource.includes('.range('),
+    false,
+    'src/lib/server/habit-data.ts must not use .range() offset pagination'
+  );
+  assert.equal(
+    habitDataSource.includes('function readLogs('),
+    false,
+    'src/lib/server/habit-data.ts must not keep unused legacy offset readLogs helper'
+  );
+});
+
+test('SSR hydration with syncedAt and windowStartDate preserves cached history and runs delta sync', async () => {
+  clearLocalUserData();
+  storage.clear();
+  readCalls = 0;
+  historicalReadCalls = 0;
+  lastSyncOptions = undefined;
+  logWriteCalls = 0;
+  noteWriteCalls = 0;
+  callOrder.length = 0;
+
+  const now = new Date();
+  const syncedAt = now.toISOString();
+  const formatDaysAgo = (days) => {
+    const dt = new Date(now);
+    dt.setDate(dt.getDate() - days);
+    return dt.toISOString().split('T')[0];
+  };
+  const windowStartDate = formatDaysAgo(60);
+  const oldLogDate = formatDaysAgo(120);
+  const recentLogDate = formatDaysAgo(0);
+  const oldLogKey = `${HABIT_ID}_${oldLogDate}`;
+  const recentLogKey = `${HABIT_ID}_${recentLogDate}`;
+
+  const habit = {
+    id: HABIT_ID,
+    title: 'Morning Run',
+    category: 'fitness',
+    color: '#A83B24',
+    icon: 'Flame',
+    type: 'boolean',
+    target_value: 1,
+    frequency: 'daily',
+    archived: false,
+    order: 0,
+    created_at: '2026-01-01T00:00:00.000Z',
+  };
+
+  const cachedOldLog = {
+    id: '20000000-0000-4000-8000-000000000001',
+    habit_id: HABIT_ID,
+    date: oldLogDate,
+    completed: true,
+    value: 1,
+    status: 'completed',
+    created_at: '2026-08-15T08:00:00.000Z',
+    updated_at: '2026-08-15T08:00:00.000Z',
+  };
+
+  const ssrRecentLog = {
+    id: '20000000-0000-4000-8000-000000000002',
+    habit_id: HABIT_ID,
+    date: recentLogDate,
+    completed: true,
+    value: 1,
+    status: 'completed',
+    created_at: '2026-12-28T08:00:00.000Z',
+    updated_at: '2026-12-28T08:00:00.000Z',
+  };
+
+  // Pre-populate cached historical logs from a prior session
+  storage.set(`zenith_habits_${USER_ID}`, JSON.stringify([habit]));
+  storage.set(`zenith_logs_${USER_ID}`, JSON.stringify({ [oldLogKey]: cachedOldLog }));
+  storage.set(`zenith_history_loaded_${USER_ID}`, 'true');
+
+  hydrateHabitStore({
+    user: {
+      id: USER_ID,
+      username: 'Alex',
+      email: 'alex@example.com',
+      avatarUrl: null,
+      provider: 'email',
+    },
+    habits: [habit],
+    logs: { [recentLogKey]: ssrRecentLog },
+    dayNotes: {},
+    lastActiveAt: syncedAt,
+    isConfigured: true,
+    syncedAt,
+    windowStartDate,
+  });
+
+  const hadPending = reconcileHydratedLocalData(USER_ID);
+  assert.equal(hadPending, false);
+
+  const store = useHabitStore();
+  assert.equal(store.isHistoryLoaded, true, 'cached history must remain marked loaded');
+  assert.deepEqual(
+    store.logs[oldLogKey],
+    cachedOldLog,
+    'cached historical log older than windowStartDate must be preserved'
+  );
+  assert.deepEqual(store.logs[recentLogKey], ssrRecentLog);
+  assert.equal(
+    storage.get(`zenith_logs_watermark_${USER_ID}`),
+    syncedAt,
+    'SSR syncedAt watermark must be persisted'
+  );
+
+  // loadHistoricalLogs must be a no-op once history is marked loaded
+  await store.loadHistoricalLogs();
+  assert.equal(historicalReadCalls, 0, 'must not refetch historical logs when cache was restored');
+
+  // First post-hydration cloud sync must send sinceUpdatedAt (delta mode)
+  await store.syncWithCloud();
+  assert.equal(readCalls, 1);
+  assert.deepEqual(lastSyncOptions, { sinceUpdatedAt: syncedAt });
+});
+
+test('loadInitialHabitData reuses fetchActiveHabitLogs keyset pagination and preserves error fallback', async () => {
+  const activeHabitId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const archivedHabitId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  let rangeCalled = false;
+  const logQueries = [];
+
+  const createMockClient = ({ failLogs = false } = {}) => ({
+    auth: {
+      getUser: async () => ({
+        data: {
+          user: {
+            id: USER_ID,
+            email: 'alex@example.com',
+            user_metadata: { display_name: 'Alex' },
+            app_metadata: { provider: 'email' },
+          },
+        },
+        error: null,
+      }),
+    },
+    from(table) {
+      const state = {
+        table,
+        selectClause: null,
+        eqFilters: {},
+        gteFilters: {},
+        limitVal: null,
+      };
+      const builder = {
+        select(cols) {
+          state.selectClause = cols;
+          return builder;
+        },
+        eq(col, val) {
+          state.eqFilters[col] = val;
+          return builder;
+        },
+        gt() {
+          return builder;
+        },
+        gte(col, val) {
+          state.gteFilters[col] = val;
+          return builder;
+        },
+        lte() {
+          return builder;
+        },
+        lt() {
+          return builder;
+        },
+        or() {
+          return builder;
+        },
+        order() {
+          return builder;
+        },
+        limit(n) {
+          state.limitVal = n;
+          return builder;
+        },
+        range() {
+          rangeCalled = true;
+          return builder;
+        },
+        delete() {
+          return builder;
+        },
+        update() {
+          return builder;
+        },
+        maybeSingle() {
+          return Promise.resolve({
+            data: {
+              display_name: 'Alex',
+              avatar_url: null,
+              last_seen_at: '2026-12-28T10:00:00.000Z',
+              updated_at: '2026-12-28T10:00:00.000Z',
+            },
+            error: null,
+          });
+        },
+        then(resolve, reject) {
+          if (table === 'habits') {
+            return Promise.resolve({
+              data: [
+                {
+                  id: activeHabitId,
+                  user_id: USER_ID,
+                  title: 'Active Habit',
+                  category: 'fitness',
+                  color: '#A83B24',
+                  icon: 'Flame',
+                  type: 'boolean',
+                  target_value: 1,
+                  frequency: 'daily',
+                  archived: false,
+                  sort_order: 0,
+                  created_at: '2026-01-01T00:00:00.000Z',
+                },
+                {
+                  id: archivedHabitId,
+                  user_id: USER_ID,
+                  title: 'Archived Habit',
+                  category: 'fitness',
+                  color: '#6E7F5E',
+                  icon: 'Flame',
+                  type: 'boolean',
+                  target_value: 1,
+                  frequency: 'daily',
+                  archived: true,
+                  sort_order: 1,
+                  created_at: '2026-01-01T00:00:00.000Z',
+                },
+              ],
+              error: null,
+            }).then(resolve, reject);
+          }
+          if (table === 'habit_logs') {
+            logQueries.push(state);
+            if (failLogs) {
+              return Promise.resolve({
+                data: null,
+                error: { code: '500', message: 'db error' },
+              }).then(resolve, reject);
+            }
+            const allRows = [
+              {
+                id: '30000000-0000-4000-8000-000000000001',
+                habit_id: activeHabitId,
+                date: getTodayDateString(),
+                completed: true,
+                value: 1,
+                status: 'completed',
+                created_at: '2026-12-28T08:00:00.000Z',
+                updated_at: '2026-12-28T08:00:00.000Z',
+              },
+              {
+                id: '30000000-0000-4000-8000-000000000002',
+                habit_id: archivedHabitId,
+                date: getTodayDateString(),
+                completed: true,
+                value: 1,
+                status: 'completed',
+                created_at: '2026-12-28T08:00:00.000Z',
+                updated_at: '2026-12-28T08:00:00.000Z',
+              },
+            ];
+            const filtered =
+              state.eqFilters['habits.archived'] === false
+                ? allRows.filter((r) => r.habit_id === activeHabitId)
+                : allRows;
+            return Promise.resolve({ data: filtered, error: null }).then(resolve, reject);
+          }
+          return Promise.resolve({ data: [], error: null }).then(resolve, reject);
+        },
+      };
+      return builder;
+    },
+  });
+
+  mockServerSupabase = createMockClient({ failLogs: false });
+  const result = await loadInitialHabitData();
+
+  assert.equal(rangeCalled, false, 'loadInitialHabitData must not use .range() offset pagination');
+  assert.equal(logQueries.length, 1);
+  assert.ok(
+    logQueries[0].selectClause.includes('habits!inner(id)'),
+    'loadInitialHabitData must join habits!inner(id) via fetchActiveHabitLogs'
+  );
+  assert.equal(
+    logQueries[0].eqFilters['habits.archived'],
+    false,
+    'loadInitialHabitData must filter habits.archived = false'
+  );
+  assert.equal(logQueries[0].limitVal, 500);
+  assert.ok(result.syncedAt, 'successful SSR load must return syncedAt');
+  assert.ok(result.windowStartDate, 'successful SSR load must return windowStartDate');
+  assert.deepEqual(Object.keys(result.logs), [`${activeHabitId}_${getTodayDateString()}`]);
+
+  // Error fallback must omit syncedAt and windowStartDate so client falls back to full window sync
+  const origConsoleError = console.error;
+  console.error = () => {};
+  try {
+    mockServerSupabase = createMockClient({ failLogs: true });
+    const fallback = await loadInitialHabitData();
+    assert.equal(fallback.syncedAt, undefined);
+    assert.equal(fallback.windowStartDate, undefined);
+    assert.deepEqual(fallback.logs, {});
+  } finally {
+    console.error = origConsoleError;
+  }
 });
