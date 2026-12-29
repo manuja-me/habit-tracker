@@ -19,10 +19,12 @@ import type { Habit, HabitLog } from '../lib/types';
 import {
   MAX_IMPORT_FILE_BYTES,
   MAX_IMPORT_LOG_ROWS,
+  classifyImportOutcome,
   detectCsvColumnMapping,
   parseCsv,
   previewCsvImport,
   previewJsonImport,
+  type BulkImportStatus,
   type CsvColumnMapping,
   type ImportDuplicateMode,
   type ImportPreviewResult,
@@ -36,6 +38,7 @@ export interface ImportDataModalProps {
 type ImportStep = 'upload' | 'mapping' | 'preview' | 'done';
 
 interface ImportOutcome {
+  status: BulkImportStatus;
   habitsCreated: number;
   habitsUpdated: number;
   logsImported: number;
@@ -80,6 +83,8 @@ const OPTIONAL_CSV_MAPPING_FIELDS: readonly CsvMappingFieldConfig[] = [
   { field: 'note', label: 'Check-in note', emptyLabel: 'Not mapped' },
   { field: 'category', label: 'Category', emptyLabel: 'Not mapped' },
   { field: 'frequency', label: 'Frequency', emptyLabel: 'Not mapped' },
+  { field: 'weeklyTarget', label: 'Weekly target (1–7)', emptyLabel: 'Not mapped' },
+  { field: 'status', label: 'Log status', emptyLabel: 'Not mapped' },
   { field: 'type', label: 'Tracking type', emptyLabel: 'Not mapped' },
   { field: 'nature', label: 'Nature (do / dont)', emptyLabel: 'Not mapped' },
   { field: 'targetValue', label: 'Target value', emptyLabel: 'Not mapped' },
@@ -292,13 +297,27 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
           },
           currentUser.id
         );
-        if (!res.success) {
+        if (!res.success && res.batchErrors.length === 0) {
           setErrorMsg(res.error || 'Import failed. No changes were committed.');
           return;
         }
-        // Refresh store from server, update localStorage, and broadcast to open tabs
-        await syncWithCloud(false);
+        const totalWritten =
+          res.habitsCreated + res.habitsUpdated + res.logsImported + res.dayNotesImported;
+        if (totalWritten > 0) {
+          // Refresh store from server, update localStorage, and broadcast to open tabs
+          await syncWithCloud(false);
+        }
+        const classified = classifyImportOutcome(
+          {
+            habitsCreated: res.habitsCreated,
+            habitsUpdated: res.habitsUpdated,
+            logsImported: res.logsImported,
+            dayNotesImported: res.dayNotesImported,
+          },
+          res.batchErrors
+        );
         setOutcome({
+          status: res.status ?? classified.status,
           habitsCreated: res.habitsCreated,
           habitsUpdated: res.habitsUpdated,
           logsImported: res.logsImported,
@@ -315,6 +334,7 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
           duplicateMode,
         });
         setOutcome({
+          status: 'completed',
           ...localRes,
           batchErrors: [],
         });
@@ -347,7 +367,11 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
         ? `Match columns from ${fileName} to Zenith fields.`
         : step === 'preview'
           ? 'Review what will be created, matched, or skipped before saving.'
-          : 'Your habit history has been imported.';
+          : outcome?.status === 'failed'
+            ? 'The import failed and no changes were saved.'
+            : outcome?.status === 'partial'
+              ? 'Import finished with errors. Review the details below.'
+              : 'Your habit history has been imported.';
 
   const renderFooter = () => {
     if (step === 'upload') {
@@ -581,7 +605,7 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
                       ))}
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[var(--border-subtle)]">
+                  <tbody className="divide-y divide-(--border-subtle)">
                     {parsedCsv.rows.slice(0, 3).map((r, rIdx) => (
                       <tr key={rIdx}>
                         {parsedCsv.headers.map((_, cIdx) => (
@@ -709,7 +733,7 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
             {/* Duplicate resolution choice */}
             <fieldset className="space-y-2">
               <legend className="text-xs font-medium text-sub">
-                When a habit-date log already exists
+                When habits or logs already exist
               </legend>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <button
@@ -722,8 +746,10 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
                       : 'border-control bg-input text-sub hover:border-strong hover:text-main'
                   }`}
                 >
-                  <span className="text-sm font-medium text-main">Skip existing logs</span>
-                  <span className="text-xs text-sub">Keep your current entries untouched</span>
+                  <span className="text-sm font-medium text-main">Skip existing data</span>
+                  <span className="text-xs text-sub">
+                    Keep current logs and matched habit settings untouched
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -735,9 +761,11 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
                       : 'border-control bg-input text-sub hover:border-strong hover:text-main'
                   }`}
                 >
-                  <span className="text-sm font-medium text-main">Overwrite existing logs</span>
+                  <span className="text-sm font-medium text-main">Overwrite existing data</span>
                   <span className="text-xs text-sub">
-                    Replace matching dates with imported values
+                    {preview.format === 'json'
+                      ? 'Update matched habit settings and replace matching log dates'
+                      : 'Replace matching log dates while keeping habit settings intact'}
                   </span>
                 </button>
               </div>
@@ -752,23 +780,74 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
         {/* STEP 4: COMPLETE */}
         {step === 'done' && outcome ? (
           <div className="space-y-4">
-            <div className="flex items-start gap-3 rounded-[8px] border border-subtle bg-positive-soft p-4">
-              <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-positive" aria-hidden="true" />
-              <div className="space-y-1">
-                <h3
-                  tabIndex={-1}
-                  data-modal-focus-target=""
-                  className="text-sm font-medium text-main focus:outline-none"
-                >
-                  Import complete
-                </h3>
-                <p className="text-xs text-sub">
-                  {isCloudReady
-                    ? 'Your habits and logs have been synced to your account and refreshed across open tabs.'
-                    : 'Your habits and logs have been saved to this device.'}
-                </p>
+            {outcome.status === 'completed' && outcome.batchErrors.length === 0 ? (
+              <div className="flex items-start gap-3 rounded-[8px] border border-subtle bg-positive-soft p-4">
+                <CheckCircle2
+                  className="mt-0.5 h-5 w-5 shrink-0 text-positive"
+                  aria-hidden="true"
+                />
+                <div className="space-y-1">
+                  <h3
+                    tabIndex={-1}
+                    data-modal-focus-target=""
+                    className="text-sm font-medium text-main focus:outline-none"
+                  >
+                    Import complete
+                  </h3>
+                  <p className="text-xs text-sub">
+                    {isCloudReady
+                      ? 'Your habits and logs have been synced to your account and refreshed across open tabs.'
+                      : 'Your habits and logs have been saved to this device.'}
+                  </p>
+                </div>
               </div>
-            </div>
+            ) : outcome.status === 'partial' ? (
+              <div
+                role="alert"
+                className="flex items-start gap-3 rounded-[8px] border border-amber-500/35 bg-amber-500/12 p-4"
+              >
+                <AlertTriangle
+                  className="mt-0.5 h-5 w-5 shrink-0 text-amber-500"
+                  aria-hidden="true"
+                />
+                <div className="space-y-1">
+                  <h3
+                    tabIndex={-1}
+                    data-modal-focus-target=""
+                    className="text-sm font-medium text-main focus:outline-none"
+                  >
+                    Import completed with errors
+                  </h3>
+                  <p className="text-xs text-sub">
+                    Some items were saved and synced, but one or more batches failed. Review the
+                    errors below before retrying.
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div
+                role="alert"
+                className="flex items-start gap-3 rounded-[8px] border border-destructive/30 bg-destructive-soft p-4"
+              >
+                <AlertTriangle
+                  className="mt-0.5 h-5 w-5 shrink-0 text-destructive"
+                  aria-hidden="true"
+                />
+                <div className="space-y-1">
+                  <h3
+                    tabIndex={-1}
+                    data-modal-focus-target=""
+                    className="text-sm font-medium text-destructive focus:outline-none"
+                  >
+                    Import failed
+                  </h3>
+                  <p className="text-xs text-destructive/90">
+                    None of the requested changes could be saved. Review the errors below and try
+                    again.
+                  </p>
+                </div>
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
               <div className="rounded-[8px] border border-subtle bg-main/60 p-3">

@@ -17,7 +17,11 @@ let rejectNote = true;
 let savedLog = null;
 const savedHabits = [];
 let rejectLog = false;
+let rejectHabit = false;
 let rejectDeleteHabit = false;
+let batchLogHandler = null;
+let habitSaveHandler = null;
+const savedLogBatches = [];
 const storage = new Map();
 const getItemCalls = [];
 const setItemCalls = [];
@@ -101,12 +105,22 @@ globalThis.writeTestNote = async (date, value, expectedUser) => {
 globalThis.writeTestLog = async (log, expectedUser) => {
   logWrites++;
   assert.equal(expectedUser, activeUserId);
+  if (Array.isArray(log)) {
+    savedLogBatches.push(log);
+    if (batchLogHandler) {
+      return batchLogHandler(log, expectedUser);
+    }
+  }
   if (rejectLog) return { success: false, error: 'Log sync failed' };
   savedLog = Array.isArray(log) ? log[0] : log;
   return { success: true };
 };
 globalThis.saveTestHabit = async (habit, expectedUser) => {
   assert.equal(expectedUser, activeUserId);
+  if (habitSaveHandler) {
+    habitSaveHandler(habit, expectedUser);
+  }
+  if (rejectHabit) return { success: false, error: 'Habit save failed' };
   savedHabits.push(habit);
   return { success: true };
 };
@@ -145,6 +159,8 @@ const {
   clearLocalUserData,
   loadLocalDataFromStorage,
   hydrateHabitStore,
+  reconcileHydratedLocalData,
+  initGlobalSyncCoordinator,
   broadcastSignOut,
   subscribeToSignOut,
   SIGN_OUT_STORAGE_KEY,
@@ -806,6 +822,70 @@ test('rapid habit toggles debounce localStorage writes, send compact SYNC_DELTA,
   );
 });
 
+test('applyImportedData leaves matched habits unchanged under duplicateMode skip and updates them under overwrite', async () => {
+  const existingWeeklyId = 'eeeeeeee-1111-4111-8111-111111111111';
+  const newHabitId = 'ffffffff-1111-4111-8111-111111111111';
+  const existingHabit = {
+    id: existingWeeklyId,
+    title: 'Weekly Run',
+    description: 'Keep 3x/wk',
+    category: 'fitness',
+    color: '#2A5C43',
+    icon: 'Flame',
+    type: 'boolean',
+    nature: 'do',
+    target_value: 1,
+    target_unit: '',
+    frequency: 'weekly',
+    custom_days: [],
+    weekly_target: 3,
+    archived: false,
+    order: 0,
+    created_at: '2026-01-01T00:00:00.000Z',
+  };
+
+  const { applyImportedData } = useHabitStore();
+
+  // Seed initial weekly habit
+  const seedRes = applyImportedData({
+    habits: [existingHabit],
+    logs: [],
+    dayNotes: {},
+    duplicateMode: 'overwrite',
+  });
+  assert.equal(seedRes.habitsCreated, 1);
+
+  // Import with duplicateMode: 'skip' containing modified matched habit + 1 new habit
+  const skipRes = applyImportedData({
+    habits: [
+      { ...existingHabit, title: 'Mutated Title', frequency: 'daily', weekly_target: undefined },
+      { ...existingHabit, id: newHabitId, title: 'New Habit', weekly_target: 5 },
+    ],
+    logs: [],
+    dayNotes: {},
+    duplicateMode: 'skip',
+  });
+  assert.equal(skipRes.habitsUpdated, 0);
+  assert.equal(skipRes.habitsCreated, 1);
+
+  const afterSkip = useHabitStore().allHabits.find((h) => h.id === existingWeeklyId);
+  assert.equal(afterSkip?.title, 'Weekly Run');
+  assert.equal(afterSkip?.frequency, 'weekly');
+  assert.equal(afterSkip?.weekly_target, 3);
+
+  // Import with duplicateMode: 'overwrite' updates matched habit
+  const overwriteRes = applyImportedData({
+    habits: [{ ...existingHabit, title: 'Updated Weekly Run', weekly_target: 5 }],
+    logs: [],
+    dayNotes: {},
+    duplicateMode: 'overwrite',
+  });
+  assert.equal(overwriteRes.habitsUpdated, 1);
+  const afterOverwrite = useHabitStore().allHabits.find((h) => h.id === existingWeeklyId);
+  assert.equal(afterOverwrite?.title, 'Updated Weekly Run');
+  assert.equal(afterOverwrite?.weekly_target, 5);
+});
+
 test('coalesces pending-key persistence across 50-log batches, prevents sync resurrection, coalesces deleteHabit, and cancels timers on user switch', async () => {
   clearLocalUserData();
   storage.clear();
@@ -1087,4 +1167,242 @@ test('broadcastSignOut and subscribeToSignOut coordinate cross-tab sign-out via 
   assert.equal(useHabitStore().syncError, 'The signed-in account changed. Please sign in again.');
   assert.equal(isAuthError(useHabitStore().syncError), true);
   assert.equal(isAuthError('Network timeout'), false);
+});
+
+test('executeCloudSync prunes orphaned logs for habits deleted elsewhere and does not re-queue them after reload', async () => {
+  clearLocalUserData();
+  storage.clear();
+  reads = 0;
+  logWrites = 0;
+  rejectLog = false;
+  rejectHabit = false;
+  batchLogHandler = null;
+  savedLogBatches.length = 0;
+
+  activeUserId = '77777777-7777-4777-8777-777777777777';
+  const user = {
+    id: activeUserId,
+    username: 'Pruner',
+    email: 'pruner@example.com',
+    avatarUrl: null,
+    provider: 'email',
+  };
+  const keptHabit = {
+    id: '77777777-7777-4777-8777-000000000001',
+    title: 'Keep Me',
+    category: 'fitness',
+    color: '#A83B24',
+    icon: 'Flame',
+    type: 'boolean',
+    nature: 'do',
+    target_value: 1,
+    frequency: 'daily',
+    archived: false,
+    order: 0,
+    created_at: '2026-01-01T00:00:00.000Z',
+  };
+  const deletedHabit = {
+    id: '77777777-7777-4777-8777-000000000002',
+    title: 'Deleted Elsewhere',
+    category: 'fitness',
+    color: '#A83B24',
+    icon: 'Flame',
+    type: 'boolean',
+    nature: 'do',
+    target_value: 1,
+    frequency: 'daily',
+    archived: false,
+    order: 1,
+    created_at: '2026-01-01T00:00:00.000Z',
+  };
+  const today = getTodayDateString();
+  const keptLogKey = `${keptHabit.id}_${today}`;
+  const deletedLogKey = `${deletedHabit.id}_${today}`;
+
+  setCurrentUser(user);
+  receive({
+    data: {
+      type: 'SYNC_STATE',
+      userId: user.id,
+      habits: [keptHabit, deletedHabit],
+      logs: {},
+    },
+  });
+
+  // Queue both logs while offline
+  rejectLog = true;
+  await useHabitStore().saveHabitLogsBatch([
+    { habitId: keptHabit.id, dateStr: today, completed: true, value: 1 },
+    { habitId: deletedHabit.id, dateStr: today, completed: true, value: 1 },
+  ]);
+  await new Promise((resolve) => setImmediate(resolve));
+  globalThis.dispatchWindowEvent('pagehide');
+  assert.equal(useHabitStore().syncError, 'Log sync failed');
+  assert.equal(JSON.parse(storage.get(`zenith_pending_keys_${user.id}`)).length, 2);
+
+  // Server recovers, saves keptHabit log, and reports deletedHabit as missing
+  rejectLog = false;
+  const savedLogs = [];
+  batchLogHandler = async (batch) => {
+    for (const entry of batch) {
+      if (entry.habit_id === keptHabit.id) savedLogs.push(entry);
+    }
+    return { success: true, missingHabitIds: [deletedHabit.id] };
+  };
+
+  try {
+    const syncPromise = useHabitStore().syncWithCloud();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(savedLogs.length, 1, 'valid habit log must be saved');
+    assert.equal(reads, 1, 'executeCloudSync must proceed to getHabitsAndLogsAction after pruning');
+    assert.equal(
+      storage.get(`zenith_pending_keys_${user.id}`),
+      undefined,
+      'pending keys must be cleared after saving valid log and pruning orphaned log'
+    );
+    assert.equal(
+      useHabitStore().logs[deletedLogKey],
+      undefined,
+      'orphaned log must be removed from in-memory globalLogs'
+    );
+    const cachedLogsAfterPrune = JSON.parse(storage.get(`zenith_logs_${user.id}`));
+    assert.equal(
+      cachedLogsAfterPrune[deletedLogKey],
+      undefined,
+      'orphaned log must be removed from localStorage cache'
+    );
+    assert.ok(cachedLogsAfterPrune[keptLogKey], 'valid log must remain in localStorage cache');
+
+    finishSync({
+      success: true,
+      isConfigured: true,
+      user,
+      habits: [keptHabit],
+      logs: { [keptLogKey]: savedLogs[0] },
+      dayNotes: {},
+      syncMode: 'window',
+      syncedAt: new Date().toISOString(),
+    });
+    await syncPromise;
+
+    assert.equal(useHabitStore().syncError, null);
+    assert.equal(useHabitStore().habits.length, 1);
+    assert.equal(useHabitStore().logs[deletedLogKey], undefined);
+
+    // Reloading the page after pruning must not re-queue the deleted habit log
+    hydrateHabitStore({
+      user,
+      habits: [keptHabit],
+      logs: { [keptLogKey]: savedLogs[0] },
+      dayNotes: {},
+      lastActiveAt: null,
+      isConfigured: true,
+    });
+    const hadPendingAfterReload = reconcileHydratedLocalData(user.id);
+    assert.equal(hadPendingAfterReload, false);
+    assert.equal(storage.get(`zenith_pending_keys_${user.id}`), undefined);
+    assert.equal(useHabitStore().logs[deletedLogKey], undefined);
+  } finally {
+    batchLogHandler = null;
+  }
+});
+
+test('failed offline habit creation holds dependent logs and browser online event flushes both and clears syncError', async () => {
+  clearLocalUserData();
+  storage.clear();
+  reads = 0;
+  logWrites = 0;
+  savedHabits.length = 0;
+  savedLogBatches.length = 0;
+  rejectLog = false;
+  rejectHabit = true;
+  batchLogHandler = null;
+
+  activeUserId = '88888888-8888-4888-8888-888888888888';
+  const user = {
+    id: activeUserId,
+    username: 'OfflineCreator',
+    email: 'offline@example.com',
+    avatarUrl: null,
+    provider: 'email',
+  };
+
+  initGlobalSyncCoordinator();
+  setCurrentUser(user);
+
+  const today = getTodayDateString();
+  const created = await useHabitStore().addHabit({
+    title: 'Offline Habit',
+    description: 'Created while offline',
+    category: 'mindfulness',
+    color: '#A83B24',
+    icon: 'Flame',
+    type: 'boolean',
+    nature: 'do',
+    target_value: 1,
+    frequency: 'daily',
+  });
+  assert.ok(created);
+
+  await useHabitStore().toggleHabit(created.id, today, true, 1);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  // Habit creation failed offline -> dependent log must NOT have been sent to saveHabitLogsBatchAction
+  assert.equal(savedHabits.length, 0);
+  assert.equal(
+    logWrites,
+    0,
+    'dependent log must not be sent while its parent habit write is still pending'
+  );
+  assert.equal(useHabitStore().syncError, 'Habit save failed');
+  globalThis.dispatchWindowEvent('pagehide');
+
+  const pendingKeys = JSON.parse(storage.get(`zenith_pending_keys_${user.id}`));
+  assert.ok(pendingKeys.includes(`habit:${created.id}`));
+  assert.ok(pendingKeys.includes(`log:${created.id}_${today}`));
+
+  // Connectivity returns -> dispatch browser online event
+  rejectHabit = false;
+  const callOrder = [];
+  habitSaveHandler = (habit) => {
+    callOrder.push(`habit:${habit.id}`);
+  };
+  batchLogHandler = async (batch) => {
+    for (const entry of batch) {
+      callOrder.push(`log:${entry.habit_id}_${entry.date}`);
+    }
+    return { success: true, missingHabitIds: [] };
+  };
+
+  try {
+    globalThis.dispatchWindowEvent('online');
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(savedHabits.length, 1);
+    assert.equal(savedHabits[0].id, created.id);
+    assert.equal(logWrites, 1);
+    assert.deepEqual(callOrder, [`habit:${created.id}`, `log:${created.id}_${today}`]);
+    assert.equal(reads, 1, 'online event must trigger executeCloudSync and pull server state');
+
+    const logKey = `${created.id}_${today}`;
+    finishSync({
+      success: true,
+      isConfigured: true,
+      user,
+      habits: [created],
+      logs: { [logKey]: useHabitStore().logs[logKey] },
+      dayNotes: {},
+      syncMode: 'window',
+      syncedAt: new Date().toISOString(),
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(useHabitStore().syncError, null);
+    assert.equal(storage.get(`zenith_pending_keys_${user.id}`), undefined);
+  } finally {
+    habitSaveHandler = null;
+    batchLogHandler = null;
+  }
 });

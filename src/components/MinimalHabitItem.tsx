@@ -6,6 +6,7 @@ import {
   Archive,
   ArrowDown,
   ArrowUp,
+  BarChart2,
   Check,
   Flame,
   Edit3,
@@ -28,7 +29,7 @@ import {
   isWeeklyQuotaHabit,
 } from '../lib/utils/date';
 import { AVAILABLE_ICONS } from '../lib/utils/icons';
-import { getWeeklyQuotaProgress } from '../lib/utils/streaks';
+import { formatHabitStreak, getWeeklyQuotaProgress } from '../lib/utils/streaks';
 import {
   MAX_HABIT_LOG_NOTE_LENGTH,
   getHabitStep,
@@ -63,6 +64,8 @@ export interface MinimalHabitItemProps {
   log?: HabitLog;
   stats: HabitStats;
   weaningStatus?: WeaningStatus;
+  weeklyQuotaCompleted?: number;
+  weeklyQuotaTarget?: number;
   replacementHabit?: Habit | null;
   isReplacementCompleted?: boolean;
   allLogs?: Record<string, HabitLog>;
@@ -70,12 +73,15 @@ export interface MinimalHabitItemProps {
   dateStr: string;
   isFocused?: boolean;
   isDraggable?: boolean;
+  isDragging?: boolean;
+  dropPosition?: 'before' | 'after' | null;
   canMoveUp?: boolean;
   canMoveDown?: boolean;
   sectionIndex?: number;
   onRegisterToggleButton?: (habitId: string, el: HTMLButtonElement | null) => void;
   onFocusRow?: (habitId: string) => void;
   onMoveHabit?: (habitId: string, direction: ReorderDirection) => void;
+  onBeforeOpenReorderMenu?: () => boolean;
   onToggle: (
     habitId: string,
     dateStr: string,
@@ -84,14 +90,15 @@ export interface MinimalHabitItemProps {
     status?: HabitLogStatus
   ) => void;
   onSaveNote?: (habitId: string, dateStr: string, note: string | null) => void;
+  onInspect?: (habit: Habit) => void;
   onEdit: (habit: Habit) => void;
   onArchive?: (habitId: string) => void;
   onDelete: (habitId: string) => void;
   getDeleteFocusFallback?: (habitId: string) => FocusTarget[];
-  onDragStart?: (habitId: string, e: React.DragEvent<HTMLDivElement>) => void;
-  onDragOver?: (e: React.DragEvent<HTMLDivElement>) => void;
-  onDrop?: (habitId: string, e: React.DragEvent<HTMLDivElement>) => void;
-  onDragEnd?: () => void;
+  onReorderPointerDown?: (habitId: string, e: React.PointerEvent<HTMLButtonElement>) => void;
+  onReorderPointerMove?: (e: React.PointerEvent<HTMLButtonElement>) => void;
+  onReorderPointerUp?: (e: React.PointerEvent<HTMLButtonElement>) => void;
+  onReorderPointerCancel?: (e: React.PointerEvent<HTMLButtonElement>) => void;
 }
 
 export const MinimalHabitItem = React.memo(function MinimalHabitItem({
@@ -99,6 +106,8 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
   log,
   stats,
   weaningStatus: weaningStatusProp,
+  weeklyQuotaCompleted,
+  weeklyQuotaTarget,
   replacementHabit: replacementHabitProp,
   isReplacementCompleted: isReplacementCompletedProp,
   allLogs = EMPTY_LOGS,
@@ -106,22 +115,26 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
   dateStr,
   isFocused,
   isDraggable = true,
+  isDragging = false,
+  dropPosition = null,
   canMoveUp = false,
   canMoveDown = false,
   sectionIndex,
   onRegisterToggleButton,
   onFocusRow,
   onMoveHabit,
+  onBeforeOpenReorderMenu,
   onToggle,
   onSaveNote,
+  onInspect,
   onEdit,
   onArchive,
   onDelete,
   getDeleteFocusFallback,
-  onDragStart,
-  onDragOver,
-  onDrop,
-  onDragEnd,
+  onReorderPointerDown,
+  onReorderPointerMove,
+  onReorderPointerUp,
+  onReorderPointerCancel,
 }: MinimalHabitItemProps) {
   const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
   const [isUrgeSurferOpen, setIsUrgeSurferOpen] = useState(false);
@@ -136,7 +149,6 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const rowRef = useRef<HTMLDivElement>(null);
   const deleteTriggerRef = useRef<HTMLButtonElement>(null);
-  const didDragRef = useRef(false);
 
   const isNoteOpen = openNoteDate === dateStr;
   const savedNote = typeof log?.note === 'string' && log.note.trim().length > 0 ? log.note : '';
@@ -208,22 +220,12 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
     onFocusRow?.(habit.id);
   }, [habit.id, onFocusRow]);
 
-  const handleRowDragStart = useCallback(
-    (e: React.DragEvent<HTMLDivElement>) => {
-      didDragRef.current = true;
-      onDragStart?.(habit.id, e);
+  const handleReorderPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLButtonElement>) => {
+      onReorderPointerDown?.(habit.id, e);
     },
-    [habit.id, onDragStart]
+    [habit.id, onReorderPointerDown]
   );
-
-  const handleRowDragEnd = useCallback(() => {
-    onDragEnd?.();
-    window.setTimeout(() => {
-      didDragRef.current = false;
-    }, 0);
-  }, [onDragEnd]);
-
-  const handleBeforeOpenReorderMenu = useCallback(() => !didDragRef.current, []);
 
   const reorderMenuItems = useMemo<ActionMenuItem[]>(
     () => [
@@ -249,7 +251,15 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
 
   const isDont = habit.nature === 'dont';
   const isWeekly = isWeeklyQuotaHabit(habit);
-  const weeklyProgress = isWeekly ? getWeeklyQuotaProgress(habit, allLogs, dateStr) : null;
+  const weeklyProgress = isWeekly
+    ? weeklyQuotaCompleted !== undefined && weeklyQuotaTarget !== undefined
+      ? {
+          completed: weeklyQuotaCompleted,
+          target: weeklyQuotaTarget,
+          isMet: weeklyQuotaCompleted >= weeklyQuotaTarget,
+        }
+      : getWeeklyQuotaProgress(habit, allLogs, dateStr)
+    : null;
   const todayStr = getTodayDateString();
   const createdDateStr = getHabitCreatedDateString(habit, todayStr);
   const canSkipDate = dateStr >= createdDateStr && dateStr <= todayStr;
@@ -368,36 +378,53 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
     <div
       ref={rowRef}
       role="listitem"
-      draggable={isDraggable && !isNoteOpen}
+      data-habit-id={habit.id}
+      data-habit-section={isDont ? 'dont' : 'do'}
+      data-dragging={isDragging ? 'true' : undefined}
       onFocusCapture={onFocusRow ? handleFocusCapture : undefined}
-      onDragStart={onDragStart ? handleRowDragStart : undefined}
-      onDragOver={onDragOver}
-      onDrop={onDrop ? (e) => onDrop(habit.id, e) : undefined}
-      onDragEnd={onDragEnd ? handleRowDragEnd : undefined}
       className={`group relative px-2.5 sm:px-3.5 py-2.5 sm:py-3 transition-colors ${
-        isFocused
-          ? 'bg-subtle/55 shadow-[inset_3px_0_0_var(--accent)]'
-          : isSkipped
-            ? 'bg-subtle/35 hover:bg-subtle/50'
-            : isSlippedUp
-              ? 'bg-destructive-soft/55 hover:bg-destructive-soft/75'
-              : 'hover:bg-subtle/35'
+        isDragging
+          ? 'opacity-60 bg-subtle/70'
+          : isFocused
+            ? 'bg-subtle/55 shadow-[inset_3px_0_0_var(--accent)]'
+            : isSkipped
+              ? 'bg-subtle/35 hover:bg-subtle/50'
+              : isSlippedUp
+                ? 'bg-destructive-soft/55 hover:bg-destructive-soft/75'
+                : 'hover:bg-subtle/35'
       }`}
     >
+      {dropPosition === 'before' && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-0.5 bg-accent"
+        />
+      )}
+      {dropPosition === 'after' && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-accent"
+        />
+      )}
+
       {/* Main Ledger Row */}
       <div className="flex items-start sm:items-center justify-between gap-2">
         {/* Left: Drag Handle, 44x44 Toggle, Title & Metadata */}
-        <div className="flex items-start sm:items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
+        <div className="flex items-start sm:items-center gap-1 sm:gap-2 min-w-0 flex-1">
           {isDraggable && (
             <ActionMenu
               items={reorderMenuItems}
               triggerLabel={`Reorder ${habit.title}`}
-              triggerTitle="Drag or press to reorder"
+              triggerTitle="Drag or press to reorder (or press Alt+↑ / Alt+↓)"
               menuLabel={`Reorder ${habit.title}`}
               disabled={!onMoveHabit || (!canMoveUp && !canMoveDown)}
               anchorKey={sectionIndex}
-              onBeforeOpen={handleBeforeOpenReorderMenu}
-              triggerClassName="flex items-center justify-center w-7 h-11 min-w-[28px] min-h-[44px] rounded-[6px] text-muted hover:text-main hover:bg-subtle/60 cursor-grab active:cursor-grabbing shrink-0 transition-colors touch-manipulation disabled:opacity-35 disabled:cursor-default"
+              onBeforeOpen={onBeforeOpenReorderMenu}
+              onTriggerPointerDown={onReorderPointerDown ? handleReorderPointerDown : undefined}
+              onTriggerPointerMove={onReorderPointerMove}
+              onTriggerPointerUp={onReorderPointerUp}
+              onTriggerPointerCancel={onReorderPointerCancel}
+              triggerClassName="flex items-center justify-center w-7 h-11 min-w-[28px] min-h-[44px] rounded-[6px] text-muted hover:text-main hover:bg-subtle/60 cursor-grab active:cursor-grabbing shrink-0 transition-colors touch-none select-none disabled:opacity-35 disabled:cursor-default"
               triggerContent={<GripVertical className="w-4 h-4" aria-hidden="true" />}
             />
           )}
@@ -432,10 +459,10 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
                       ? 'bg-subtle border-dashed border-strong text-sub'
                       : isDont
                         ? isSlippedUp
-                          ? 'bg-destructive border-[var(--destructive)] text-[var(--destructive-fg)]'
-                          : 'bg-positive border-[var(--positive)] text-[var(--positive-fg)]'
+                          ? 'bg-destructive border-(--destructive) text-(--destructive-fg)'
+                          : 'bg-positive border-(--positive) text-(--positive-fg)'
                         : isCompleted
-                          ? 'bg-positive border-[var(--positive)] text-[var(--positive-fg)]'
+                          ? 'bg-positive border-(--positive) text-(--positive-fg)'
                           : 'bg-input border-strong hover:border-accent'
                   }`}
                 >
@@ -466,10 +493,10 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
                       ? 'text-sub'
                       : isDont
                         ? isSlippedUp
-                          ? 'text-destructive line-through decoration-[var(--destructive)]/60'
+                          ? 'text-destructive line-through decoration-(--destructive)/60'
                           : 'text-main'
                         : isCompleted
-                          ? 'text-sub line-through decoration-[var(--border-strong)]'
+                          ? 'text-sub line-through decoration-(--border-strong)'
                           : 'text-main'
                   }`}
                 >
@@ -519,10 +546,7 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
               {stats.currentStreak > 0 && (
                 <span className="inline-flex items-center gap-1 font-mono text-xs tabular-nums text-sub">
                   <Flame className="w-3.5 h-3.5 text-accent" aria-hidden="true" />
-                  <span>
-                    {stats.currentStreak}
-                    {isWeekly ? 'w' : 'd'} streak
-                  </span>
+                  <span>{formatHabitStreak(habit, stats.currentStreak, 'short')} streak</span>
                 </span>
               )}
             </div>
@@ -624,7 +648,7 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
                       hasNote || isNoteOpen
                         ? 'text-accent bg-accent-soft border-accent-soft hover:border-accent'
                         : 'border-transparent text-muted hover:text-main hover:bg-subtle'
-                    } ${isNoteOpen ? 'ring-1 ring-[var(--accent-border)]' : ''}`}
+                    } ${isNoteOpen ? 'ring-1 ring-(--accent-border)' : ''}`}
                   >
                     <StickyNote className="w-4 h-4" aria-hidden="true" />
                   </button>
@@ -696,7 +720,7 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
                           <button
                             type="button"
                             onClick={handleSaveNote}
-                            className="min-h-[34px] px-3.5 py-1.5 rounded-[8px] bg-accent text-[var(--accent-fg)] text-xs font-medium hover:bg-[var(--accent-hover)] transition-colors"
+                            className="min-h-[34px] px-3.5 py-1.5 rounded-[8px] bg-accent text-(--accent-fg) text-xs font-medium hover:bg-(--accent-hover) transition-colors"
                           >
                             Save note
                           </button>
@@ -705,6 +729,17 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
                     </div>
                   )}
                 </div>
+              )}
+              {onInspect && (
+                <button
+                  type="button"
+                  onClick={() => onInspect(habit)}
+                  aria-label={`Inspect ${habit.title} stats`}
+                  title={`Inspect ${habit.title} stats`}
+                  className="w-10 h-10 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-[8px] text-muted hover:text-main hover:bg-subtle transition-colors"
+                >
+                  <BarChart2 className="w-4 h-4" aria-hidden="true" />
+                </button>
               )}
               <button
                 type="button"

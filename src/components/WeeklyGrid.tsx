@@ -32,6 +32,7 @@ import {
 } from '../lib/utils/habit-input';
 import { getHabitIcon } from '../lib/utils/icons';
 import { getWeeklyQuotaProgress } from '../lib/utils/streaks';
+import { EmptyHabitsState } from './EmptyHabitsState';
 
 interface WeeklyGridProps {
   habits: Habit[];
@@ -45,6 +46,8 @@ interface WeeklyGridProps {
     value?: number,
     status?: HabitLogStatus
   ) => void;
+  onOpenAddModal?: (nature?: 'do' | 'dont') => void;
+  onOpenImportModal?: () => void;
 }
 
 interface NotePreviewState {
@@ -61,6 +64,8 @@ export function WeeklyGrid({
   selectedDate,
   onSelectDate,
   onToggle,
+  onOpenAddModal,
+  onOpenImportModal,
 }: WeeklyGridProps) {
   const [isSkipMode, setIsSkipMode] = useState(false);
   const [hoveredNote, setHoveredNote] = useState<NotePreviewState | null>(null);
@@ -159,7 +164,7 @@ export function WeeklyGrid({
           const canSkipDate = dStr >= createdDateStr && dStr <= todayStr;
           const log = logs[`${habit.id}_${dStr}`];
           const dayLabel = `${formatDayName(dStr)} ${formatShortDate(dStr)}`;
-          const todayCellClass = isToday ? 'bg-[var(--accent-soft)]' : '';
+          const todayCellClass = isToday ? 'bg-(--accent-soft)' : '';
 
           if (!isDue) {
             return (
@@ -343,8 +348,8 @@ export function WeeklyGrid({
                     }
                     className={`w-11 h-11 min-w-[44px] min-h-[44px] rounded-[8px] inline-flex items-center justify-center transition-[background-color,border-color,color,transform] duration-150 active:scale-95 touch-manipulation border disabled:opacity-45 ${
                       isSlippedUp
-                        ? 'bg-destructive text-[var(--destructive-fg)] border-[var(--destructive)]'
-                        : 'bg-positive-soft text-positive border-[var(--positive)]/40 hover:border-[var(--positive)]'
+                        ? 'bg-destructive text-(--destructive-fg) border-(--destructive)'
+                        : 'bg-positive-soft text-positive border-(--positive)/40 hover:border-(--positive)'
                     }`}
                   >
                     {isSlippedUp ? (
@@ -391,7 +396,7 @@ export function WeeklyGrid({
                   }
                   className={`w-11 h-11 min-w-[44px] min-h-[44px] rounded-[8px] inline-flex items-center justify-center transition-[background-color,border-color,color,transform] duration-150 active:scale-95 touch-manipulation border disabled:opacity-45 ${
                     isCompleted
-                      ? 'bg-positive text-[var(--positive-fg)] border-[var(--positive)]'
+                      ? 'bg-positive text-(--positive-fg) border-(--positive)'
                       : 'bg-input text-transparent border-control hover:border-strong'
                   }`}
                 >
@@ -485,13 +490,13 @@ export function WeeklyGrid({
         </div>
 
         {activeHabits.length === 0 ? (
-          <div className="py-12 px-4 text-center max-w-md mx-auto">
-            <h3 className="font-serif text-xl font-medium text-main">No active habits yet</h3>
-            <p className="text-sm text-sub mt-2 leading-relaxed">
-              This grid shows Monday through Sunday check-ins once you have active habits. Add a
-              habit from the Today view to start tracking your week.
-            </p>
-          </div>
+          <EmptyHabitsState
+            headingLevel="h3"
+            title="No active habits yet"
+            description="This grid shows Monday through Sunday check-ins once you have active habits. Add a habit or import existing data to start tracking your week."
+            onOpenAddModal={onOpenAddModal}
+            onOpenImportModal={onOpenImportModal}
+          />
         ) : (
           <>
             <div className="overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0 mt-2">
@@ -516,7 +521,7 @@ export function WeeklyGrid({
                           scope="col"
                           className={`p-1 text-center align-bottom ${
                             isToday
-                              ? 'border-t-2 border-t-[var(--accent)] bg-[var(--accent-soft)]'
+                              ? 'border-t-2 border-t-(--accent) bg-(--accent-soft)'
                               : 'border-t-2 border-t-transparent'
                           }`}
                         >
@@ -589,7 +594,7 @@ export function WeeklyGrid({
               <div className="flex flex-wrap items-center gap-3" aria-label="Cell state legend">
                 <span className="inline-flex items-center gap-1.5">
                   <span
-                    className="w-3.5 h-3.5 rounded-[4px] bg-positive border border-[var(--positive)] inline-flex items-center justify-center text-[var(--positive-fg)]"
+                    className="w-3.5 h-3.5 rounded-[4px] bg-positive border border-(--positive) inline-flex items-center justify-center text-(--positive-fg)"
                     aria-hidden="true"
                   >
                     <Check className="w-2.5 h-2.5 stroke-[3]" />
@@ -599,7 +604,7 @@ export function WeeklyGrid({
                 {dontHabits.length > 0 && (
                   <span className="inline-flex items-center gap-1.5">
                     <span
-                      className="w-3.5 h-3.5 rounded-[4px] bg-destructive border border-[var(--destructive)] inline-flex items-center justify-center text-[var(--destructive-fg)]"
+                      className="w-3.5 h-3.5 rounded-[4px] bg-destructive border border-(--destructive) inline-flex items-center justify-center text-(--destructive-fg)"
                       aria-hidden="true"
                     >
                       <ShieldAlert className="w-2.5 h-2.5" />

@@ -33,11 +33,13 @@ import type {
 import { getPlannerCutoffDateString, isPlannerNoteExpired } from '../utils/date';
 import { serializeHabitDescription } from '../utils/habit-serialization';
 import {
+  classifyImportOutcome,
   isValidCalendarDate,
   planTwoPassHabitImport,
   MAX_IMPORT_DAY_NOTES,
   MAX_IMPORT_HABITS,
   MAX_IMPORT_LOG_ROWS,
+  type BulkImportStatus,
   type ImportDuplicateMode,
 } from '../utils/export-import';
 import {
@@ -183,6 +185,20 @@ async function upsertOwnedRecord(
     .from(table)
     .upsert({ ...payload, id, user_id: userId }, { onConflict: 'id' });
   if (error) throw error;
+}
+
+async function findOwnedHabitIds(
+  supabase: SupabaseClient,
+  userId: string,
+  habitIds: string[]
+): Promise<Set<string>> {
+  const { data: ownedHabits, error } = await supabase
+    .from('habits')
+    .select('id')
+    .in('id', habitIds)
+    .eq('user_id', userId);
+  if (error) throw error;
+  return new Set((ownedHabits ?? []).map((h: { id: string }) => h.id));
 }
 
 export interface GetHabitsAndLogsOptions {
@@ -606,14 +622,14 @@ export async function saveHabitLogAction(
 export async function saveHabitLogsBatchAction(
   logs: HabitLog[],
   expectedUserId?: string
-): Promise<{ success: boolean; error?: string }> {
+): Promise<{ success: boolean; error?: string; missingHabitIds?: string[] }> {
   try {
     const { supabase, user } = await requireExpectedAccount(expectedUserId);
     if (!Array.isArray(logs) || logs.length > 500) {
       return { success: false, error: 'Invalid habit logs payload.' };
     }
     if (logs.length === 0) {
-      return { success: true };
+      return { success: true, missingHabitIds: [] };
     }
 
     const dedupedByKey = new Map<string, HabitLog>();
@@ -632,8 +648,32 @@ export async function saveHabitLogsBatchAction(
     const { error } = await supabase
       .from('habit_logs')
       .upsert(rows, { onConflict: 'habit_id,date' });
-    if (error) throw error;
-    return { success: true };
+    if (!error) {
+      return { success: true, missingHabitIds: [] };
+    }
+
+    const errorCode = getPostgresErrorCode(error);
+    if (!errorCode || !OWNERSHIP_OR_FK_ERROR_CODES.has(errorCode)) {
+      throw error;
+    }
+
+    const uniqueHabitIds = [...new Set(dedupedLogs.map((log) => log.habit_id))];
+    const ownedHabitIds = await findOwnedHabitIds(supabase, user.id, uniqueHabitIds);
+    const missingHabitIds = uniqueHabitIds.filter((id) => !ownedHabitIds.has(id));
+    if (missingHabitIds.length === 0) {
+      throw error;
+    }
+
+    const validLogs = dedupedLogs.filter((log) => ownedHabitIds.has(log.habit_id));
+    if (validLogs.length > 0) {
+      const validRows = validLogs.map((log) => buildHabitLogUpsertRow(log, user.id, nowIso));
+      const { error: retryError } = await supabase
+        .from('habit_logs')
+        .upsert(validRows, { onConflict: 'habit_id,date' });
+      if (retryError) throw retryError;
+    }
+
+    return { success: true, missingHabitIds };
   } catch (err: unknown) {
     return {
       success: false,
@@ -974,8 +1014,11 @@ export interface BulkImportPayload {
   duplicateMode: ImportDuplicateMode;
 }
 
+export type { BulkImportStatus };
+
 export interface BulkImportResult {
   success: boolean;
+  status: BulkImportStatus;
   habitsCreated: number;
   habitsUpdated: number;
   logsImported: number;
@@ -1000,6 +1043,7 @@ function buildImportHabitUpdatePayload(
     target_unit: typeof h.target_unit === 'string' ? h.target_unit.trim().slice(0, 50) : '',
     frequency: h.frequency,
     custom_days: h.custom_days ? [...new Set(h.custom_days)] : [],
+    weekly_target: h.frequency === 'weekly' ? (h.weekly_target as number) : null,
     archived: Boolean(h.archived),
     sort_order: h.order === undefined ? 0 : Math.trunc(h.order),
     replacement_habit_id: null,
@@ -1015,6 +1059,7 @@ export async function bulkImportDataAction(
 ): Promise<BulkImportResult> {
   const emptyResult: BulkImportResult = {
     success: false,
+    status: 'failed',
     habitsCreated: 0,
     habitsUpdated: 0,
     logsImported: 0,
@@ -1061,7 +1106,7 @@ export async function bulkImportDataAction(
     const validatedHabits: Habit[] = [];
     for (const habit of habits) {
       const { error: validationErr } = validateHabitFields(habit, {
-        validateWeeklyTarget: false,
+        validateWeeklyTarget: true,
         replacementMode: 'non-empty',
       });
       if (validationErr) {
@@ -1088,9 +1133,11 @@ export async function bulkImportDataAction(
     const nowIso = new Date().toISOString();
     const toInsert = passOneHabits.filter((h) => !existingIdSet.has(h.id));
     const toUpdateMap = new Map<string, (typeof passOneHabits)[number]>();
-    for (const h of passOneHabits) {
-      if (existingIdSet.has(h.id)) {
-        toUpdateMap.set(h.id, h);
+    if (duplicateMode === 'overwrite') {
+      for (const h of passOneHabits) {
+        if (existingIdSet.has(h.id)) {
+          toUpdateMap.set(h.id, h);
+        }
       }
     }
     const toUpdate = [...toUpdateMap.values()];
@@ -1207,6 +1254,9 @@ export async function bulkImportDataAction(
     // Pass 2: Link replacement_habit_id for quit habits once all parent habits exist in DB
     const dedupedPassTwoLinksMap = new Map<string, (typeof passTwoLinks)[number]>();
     for (const link of passTwoLinks) {
+      if (duplicateMode === 'skip' && existingIdSet.has(link.habitId)) {
+        continue;
+      }
       dedupedPassTwoLinksMap.set(link.habitId, link);
     }
     const eligiblePassTwoLinks = [...dedupedPassTwoLinksMap.values()].filter(
@@ -1397,14 +1447,23 @@ export async function bulkImportDataAction(
       }
     }
 
+    const outcome = classifyImportOutcome(
+      { habitsCreated, habitsUpdated, logsImported, dayNotesImported },
+      batchErrors
+    );
+
     return {
-      success: true,
+      success: outcome.success,
+      status: outcome.status,
       habitsCreated,
       habitsUpdated,
       logsImported,
       logsSkipped,
       dayNotesImported,
       batchErrors,
+      ...(outcome.status === 'failed'
+        ? { error: 'Import failed. No changes were saved.' }
+        : undefined),
     };
   } catch (err: unknown) {
     return {

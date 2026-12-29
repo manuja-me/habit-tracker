@@ -1,9 +1,9 @@
 'use client';
 
-import { useState, useMemo, useEffect, useCallback, useSyncExternalStore } from 'react';
+import { useState, useMemo, useEffect, useCallback, useRef, useSyncExternalStore } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
-import { Award, X } from 'lucide-react';
+import { Award, CheckCircle2, X } from 'lucide-react';
 import {
   useHabitStoreSelector,
   useHabitStoreActions,
@@ -20,10 +20,9 @@ import {
 } from '../lib/store';
 import { Habit, HabitLogStatus } from '../lib/types';
 import {
+  calculateHabitStats,
   createHabitStatsCache,
-  isDaySkipped,
-  isDaySuccessful,
-  isWeeklyHabitSatisfiedForWeek,
+  evaluateHabitDayState,
 } from '../lib/utils/streaks';
 import { getTodayDateString, isHabitDueOnDate } from '../lib/utils/date';
 import { calculateGamificationProfile } from '../lib/utils/gamification';
@@ -34,14 +33,28 @@ import {
   readSingleKeyShortcutsEnabled,
   writeSingleKeyShortcutsEnabled,
 } from '../lib/utils/shortcuts';
+import { getHabitSection, moveHabitByStepInSection } from '../lib/utils/habit-reorder';
+import {
+  readMilestoneNotificationsEnabled,
+  writeMilestoneNotificationsEnabled,
+} from '../lib/utils/milestone-feedback';
 import { useGamificationFeedback } from '../lib/hooks/useGamificationFeedback';
 
 import { Header } from './Header';
 import { ViewTabs, ActiveTab } from './ViewTabs';
-import { DailyHabitsList } from './DailyHabitsList';
+import { DailyHabitsList, type ReorderAnnouncement } from './DailyHabitsList';
 import type { HabitFormData } from './HabitModal';
 import { LoadingScreen } from './LoadingScreen';
 import { AppFooter } from './AppFooter';
+import { ErrorBoundary } from './ErrorBoundary';
+import { UndoToast } from './UndoToast';
+import {
+  formatArchiveUndoMessage,
+  formatHabitToggleUndoMessage,
+  getHabitLogUndoSnapshot,
+  isHabitLogMutationAllowed,
+  type UndoToastEntry,
+} from '../lib/utils/undo';
 import {
   checkInactivity,
   recordCurrentVisit,
@@ -133,6 +146,11 @@ const AbsenceCatchUpModal = dynamic(
   { ssr: false }
 );
 
+const HabitDetailModal = dynamic(
+  () => import('./HabitDetailModal').then((m) => m.HabitDetailModal),
+  { ssr: false }
+);
+
 const DESKTOP_SIDEBAR_QUERY = '(min-width: 1280px)';
 
 function subscribeDesktopSidebar(callback: () => void) {
@@ -201,6 +219,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     addHabit,
     updateHabit,
     archiveHabit,
+    restoreHabit,
     deleteHabit,
     reorderHabits,
   } = useHabitStoreActions();
@@ -210,6 +229,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
   const [filterCategory, setFilterCategory] = useState<string>('all');
   const [isHabitModalOpen, setIsHabitModalOpen] = useState(false);
   const [editingHabit, setEditingHabit] = useState<Habit | null>(null);
+  const [inspectedHabitId, setInspectedHabitId] = useState<string | null>(null);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [isShortcutsModalOpen, setIsShortcutsModalOpen] = useState(false);
@@ -217,12 +237,18 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
   const [isNotificationModalOpen, setIsNotificationModalOpen] = useState(false);
   const [absenceInfo, setAbsenceInfo] = useState<AbsenceDetectionResult | null>(null);
   const [isAbsenceModalOpen, setIsAbsenceModalOpen] = useState(false);
-  const [dismissedToastLevel, setDismissedToastLevel] = useState<number | null>(null);
+  const [isHydrated, setIsHydrated] = useState(false);
+  const [undoEntry, setUndoEntry] = useState<UndoToastEntry | null>(null);
+  const undoIdRef = useRef(0);
 
   const [focusedIndex, setFocusedIndex] = useState<number>(0);
   const [focusRequestId, setFocusRequestId] = useState<number>(0);
+  const [reorderAnnouncement, setReorderAnnouncement] = useState<ReorderAnnouncement | null>(null);
   const [enableSingleKeyShortcuts, setEnableSingleKeyShortcuts] = useState<boolean>(() =>
     readSingleKeyShortcutsEnabled()
+  );
+  const [enableMilestoneNotifications, setEnableMilestoneNotifications] = useState<boolean>(() =>
+    readMilestoneNotificationsEnabled()
   );
   const [modalInitialNature, setModalInitialNature] = useState<'do' | 'dont'>('do');
   const isDesktopViewport = useSyncExternalStore(
@@ -235,12 +261,13 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
   useEffect(() => {
     reconcileHydratedLocalData(initialData.user.id);
     const clientToday = getTodayDateString();
-    if (clientToday !== initialData.initialDate) {
-      const timer = window.setTimeout(() => {
+    const timer = window.setTimeout(() => {
+      if (clientToday !== initialData.initialDate) {
         setSelectedDate((prev) => (prev === initialData.initialDate ? clientToday : prev));
-      }, 0);
-      return () => window.clearTimeout(timer);
-    }
+      }
+      setIsHydrated(true);
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [initialData.user.id, initialData.initialDate]);
 
   // Sync activeTab into URL query parameter cleanly
@@ -421,16 +448,17 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
   }, [statsCache, habits, logs, habitLogVersions, todayStr]);
 
   const { completedCount, totalCount } = useMemo(() => {
-    const activeDue = dueHabits.filter(
-      (h) =>
-        !isDaySkipped(h, selectedDate, logs) &&
-        (!isWeeklyHabitSatisfiedForWeek(h, selectedDate, logs) ||
-          isDaySuccessful(h, selectedDate, logs))
-    );
-    const total = activeDue.length;
-    const completed = activeDue.filter((h) => {
-      return isDaySuccessful(h, selectedDate, logs);
-    }).length;
+    let total = 0;
+    let completed = 0;
+    for (const h of dueHabits) {
+      const state = evaluateHabitDayState(h, selectedDate, logs);
+      if (state === 'completed') {
+        total++;
+        completed++;
+      } else if (state === 'pending') {
+        total++;
+      }
+    }
     return { completedCount: completed, totalCount: total };
   }, [dueHabits, logs, selectedDate]);
 
@@ -452,11 +480,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
         const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
         if (hhmm < reminderTime) return;
         const pendingToday = habits.filter(
-          (h) =>
-            isHabitDueOnDate(h, todayStr) &&
-            !isDaySkipped(h, todayStr, logs, todayStr) &&
-            !isDaySuccessful(h, todayStr, logs, todayStr) &&
-            !isWeeklyHabitSatisfiedForWeek(h, todayStr, logs, todayStr)
+          (h) => evaluateHabitDayState(h, todayStr, logs, todayStr) === 'pending'
         );
         if (pendingToday.length > 0) {
           localStorage.setItem('zenith_reminder_last_date', todayStr);
@@ -472,22 +496,28 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     return () => clearInterval(id);
   }, [isUnlocked, habits, logs]);
 
-  // Handle level-up toast, confetti, and unlock chimes
-  const { levelUpToast } = useGamificationFeedback({
+  const todayDate = getTodayDateString();
+
+  // Handle quiet editorial milestone notifications (daily completion and level-up)
+  const { milestoneToast, dismissMilestoneToast } = useGamificationFeedback({
     isUnlocked,
+    isReady: isInitialSyncDone && isHydrated,
+    selectedDate,
+    todayDate,
     completedCount,
     totalCount,
     gamificationProfile,
+    enableMilestoneNotifications,
   });
 
   const displayedDailyHabits = useMemo(() => {
     const filtered = dueHabits.filter((h) => {
       if (filterCategory === 'all') return true;
       if (filterCategory === 'completed') {
-        return isDaySuccessful(h, selectedDate, logs);
+        return evaluateHabitDayState(h, selectedDate, logs) === 'completed';
       }
       if (filterCategory === 'pending') {
-        return !isDaySuccessful(h, selectedDate, logs) && !isDaySkipped(h, selectedDate, logs);
+        return evaluateHabitDayState(h, selectedDate, logs) === 'pending';
       }
       return h.category === filterCategory;
     });
@@ -510,10 +540,23 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     setIsHabitModalOpen(true);
   }, []);
 
+  const handleOpenImportModal = useCallback(() => {
+    setIsImportModalOpen(true);
+  }, []);
+
   const handleEditHabit = useCallback((habit: Habit) => {
     setEditingHabit(habit);
     setIsHabitModalOpen(true);
   }, []);
+
+  const handleInspectHabit = useCallback((habit: Habit) => {
+    setInspectedHabitId(habit.id);
+  }, []);
+
+  const inspectedHabit = useMemo(
+    () => (inspectedHabitId ? (habits.find((h) => h.id === inspectedHabitId) ?? null) : null),
+    [habits, inspectedHabitId]
+  );
 
   const handleSaveHabit = (data: HabitFormData) => {
     if (editingHabit) {
@@ -528,15 +571,107 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     writeSingleKeyShortcutsEnabled(enabled);
   }, []);
 
+  const handleToggleMilestoneNotifications = useCallback((enabled: boolean) => {
+    setEnableMilestoneNotifications(enabled);
+    writeMilestoneNotificationsEnabled(enabled);
+  }, []);
+
   const handleNavigateHabit = useCallback((nextIndex: number) => {
     setFocusedIndex(nextIndex);
     setFocusRequestId((prev) => prev + 1);
   }, []);
 
+  const handleReorderFocusedHabit = useCallback(
+    (habitId: string, delta: -1 | 1) => {
+      const habit = displayedDailyHabits.find((h) => h.id === habitId);
+      if (!habit) return;
+      const section = getHabitSection(habit);
+      const sectionHabits = section === 'dont' ? dontHabits : doHabits;
+      const result = moveHabitByStepInSection(habits, sectionHabits, habitId, delta);
+      if (!result.moved) return;
+
+      reorderHabits(result.habits);
+      const nextGlobalIndex =
+        section === 'dont' ? doHabits.length + result.toSectionIndex : result.toSectionIndex;
+      setFocusedIndex(nextGlobalIndex);
+      setFocusRequestId((prev) => prev + 1);
+      const sectionLabel = section === 'dont' ? 'Quit' : 'Build';
+      setReorderAnnouncement({
+        ts: Date.now(),
+        text: `Moved ${habit.title} to position ${result.toSectionIndex + 1} of ${result.sectionTotal} in ${sectionLabel}.`,
+      });
+    },
+    [displayedDailyHabits, doHabits, dontHabits, habits, reorderHabits]
+  );
+
+  const handleDismissUndo = useCallback(() => {
+    setUndoEntry(null);
+  }, []);
+
+  const handleUndoAction = useCallback(() => {
+    if (!undoEntry) return false;
+    const { undo } = undoEntry;
+    setUndoEntry(null);
+    undo();
+    return true;
+  }, [undoEntry]);
+
+  const handleArchiveHabitWithUndo = useCallback(
+    (habitId: string) => {
+      const habit = habits.find((h) => h.id === habitId);
+      void archiveHabit(habitId);
+      if (!habit) return;
+      undoIdRef.current += 1;
+      setUndoEntry({
+        id: undoIdRef.current,
+        message: formatArchiveUndoMessage(habit.title),
+        undo: () => {
+          void restoreHabit(habitId);
+        },
+      });
+    },
+    [habits, archiveHabit, restoreHabit]
+  );
+
+  const handleToggleHabitWithUndo = useCallback(
+    (
+      habitId: string,
+      dateStr: string,
+      completed?: boolean,
+      value?: number,
+      status?: HabitLogStatus
+    ) => {
+      const habit = habits.find((h) => h.id === habitId);
+      const priorLog = logs[`${habitId}_${dateStr}`];
+      const allowed = habit ? isHabitLogMutationAllowed(habit, dateStr, status) : false;
+
+      void toggleHabit(habitId, dateStr, completed, value, status);
+
+      if (!habit || !allowed) return;
+      const snapshot = getHabitLogUndoSnapshot(habit, priorLog);
+      undoIdRef.current += 1;
+      setUndoEntry({
+        id: undoIdRef.current,
+        message: formatHabitToggleUndoMessage({
+          habit,
+          priorLog,
+          completed,
+          value,
+          status,
+        }),
+        undo: () => {
+          void toggleHabit(habitId, dateStr, snapshot.completed, snapshot.value, snapshot.status);
+        },
+      });
+    },
+    [habits, logs, toggleHabit]
+  );
+
   const hasOpenModal =
     isSettingsModalOpen ||
     isImportModalOpen ||
     isHabitModalOpen ||
+    Boolean(inspectedHabit) ||
     isShortcutsModalOpen ||
     isShareModalOpen ||
     isNotificationModalOpen ||
@@ -551,21 +686,21 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     displayedDailyHabits,
     safeFocusedIndex,
     onNavigateHabit: handleNavigateHabit,
+    onReorderFocusedHabit: handleReorderFocusedHabit,
     logs,
     selectedDate,
     setSelectedDate,
-    toggleHabit,
+    toggleHabit: handleToggleHabitWithUndo,
     onOpenAddModal: () => handleOpenAddModal('do'),
     onOpenSettingsModal: () => setIsSettingsModalOpen(true),
     onOpenShortcutsModal: () => setIsShortcutsModalOpen(true),
     setActiveTab,
+    onUndo: undoEntry ? handleUndoAction : undefined,
   });
 
   if (!isUnlocked || !isVaultReady) {
     return <LoadingScreen message="Redirecting to sign in" statusText="Signing out" />;
   }
-
-  const showLevelUpToast = levelUpToast !== null && dismissedToastLevel !== levelUpToast.level;
 
   return (
     <div className="min-h-[100dvh] flex flex-col bg-main text-main font-sans">
@@ -597,91 +732,121 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
 
       {/* Main View Content */}
       <main id="main-content" tabIndex={-1} className="w-full flex-1 pb-24 md:pb-10">
-        {activeTab === 'today' && (
-          <div className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6">
-            <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 xl:gap-8 items-start">
-              {/* Left Column: Habits Section with Drag & Drop */}
-              <DailyHabitsList
-                habits={habits}
-                displayedDailyHabits={displayedDailyHabits}
-                doHabits={doHabits}
-                dontHabits={dontHabits}
-                filterCategory={filterCategory}
-                onSelectFilterCategory={setFilterCategory}
-                logs={logs}
-                statsMap={statsMap}
-                selectedDate={selectedDate}
-                safeFocusedIndex={safeFocusedIndex}
-                focusRequestId={focusRequestId}
-                onFocusIndex={setFocusedIndex}
-                onToggleHabit={toggleHabit}
-                onSaveHabitLogNote={saveHabitLogNote}
-                onEditHabit={handleEditHabit}
-                onArchiveHabit={archiveHabit}
-                onDeleteHabit={deleteHabit}
-                onReorderHabits={reorderHabits}
-                onOpenAddModal={handleOpenAddModal}
-              />
+        <ErrorBoundary
+          key={activeTab}
+          title="This view couldn't load"
+          description="Something unexpected happened while loading this tab. Your habits are safe — try again or return to Today."
+          onReturn={activeTab !== 'today' ? () => setActiveTab('today') : undefined}
+          returnLabel="Back to Today"
+        >
+          {activeTab === 'today' && (
+            <div className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6">
+              <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 xl:gap-8 items-start">
+                {/* Left Column: Habits Section with Drag & Drop */}
+                <DailyHabitsList
+                  habits={habits}
+                  displayedDailyHabits={displayedDailyHabits}
+                  doHabits={doHabits}
+                  dontHabits={dontHabits}
+                  filterCategory={filterCategory}
+                  onSelectFilterCategory={setFilterCategory}
+                  logs={logs}
+                  statsMap={statsMap}
+                  selectedDate={selectedDate}
+                  safeFocusedIndex={safeFocusedIndex}
+                  focusRequestId={focusRequestId}
+                  reorderAnnouncement={reorderAnnouncement}
+                  onFocusIndex={setFocusedIndex}
+                  onToggleHabit={handleToggleHabitWithUndo}
+                  onSaveHabitLogNote={saveHabitLogNote}
+                  onInspectHabit={handleInspectHabit}
+                  onEditHabit={handleEditHabit}
+                  onArchiveHabit={handleArchiveHabitWithUndo}
+                  onDeleteHabit={deleteHabit}
+                  onReorderHabits={reorderHabits}
+                  onOpenAddModal={handleOpenAddModal}
+                  onOpenImportModal={handleOpenImportModal}
+                  onQuickAddHabit={handleSaveHabit}
+                />
 
-              {/* Right Column: Desktop Daily Planner Sidebar separated by hairline */}
-              <aside
-                aria-label="Daily planner"
-                className="hidden xl:block xl:col-span-5 sticky top-4 max-h-[calc(100dvh-2rem)] overflow-y-auto border-l border-subtle pl-6 pr-1"
-              >
-                {isDesktopViewport && (
-                  <DailyPlanner
-                    selectedDate={selectedDate}
-                    onSelectDate={setSelectedDate}
-                    initialSnapshot={initialSnapshot}
-                  />
-                )}
-              </aside>
+                {/* Right Column: Desktop Daily Planner Sidebar separated by hairline */}
+                <aside
+                  aria-label="Daily planner"
+                  className="hidden xl:block xl:col-span-5 sticky top-4 max-h-[calc(100dvh-2rem)] overflow-y-auto border-l border-subtle pl-6 pr-1"
+                >
+                  <ErrorBoundary
+                    variant="compact"
+                    title="Daily planner unavailable"
+                    description="The planner sidebar couldn't load. Your habits are unaffected."
+                  >
+                    {isDesktopViewport && (
+                      <DailyPlanner
+                        selectedDate={selectedDate}
+                        onSelectDate={setSelectedDate}
+                        initialSnapshot={initialSnapshot}
+                      />
+                    )}
+                  </ErrorBoundary>
+                </aside>
+              </div>
             </div>
-          </div>
-        )}
+          )}
 
-        {activeTab === 'planner' && (
-          <div className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6">
-            <div className="pt-2 border-t border-subtle md:border-t-0 md:pt-0">
-              <DailyPlanner
-                selectedDate={selectedDate}
-                onSelectDate={setSelectedDate}
-                initialSnapshot={initialSnapshot}
-              />
+          {activeTab === 'planner' && (
+            <div className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6">
+              <div className="pt-2 border-t border-subtle md:border-t-0 md:pt-0">
+                <DailyPlanner
+                  selectedDate={selectedDate}
+                  onSelectDate={setSelectedDate}
+                  initialSnapshot={initialSnapshot}
+                />
+              </div>
             </div>
-          </div>
-        )}
+          )}
 
-        {activeTab === 'projects' && currentUser && (
-          <ProjectsView
-            key={currentUser.id}
-            userId={currentUser.id}
-            onSessionExpired={handleSessionExpired}
-          />
-        )}
+          {activeTab === 'projects' && currentUser && (
+            <ProjectsView
+              key={currentUser.id}
+              userId={currentUser.id}
+              onSessionExpired={handleSessionExpired}
+            />
+          )}
 
-        {activeTab === 'week' && (
-          <WeeklyGrid
-            habits={habits}
-            logs={logs}
-            selectedDate={selectedDate}
-            onSelectDate={setSelectedDate}
-            onToggle={toggleHabit}
-          />
-        )}
+          {activeTab === 'week' && (
+            <WeeklyGrid
+              habits={habits}
+              logs={logs}
+              selectedDate={selectedDate}
+              onSelectDate={setSelectedDate}
+              onToggle={handleToggleHabitWithUndo}
+              onOpenAddModal={handleOpenAddModal}
+              onOpenImportModal={handleOpenImportModal}
+            />
+          )}
 
-        {activeTab === 'heatmap' && (
-          <MinimalHeatmap habits={habits} logs={logs} statsMap={statsMap} />
-        )}
+          {activeTab === 'heatmap' && (
+            <MinimalHeatmap
+              habits={habits}
+              logs={logs}
+              statsMap={statsMap}
+              onOpenAddModal={handleOpenAddModal}
+              onOpenImportModal={handleOpenImportModal}
+              onInspectHabit={handleInspectHabit}
+            />
+          )}
 
-        {activeTab === 'analytics' && (
-          <AnalyticsView
-            habits={habits}
-            logs={logs}
-            profile={gamificationProfile}
-            statsMap={statsMap}
-          />
-        )}
+          {activeTab === 'analytics' && (
+            <AnalyticsView
+              habits={habits}
+              logs={logs}
+              profile={gamificationProfile}
+              statsMap={statsMap}
+              onOpenAddModal={handleOpenAddModal}
+              onOpenImportModal={handleOpenImportModal}
+              onInspectHabit={handleInspectHabit}
+            />
+          )}
+        </ErrorBoundary>
       </main>
 
       {/* Minimal Footer */}
@@ -690,106 +855,199 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
       </div>
 
       {/* Main Single Settings Modal */}
-      {isSettingsModalOpen && (
-        <SettingsModal
-          isOpen={isSettingsModalOpen}
-          onClose={() => setIsSettingsModalOpen(false)}
-          onOpenShortcutsModal={() => setIsShortcutsModalOpen(true)}
-          enableSingleKeyShortcuts={enableSingleKeyShortcuts}
-          onToggleSingleKeyShortcuts={handleToggleSingleKeyShortcuts}
-          onOpenShareModal={() => setIsShareModalOpen(true)}
-          onOpenNotificationModal={() => setIsNotificationModalOpen(true)}
-          onOpenImportModal={() => setIsImportModalOpen(true)}
-          onTriggerAbsenceCheck={handleTriggerAudit}
-          onSignOut={handleSignOut}
-          onProfileUpdated={handleProfileUpdated}
-        />
-      )}
+      <ErrorBoundary
+        key={`settings-${isSettingsModalOpen}`}
+        variant="modal"
+        title="Settings couldn't open"
+        description="Something interrupted the settings dialog. Try again or close to continue tracking."
+        returnLabel="Close"
+        onReturn={() => setIsSettingsModalOpen(false)}
+      >
+        {isSettingsModalOpen && (
+          <SettingsModal
+            isOpen={isSettingsModalOpen}
+            onClose={() => setIsSettingsModalOpen(false)}
+            onOpenShortcutsModal={() => setIsShortcutsModalOpen(true)}
+            enableSingleKeyShortcuts={enableSingleKeyShortcuts}
+            onToggleSingleKeyShortcuts={handleToggleSingleKeyShortcuts}
+            enableMilestoneNotifications={enableMilestoneNotifications}
+            onToggleMilestoneNotifications={handleToggleMilestoneNotifications}
+            onOpenShareModal={() => setIsShareModalOpen(true)}
+            onOpenNotificationModal={() => setIsNotificationModalOpen(true)}
+            onOpenImportModal={() => setIsImportModalOpen(true)}
+            onTriggerAbsenceCheck={handleTriggerAudit}
+            onSignOut={handleSignOut}
+            onProfileUpdated={handleProfileUpdated}
+          />
+        )}
+      </ErrorBoundary>
 
       {/* Import Habit Data Modal */}
-      {isImportModalOpen && (
-        <ImportDataModal isOpen={isImportModalOpen} onClose={() => setIsImportModalOpen(false)} />
-      )}
+      <ErrorBoundary
+        key={`import-${isImportModalOpen}`}
+        variant="modal"
+        title="Import dialog couldn't open"
+        description="Something interrupted the import dialog. Try again or close to continue."
+        returnLabel="Close"
+        onReturn={() => setIsImportModalOpen(false)}
+      >
+        {isImportModalOpen && (
+          <ImportDataModal isOpen={isImportModalOpen} onClose={() => setIsImportModalOpen(false)} />
+        )}
+      </ErrorBoundary>
 
       {/* Habit Create / Edit Modal */}
-      {isHabitModalOpen && (
-        <HabitModal
-          isOpen={isHabitModalOpen}
-          onClose={() => setIsHabitModalOpen(false)}
-          onSave={handleSaveHabit}
-          onArchive={archiveHabit}
-          editingHabit={editingHabit}
-          initialNature={modalInitialNature}
-          availableHabits={habits}
+      <ErrorBoundary
+        key={`habit-${isHabitModalOpen}`}
+        variant="modal"
+        title="Habit editor couldn't open"
+        description="Something interrupted the habit dialog. Try again or close to continue."
+        returnLabel="Close"
+        onReturn={() => {
+          setIsHabitModalOpen(false);
+          setEditingHabit(null);
+        }}
+      >
+        {isHabitModalOpen && (
+          <HabitModal
+            isOpen={isHabitModalOpen}
+            onClose={() => {
+              setIsHabitModalOpen(false);
+              setEditingHabit(null);
+            }}
+            onSave={handleSaveHabit}
+            onArchive={handleArchiveHabitWithUndo}
+            editingHabit={editingHabit}
+            initialNature={modalInitialNature}
+            availableHabits={habits}
+          />
+        )}
+      </ErrorBoundary>
+
+      {/* Habit Detail Analytics Modal */}
+      {inspectedHabit && (
+        <HabitDetailModal
+          key={inspectedHabit.id}
+          isOpen={true}
+          onClose={() => setInspectedHabitId(null)}
+          habit={inspectedHabit}
+          logs={logs}
+          stats={statsMap[inspectedHabit.id] ?? calculateHabitStats(inspectedHabit, logs)}
         />
       )}
 
       {/* Keyboard Shortcuts Modal */}
-      {isShortcutsModalOpen && (
-        <ShortcutsModal
-          isOpen={isShortcutsModalOpen}
-          onClose={() => setIsShortcutsModalOpen(false)}
-          enableSingleKeyShortcuts={enableSingleKeyShortcuts}
-        />
-      )}
+      <ErrorBoundary
+        key={`shortcuts-${isShortcutsModalOpen}`}
+        variant="modal"
+        title="Shortcuts dialog couldn't open"
+        description="Something interrupted the shortcuts guide. Try again or close to continue."
+        returnLabel="Close"
+        onReturn={() => setIsShortcutsModalOpen(false)}
+      >
+        {isShortcutsModalOpen && (
+          <ShortcutsModal
+            isOpen={isShortcutsModalOpen}
+            onClose={() => setIsShortcutsModalOpen(false)}
+            enableSingleKeyShortcuts={enableSingleKeyShortcuts}
+          />
+        )}
+      </ErrorBoundary>
 
       {/* Share Streak & Stats Modal */}
-      {isShareModalOpen && (
-        <ShareStreakModal
-          isOpen={isShareModalOpen}
-          onClose={() => setIsShareModalOpen(false)}
-          habits={habits}
-          logs={logs}
-          profile={gamificationProfile}
-          statsMap={statsMap}
-        />
-      )}
+      <ErrorBoundary
+        key={`share-${isShareModalOpen}`}
+        variant="modal"
+        title="Share dialog couldn't open"
+        description="Something interrupted the share view. Try again or close to continue."
+        returnLabel="Close"
+        onReturn={() => setIsShareModalOpen(false)}
+      >
+        {isShareModalOpen && (
+          <ShareStreakModal
+            isOpen={isShareModalOpen}
+            onClose={() => setIsShareModalOpen(false)}
+            habits={habits}
+            logs={logs}
+            profile={gamificationProfile}
+            statsMap={statsMap}
+          />
+        )}
+      </ErrorBoundary>
 
       {/* Daily Reminder Notification Modal */}
-      {isNotificationModalOpen && (
-        <NotificationModal
-          isOpen={isNotificationModalOpen}
-          onClose={() => setIsNotificationModalOpen(false)}
-        />
-      )}
+      <ErrorBoundary
+        key={`notifications-${isNotificationModalOpen}`}
+        variant="modal"
+        title="Reminders dialog couldn't open"
+        description="Something interrupted the reminders dialog. Try again or close to continue."
+        returnLabel="Close"
+        onReturn={() => setIsNotificationModalOpen(false)}
+      >
+        {isNotificationModalOpen && (
+          <NotificationModal
+            isOpen={isNotificationModalOpen}
+            onClose={() => setIsNotificationModalOpen(false)}
+          />
+        )}
+      </ErrorBoundary>
 
       {/* 24-Hour Absence Audit Modal */}
-      {isAbsenceModalOpen && absenceInfo && currentUser?.id && (
-        <AbsenceCatchUpModal
-          isOpen={isAbsenceModalOpen}
-          userId={currentUser.id}
-          absence={absenceInfo}
-          habits={habits}
-          logs={logs}
-          onClose={() => setIsAbsenceModalOpen(false)}
-          onSaveLogs={handleSaveAbsenceLogs}
-        />
-      )}
+      <ErrorBoundary
+        key={`absence-${isAbsenceModalOpen}`}
+        variant="modal"
+        title="Catch-up dialog couldn't open"
+        description="Something interrupted the absence catch-up dialog. Try again or close to continue."
+        returnLabel="Close"
+        onReturn={() => setIsAbsenceModalOpen(false)}
+      >
+        {isAbsenceModalOpen && absenceInfo && currentUser?.id && (
+          <AbsenceCatchUpModal
+            isOpen={isAbsenceModalOpen}
+            userId={currentUser.id}
+            absence={absenceInfo}
+            habits={habits}
+            logs={logs}
+            onClose={() => setIsAbsenceModalOpen(false)}
+            onSaveLogs={handleSaveAbsenceLogs}
+          />
+        )}
+      </ErrorBoundary>
 
-      {/* Level Up Editorial Toast */}
-      {showLevelUpToast && levelUpToast && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="fixed bottom-24 md:bottom-6 right-4 sm:right-6 z-50 max-w-xs pl-4 pr-2 py-3 bg-card border border-main border-l-4 border-l-positive rounded-[12px] shadow-dialog dialog-panel-in flex items-center gap-3"
-        >
-          <div className="w-9 h-9 rounded-[8px] bg-positive-soft text-positive flex items-center justify-center shrink-0">
-            <Award className="w-5 h-5" aria-hidden="true" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="text-xs font-medium text-positive">Level reached</div>
-            <div className="text-sm font-medium text-main tabular-nums truncate">
-              Level {levelUpToast.level}, {levelUpToast.tierName}
+      {/* Stacked Editorial Toasts (Milestone + Undo) */}
+      {(milestoneToast || undoEntry) && (
+        <div className="fixed bottom-24 md:bottom-6 right-4 sm:right-6 z-50 flex flex-col items-end gap-3 pointer-events-none max-w-[calc(100vw-2rem)]">
+          {milestoneToast && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="pointer-events-auto max-w-xs pl-4 pr-2 py-3 bg-card border border-main border-l-4 border-l-positive rounded-[12px] shadow-dialog dialog-panel-in flex items-center gap-3"
+            >
+              <div className="w-9 h-9 rounded-[8px] bg-positive-soft text-positive flex items-center justify-center shrink-0">
+                {milestoneToast.kind === 'level-up' ? (
+                  <Award className="w-5 h-5" aria-hidden="true" />
+                ) : (
+                  <CheckCircle2 className="w-5 h-5" aria-hidden="true" />
+                )}
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="text-xs font-medium text-positive">{milestoneToast.eyebrow}</div>
+                <div className="text-sm font-medium text-main tabular-nums truncate">
+                  {milestoneToast.title}
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Dismiss notification"
+                onClick={dismissMilestoneToast}
+                className="flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-[8px] text-sub hover:text-main hover:bg-subtle transition-colors"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
             </div>
-          </div>
-          <button
-            type="button"
-            aria-label="Dismiss notification"
-            onClick={() => setDismissedToastLevel(levelUpToast.level)}
-            className="flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-[8px] text-sub hover:text-main hover:bg-subtle transition-colors"
-          >
-            <X className="w-4 h-4" aria-hidden="true" />
-          </button>
+          )}
+
+          <UndoToast entry={undoEntry} onUndo={handleUndoAction} onDismiss={handleDismissUndo} />
         </div>
       )}
     </div>
