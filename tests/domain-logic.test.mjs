@@ -1201,7 +1201,7 @@ test('HabitTrackerClient routes Today progress, reminder check, and pending filt
   assert.equal(clientSource.includes('filterDailyHabits('), true);
   assert.match(
     filtersSource,
-    /statusFilter === 'pending'[\s\S]*?evaluateHabitDayState\(habit, selectedDate, logs\) === 'pending'/
+    /statusFilter === 'pending'[\s\S]*?evaluateHabitDayState\(\s*habit,\s*selectedDate,\s*logs[\s\S]*?\) === 'pending'/
   );
 });
 

@@ -24,6 +24,8 @@ export function useAppShortcuts({
   onOpenSettingsModal,
   onOpenShortcutsModal,
   setActiveTab,
+  isDesktopViewport = false,
+  onFocusPlannerSidebar,
   onUndo,
   onAnnounce,
 }: UseAppShortcutsOptions) {
@@ -47,6 +49,8 @@ export function useAppShortcuts({
         onOpenSettingsModal,
         onOpenShortcutsModal,
         setActiveTab,
+        isDesktopViewport,
+        onFocusPlannerSidebar,
         onUndo,
         onAnnounce,
         hasAriaModal: () => Boolean(document.querySelector('[aria-modal="true"]')),
@@ -72,6 +76,8 @@ export function useAppShortcuts({
     onOpenSettingsModal,
     onOpenShortcutsModal,
     setActiveTab,
+    isDesktopViewport,
+    onFocusPlannerSidebar,
     onUndo,
     onAnnounce,
   ]);

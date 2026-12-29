@@ -530,6 +530,7 @@ test('Component sources satisfy WCAG 2.2 SC 4.1.3 and SC 2.2.1 live-region and a
   const dailyListSrc = readFileSync(resolve(root, 'src/components/DailyHabitsList.tsx'), 'utf8');
   const urgeSurferSrc = readFileSync(resolve(root, 'src/components/UrgeSurferModal.tsx'), 'utf8');
   const shareModalSrc = readFileSync(resolve(root, 'src/components/ShareStreakModal.tsx'), 'utf8');
+  const headerSrc = readFileSync(resolve(root, 'src/components/Header.tsx'), 'utf8');
   const settingsSrc = readFileSync(resolve(root, 'src/components/SettingsModal.tsx'), 'utf8');
   const absenceSrc = readFileSync(resolve(root, 'src/components/AbsenceCatchUpModal.tsx'), 'utf8');
   const importSrc = readFileSync(resolve(root, 'src/components/ImportDataModal.tsx'), 'utf8');
@@ -551,11 +552,11 @@ test('Component sources satisfy WCAG 2.2 SC 4.1.3 and SC 2.2.1 live-region and a
   assert.match(urgeSurferSrc, /announcePolite\(['"`]Urge passed/);
   assert.match(urgeSurferSrc, /announcePolite\([\s\S]*?Paused/);
 
-  // Modals announce confirmations politely through shared announcer
+  // Modals and Header announce confirmations politely through shared announcer
   assert.match(shareModalSrc, /announcePolite\(['"`]Summary copied/);
   assert.match(shareModalSrc, /announcePolite\(['"`]Summary PNG downloaded/);
-  assert.match(settingsSrc, /announcePolite\(['"`]Synced\.['"`]\)/);
-  assert.match(absenceSrc, /announcePolite\(`Skipped \$\{count\}/);
+  assert.match(headerSrc, /announcePolite\(['"`]Synced\.['"`]\)/);
+  assert.match(absenceSrc, /announcePolite\([\s\S]*?`Marked \$\{count\}/);
   assert.match(importSrc, /announcePolite\([\s\S]*?Import complete\./);
 
   // SettingsModal never pairs role="alert" with static aria-live="polite"

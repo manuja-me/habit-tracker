@@ -34,6 +34,7 @@ CREATE TABLE public.profiles (
     display_name TEXT NOT NULL DEFAULT '',
     avatar_url TEXT,
     last_seen_at TIMESTAMPTZ,
+    pause_periods JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(pause_periods) = 'array'),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT profiles_display_name_len CHECK (char_length(display_name) <= 80),
@@ -95,6 +96,9 @@ CREATE TABLE public.habits (
     category TEXT NOT NULL DEFAULT 'productivity' CHECK (category IN (
         'productivity', 'health', 'fitness', 'mindfulness', 'learning', 'finance', 'lifestyle'
     )),
+    time_of_day TEXT NOT NULL DEFAULT 'anytime' CHECK (time_of_day IN (
+        'morning', 'afternoon', 'evening', 'anytime'
+    )),
     color TEXT NOT NULL DEFAULT '#A83B24' CHECK (color ~ '^#[0-9a-fA-F]{3,8}$'),
     icon TEXT NOT NULL DEFAULT 'Flame' CHECK (icon ~ '^[A-Za-z0-9_-]{1,64}$'),
     type TEXT NOT NULL DEFAULT 'boolean' CHECK (type IN ('boolean', 'number')),
@@ -128,6 +132,7 @@ CREATE TABLE public.habit_logs (
     completed BOOLEAN NOT NULL DEFAULT FALSE,
     value NUMERIC NOT NULL DEFAULT 0 CHECK (value >= 0 AND value <= 1000000),
     status TEXT NOT NULL DEFAULT 'incomplete' CHECK (status IN ('completed', 'incomplete', 'skipped')),
+    note TEXT CHECK (note IS NULL OR char_length(note) <= 2000),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT unique_habit_date UNIQUE (habit_id, date)

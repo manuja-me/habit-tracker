@@ -45,6 +45,7 @@ interface ImportOutcome {
   logsImported: number;
   logsSkipped: number;
   dayNotesImported: number;
+  pausePeriodsImported: number;
   batchErrors: string[];
 }
 
@@ -81,6 +82,7 @@ const PRIMARY_CSV_MAPPING_FIELDS: readonly CsvMappingFieldConfig[] = [
 ];
 
 const OPTIONAL_CSV_MAPPING_FIELDS: readonly CsvMappingFieldConfig[] = [
+  { field: 'note', label: 'Check-in note', emptyLabel: 'Not mapped' },
   { field: 'category', label: 'Category', emptyLabel: 'Not mapped' },
   { field: 'frequency', label: 'Frequency', emptyLabel: 'Not mapped' },
   { field: 'weeklyTarget', label: 'Weekly target (1–7)', emptyLabel: 'Not mapped' },
@@ -308,6 +310,7 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
             habits: preview.habitsToImport,
             logs: preview.logsToImport,
             dayNotes: preview.dayNotesToImport,
+            pausePeriods: preview.pausePeriodsToImport,
             duplicateMode,
           },
           currentUser.id
@@ -338,6 +341,7 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
           logsImported: res.logsImported,
           logsSkipped: res.logsSkipped,
           dayNotesImported: res.dayNotesImported,
+          pausePeriodsImported: res.pausePeriodsImported ?? 0,
           batchErrors: res.batchErrors,
         });
         setStep('done');
@@ -346,6 +350,7 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
           habits: preview.habitsToImport,
           logs: preview.logsToImport,
           dayNotes: preview.dayNotesToImport,
+          pausePeriods: preview.pausePeriodsToImport,
           duplicateMode,
         });
         setOutcome({
@@ -372,7 +377,8 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
     (preview.validLogCount > 0 ||
       preview.newHabits.length > 0 ||
       preview.habitsToImport.length > 0 ||
-      preview.dayNotesCount > 0)
+      preview.dayNotesCount > 0 ||
+      preview.pausePeriodsCount > 0)
   );
 
   const stepDescription =
@@ -540,8 +546,8 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
               <ul className="list-disc pl-4 space-y-1">
                 <li>
                   <strong className="font-medium text-main">Zenith JSON backup</strong>: Restores
-                  active &amp; archived habits, quit-habit settings, multi-year logs, and active
-                  planner notes.
+                  active &amp; archived habits, quit-habit settings, multi-year logs, active planner
+                  notes, and vacation pause periods.
                 </li>
                 <li>
                   <strong className="font-medium text-main">CSV exports</strong>: Auto-detects
@@ -673,11 +679,18 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
               </div>
             </div>
 
-            {preview.dayNotesCount > 0 || preview.intraFileDuplicateCount > 0 ? (
+            {preview.dayNotesCount > 0 ||
+            preview.pausePeriodsCount > 0 ||
+            preview.intraFileDuplicateCount > 0 ? (
               <div className="flex flex-wrap gap-3 text-xs text-sub">
                 {preview.dayNotesCount > 0 ? (
                   <span className="font-mono tabular-nums">
                     Active planner notes: {preview.dayNotesCount}
+                  </span>
+                ) : null}
+                {preview.pausePeriodsCount > 0 ? (
+                  <span className="font-mono tabular-nums">
+                    Vacation pause periods: {preview.pausePeriodsCount}
                   </span>
                 ) : null}
                 {preview.intraFileDuplicateCount > 0 ? (
@@ -894,6 +907,12 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
             {outcome.dayNotesImported > 0 ? (
               <p className="font-mono text-xs text-sub tabular-nums">
                 Active planner notes imported: {outcome.dayNotesImported}
+              </p>
+            ) : null}
+
+            {outcome.pausePeriodsImported > 0 ? (
+              <p className="font-mono text-xs text-sub tabular-nums">
+                Vacation pause periods imported: {outcome.pausePeriodsImported}
               </p>
             ) : null}
 

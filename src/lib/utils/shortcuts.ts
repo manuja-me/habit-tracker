@@ -79,6 +79,8 @@ export interface HandleAppShortcutOptions {
   onOpenSettingsModal: () => void;
   onOpenShortcutsModal: () => void;
   setActiveTab: (tab: ActiveTab) => void;
+  isDesktopViewport?: boolean;
+  onFocusPlannerSidebar?: () => void;
   onUndo?: () => boolean | void;
   onAnnounce?: (message: string, options?: { debounceMs?: number }) => void;
   hasAriaModal?: () => boolean;
@@ -256,7 +258,12 @@ export function handleAppShortcutKeyDown(
   const targetTab = NUMERIC_TAB_SHORTCUTS.get(e.key);
   if (targetTab) {
     e.preventDefault();
-    options.setActiveTab(targetTab);
+    if (targetTab === 'planner' && options.isDesktopViewport) {
+      options.setActiveTab('today');
+      options.onFocusPlannerSidebar?.();
+    } else {
+      options.setActiveTab(targetTab);
+    }
     return true;
   }
 
