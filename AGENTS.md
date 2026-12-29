@@ -42,7 +42,7 @@ npm run format
 
 Run the same checks executed in GitHub Actions (`.github/workflows/ci.yml`) locally before pushing:
 
-- `npm run lint` — Run ESLint checks
+- `npm run lint` — Run ESLint checks (fails on warnings)
 - `npm run format:check` — Check formatting with Prettier
 - `npm run typecheck` — Run strict TypeScript typechecking (`tsc --noEmit`)
 - `npm test` — Run all automated tests (`node --experimental-strip-types --test tests/*.test.mjs`)
