@@ -49,6 +49,8 @@ cd habit-tracker
 npm install
 ```
 
+`npm install` automatically configures Lefthook pre-commit hooks for ESLint and Prettier. If you ever reset your Git hooks, re-install them with `npx lefthook install`.
+
 ### 2. Configure Supabase
 
 1. Create a free project at [supabase.com](https://supabase.com/).
