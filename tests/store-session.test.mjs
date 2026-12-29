@@ -17,8 +17,11 @@ let rejectNote = true;
 let savedLog = null;
 const savedHabits = [];
 let rejectLog = false;
+let rejectDeleteHabit = false;
 const storage = new Map();
+const getItemCalls = [];
 const setItemCalls = [];
+const removeItemCalls = [];
 const postedMessages = [];
 const windowListeners = new Map();
 const documentListeners = new Map();
@@ -50,12 +53,18 @@ globalThis.BroadcastChannel = class {
   }
 };
 globalThis.localStorage = {
-  getItem: (key) => storage.get(key) ?? null,
+  getItem: (key) => {
+    getItemCalls.push(key);
+    return storage.get(key) ?? null;
+  },
   setItem: (key, value) => {
     setItemCalls.push(key);
     storage.set(key, value);
   },
-  removeItem: (key) => storage.delete(key),
+  removeItem: (key) => {
+    removeItemCalls.push(key);
+    storage.delete(key);
+  },
 };
 globalThis.getTestHabits = (expectedUser, options) => {
   reads++;
@@ -93,6 +102,11 @@ globalThis.saveTestHabit = async (habit, expectedUser) => {
   savedHabits.push(habit);
   return { success: true };
 };
+globalThis.deleteTestHabit = async (_habitId, expectedUser) => {
+  assert.equal(expectedUser, activeUserId);
+  if (rejectDeleteHabit) return { success: false, error: 'Delete failed' };
+  return { success: true };
+};
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -104,7 +118,7 @@ registerHooks({
     }
     if (specifier === './server/actions') {
       return {
-        url: 'data:text/javascript,export const getHabitsAndLogsAction = globalThis.getTestHabits; export const getHistoricalHabitLogsAction = globalThis.getTestHistoricalLogs; export const saveHabitAction = globalThis.saveTestHabit, deleteHabitAction = async () => ({ success: true }), saveHabitLogAction = globalThis.writeTestLog, saveHabitLogsBatchAction = globalThis.writeTestLog, reorderHabitsAction = async () => ({ success: true }), saveDayNoteAction = globalThis.writeTestNote;',
+        url: 'data:text/javascript,export const getHabitsAndLogsAction = globalThis.getTestHabits; export const getHistoricalHabitLogsAction = globalThis.getTestHistoricalLogs; export const saveHabitAction = globalThis.saveTestHabit, deleteHabitAction = globalThis.deleteTestHabit, saveHabitLogAction = globalThis.writeTestLog, saveHabitLogsBatchAction = globalThis.writeTestLog, reorderHabitsAction = async () => ({ success: true }), saveDayNoteAction = globalThis.writeTestNote;',
         shortCircuit: true,
       };
     }
@@ -117,8 +131,13 @@ registerHooks({
   },
 });
 
-const { useHabitStore, setCurrentUser, clearLocalUserData, loadLocalDataFromStorage } =
-  await import('../src/lib/store.ts');
+const {
+  useHabitStore,
+  setCurrentUser,
+  clearLocalUserData,
+  loadLocalDataFromStorage,
+  hydrateHabitStore,
+} = await import('../src/lib/store.ts');
 const { getTodayDateString } = await import('../src/lib/utils/date.ts');
 
 test('habit store uses StoreUser model, isolates accounts, deduplicates reads, and retries failed note writes', async () => {
@@ -773,4 +792,189 @@ test('rapid habit toggles debounce localStorage writes, send compact SYNC_DELTA,
     1,
     'debounced timer must coalesce 5 rapid toggles into a single localStorage write'
   );
+});
+
+test('coalesces pending-key persistence across 50-log batches, prevents sync resurrection, coalesces deleteHabit, and cancels timers on user switch', async () => {
+  clearLocalUserData();
+  storage.clear();
+  rejectLog = false;
+  rejectDeleteHabit = false;
+  logWrites = 0;
+
+  activeUserId = '77777777-7777-4777-8777-777777777777';
+  const pendingKey = `zenith_pending_keys_${activeUserId}`;
+  const user = {
+    id: activeUserId,
+    username: 'BatchUser',
+    email: 'batch@example.com',
+    avatarUrl: null,
+    provider: 'email',
+  };
+  const habits = Array.from({ length: 5 }, (_, idx) => ({
+    id: `batch-habit-${idx}`,
+    title: `Batch Habit ${idx}`,
+    archived: false,
+    order: idx,
+    target_value: 1,
+    created_at: '2026-01-01T00:00:00.000Z',
+  }));
+
+  hydrateHabitStore({
+    user,
+    habits,
+    logs: {},
+    dayNotes: {},
+    lastActiveAt: null,
+    isConfigured: true,
+  });
+
+  // 1. 50-log saveHabitLogsBatch + flushPendingWrites cycle: 0 getItem and <= 2 writes (1 removeItem)
+  const batchEntries = [];
+  for (let d = 0; d < 10; d++) {
+    const dt = new Date(Date.UTC(2026, 11, 28 - d));
+    const dateStr = dt.toISOString().slice(0, 10);
+    for (const h of habits) {
+      batchEntries.push({ habitId: h.id, dateStr, completed: true, value: 1 });
+    }
+  }
+  assert.equal(batchEntries.length, 50);
+
+  getItemCalls.length = 0;
+  setItemCalls.length = 0;
+  removeItemCalls.length = 0;
+
+  await useHabitStore().saveHabitLogsBatch(batchEntries);
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+
+  // No synchronous pending-key localStorage reads or writes during batch + flush
+  assert.equal(getItemCalls.filter((k) => k === pendingKey).length, 0);
+  assert.equal(setItemCalls.filter((k) => k === pendingKey).length, 0);
+  assert.equal(removeItemCalls.filter((k) => k === pendingKey).length, 0);
+
+  // Wait for 250ms debounce to fire -> removes pending key in a single call
+  await new Promise((resolve) => setTimeout(resolve, 320));
+  const pendingReads = getItemCalls.filter((k) => k === pendingKey).length;
+  const pendingWritesCount =
+    setItemCalls.filter((k) => k === pendingKey).length +
+    removeItemCalls.filter((k) => k === pendingKey).length;
+  assert.equal(pendingReads, 0, '50-log batch + flush must perform 0 pending-key getItem calls');
+  assert.ok(
+    pendingWritesCount <= 1,
+    `expected at most 1 pending-key write/remove, got ${pendingWritesCount}`
+  );
+  assert.equal(storage.has(pendingKey), false, 'drained pendingWrites must remove pending key');
+
+  // 2. Draining pendingWrites and immediately calling syncWithCloud before 250ms debounce
+  //    must NOT resurrect completed writes from stale localStorage
+  rejectLog = true;
+  await useHabitStore().saveHabitLogsBatch([
+    { habitId: habits[0].id, dateStr: '2026-12-15', completed: true, value: 1 },
+    { habitId: habits[1].id, dateStr: '2026-12-15', completed: true, value: 1 },
+  ]);
+  await new Promise((resolve) => setImmediate(resolve));
+  // Flush to storage via pagehide so stale keys exist in localStorage
+  globalThis.dispatchWindowEvent('pagehide');
+  assert.equal(JSON.parse(storage.get(pendingKey)).length, 2);
+
+  // Now cloud succeeds on flush, followed IMMEDIATELY by syncWithCloud (before 250ms debounce)
+  rejectLog = false;
+  logWrites = 0;
+  const retrySync = useHabitStore().syncWithCloud();
+  await new Promise((resolve) => setImmediate(resolve));
+  finishSync({
+    success: true,
+    isConfigured: true,
+    user,
+    habits,
+    logs: useHabitStore().logs,
+    dayNotes: {},
+    syncMode: 'window',
+    syncedAt: new Date().toISOString(),
+  });
+  await retrySync;
+  assert.equal(logWrites, 1, 'pending batch should flush once during sync');
+  assert.equal(storage.has(pendingKey), false, 'syncWithCloud must remove cleared pending keys');
+
+  // Subsequent syncWithCloud immediately after must NOT re-queue completed writes
+  logWrites = 0;
+  const secondSync = useHabitStore().syncWithCloud();
+  await new Promise((resolve) => setImmediate(resolve));
+  finishSync({
+    success: true,
+    isConfigured: true,
+    user,
+    habits,
+    logs: useHabitStore().logs,
+    dayNotes: {},
+    syncMode: 'window',
+    syncedAt: new Date().toISOString(),
+  });
+  await secondSync;
+  assert.equal(logWrites, 0, 'completed writes must never be resurrected by executeCloudSync');
+
+  // 3. Deleting a habit with multiple pending logs removes them and persists remaining keys in 1 write
+  rejectLog = true;
+  rejectDeleteHabit = true;
+  await useHabitStore().saveHabitLogsBatch([
+    { habitId: habits[0].id, dateStr: '2026-12-10', completed: true, value: 1 },
+    { habitId: habits[0].id, dateStr: '2026-12-11', completed: true, value: 1 },
+    { habitId: habits[0].id, dateStr: '2026-12-12', completed: true, value: 1 },
+    { habitId: habits[1].id, dateStr: '2026-12-10', completed: true, value: 1 },
+  ]);
+  await new Promise((resolve) => setImmediate(resolve));
+  globalThis.dispatchWindowEvent('pagehide');
+  assert.equal(JSON.parse(storage.get(pendingKey)).length, 4);
+
+  getItemCalls.length = 0;
+  setItemCalls.length = 0;
+  removeItemCalls.length = 0;
+
+  await useHabitStore().deleteHabit(habits[0].id);
+  await new Promise((resolve) => setImmediate(resolve));
+  // Trigger lifecycle flush to verify coalesced write
+  globalThis.dispatchWindowEvent('pagehide');
+
+  assert.equal(getItemCalls.filter((k) => k === pendingKey).length, 0);
+  assert.equal(setItemCalls.filter((k) => k === pendingKey).length, 1);
+  const remainingPending = JSON.parse(storage.get(pendingKey));
+  assert.deepEqual(
+    remainingPending.sort(),
+    [`habit:${habits[0].id}`, `log:${habits[1].id}_2026-12-10`].sort()
+  );
+
+  // 4. Switching users via hydrateHabitStore cancels previous user's pending-key timer
+  const otherUserId = '88888888-8888-4888-8888-888888888888';
+  await useHabitStore().saveHabitLogsBatch([
+    { habitId: habits[1].id, dateStr: '2026-12-09', completed: true, value: 1 },
+  ]);
+  storage.delete(pendingKey);
+  setItemCalls.length = 0;
+
+  hydrateHabitStore({
+    user: {
+      id: otherUserId,
+      username: 'OtherUser',
+      email: 'other@example.com',
+      avatarUrl: null,
+      provider: 'email',
+    },
+    habits: [],
+    logs: {},
+    dayNotes: {},
+    lastActiveAt: null,
+    isConfigured: true,
+  });
+
+  await new Promise((resolve) => setTimeout(resolve, 320));
+  assert.equal(
+    setItemCalls.filter((k) => k === pendingKey).length,
+    0,
+    'previous user pending-key timer must be cancelled on user switch'
+  );
+  assert.equal(storage.has(pendingKey), false);
+
+  rejectLog = false;
+  rejectDeleteHabit = false;
+  clearLocalUserData();
 });
