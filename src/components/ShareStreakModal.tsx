@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react';
 import { Check, Copy, Download } from 'lucide-react';
 import { Habit, HabitLog, HabitStats } from '../lib/types';
-import { calculateHabitStats, isDaySuccessful } from '../lib/utils/streaks';
+import { calculateHabitStats, formatHabitStreak, isDaySuccessful } from '../lib/utils/streaks';
 import { formatDisplayDate, formatShortDate, getTodayDateString } from '../lib/utils/date';
 import { calculateGamificationProfile, GamificationProfile } from '../lib/utils/gamification';
 import { ModalShell } from './ui/ModalShell';
@@ -62,7 +62,7 @@ function ShareStreakModalDialog({
       `Zenith habit ledger (${formatDisplayDate(todayStr)})`,
       `Level ${profile.level} ${profile.tier.name} (${profile.totalXp.toLocaleString()} XP)`,
       `Discipline score: ${profile.discipline.totalScore}/1,000 (Grade ${profile.discipline.grade})`,
-      `Active streak: ${activeStreak} days | Best streak: ${bestStreak} days`,
+      `Active streak: ${activeStreak} ${activeStreak === 1 ? 'day' : 'days'} | Best streak: ${bestStreak} ${bestStreak === 1 ? 'day' : 'days'}`,
       `30-day rate: ${avg30DayRate}% | Today: ${completedToday}/${activeHabits.length} completed`,
     ];
 
@@ -71,7 +71,7 @@ function ShareStreakModalDialog({
       activeHabits.slice(0, 5).forEach((h) => {
         const s = statsList.find((x) => x.habit.id === h.id)?.stats;
         lines.push(
-          `- ${h.title}: ${s?.currentStreak || 0}d streak (${s?.completionRate30Days || 0}%)`
+          `- ${h.title}: ${formatHabitStreak(h, s?.currentStreak || 0, 'short')} streak (${s?.completionRate30Days || 0}%)`
         );
       });
     }
@@ -143,8 +143,8 @@ function ShareStreakModalDialog({
       const metrics = [
         {
           label: 'Active streak',
-          value: `${activeStreak} days`,
-          sub: `Best ${bestStreak} days`,
+          value: `${activeStreak} ${activeStreak === 1 ? 'day' : 'days'}`,
+          sub: `Best ${bestStreak} ${bestStreak === 1 ? 'day' : 'days'}`,
           color: accent,
         },
         {
@@ -223,7 +223,11 @@ function ShareStreakModalDialog({
           ctx.fillStyle = positive;
           ctx.font = '500 16px monospace';
           ctx.textAlign = 'right';
-          ctx.fillText(`${s?.currentStreak || 0}d streak`, 980, y + 25);
+          ctx.fillText(
+            `${formatHabitStreak(h, s?.currentStreak || 0, 'short')} streak`,
+            980,
+            y + 25
+          );
 
           ctx.fillStyle = textSub;
           ctx.fillText(`${s?.completionRate30Days || 0}%`, 1128, y + 25);
@@ -352,7 +356,8 @@ function ShareStreakModalDialog({
                       <span className="truncate">{h.title}</span>
                     </span>
                     <span className="shrink-0 font-mono text-xs text-positive tabular-nums">
-                      {s?.currentStreak || 0}d ({s?.completionRate30Days || 0}%)
+                      {formatHabitStreak(h, s?.currentStreak || 0, 'short')} (
+                      {s?.completionRate30Days || 0}%)
                     </span>
                   </li>
                 );
