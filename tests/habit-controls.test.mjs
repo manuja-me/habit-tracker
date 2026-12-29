@@ -75,5 +75,6 @@ test('ShareStreakModal uses archival theme tokens instead of legacy habit.color'
 
   assert.doesNotMatch(shareSource, /h\.color/);
   assert.match(shareSource, /h\.nature === 'dont' \? destructive : accent/);
-  assert.match(shareSource, /h\.nature === 'dont' \? 'bg-destructive' : 'bg-accent'/);
+  assert.match(shareSource, /bg-destructive-soft text-destructive/);
+  assert.match(shareSource, /bg-accent-soft text-accent/);
 });

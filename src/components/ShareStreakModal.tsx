@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { Check, Copy, Download } from 'lucide-react';
+import { Check, Copy, Download, PlusCircle, ShieldOff } from 'lucide-react';
 import { Habit, HabitLog, HabitStats } from '../lib/types';
 import { calculateHabitStats, isDaySuccessful } from '../lib/utils/streaks';
 import {
@@ -215,12 +215,53 @@ function ShareStreakModalDialog({
           ctx.lineTo(1128, y + 42);
           ctx.stroke();
 
-          ctx.fillStyle = h.nature === 'dont' ? destructive : accent;
-          ctx.fillRect(72, y + 14, 10, 10);
+          const isQuit = h.nature === 'dont';
+          const markerColor = h.nature === 'dont' ? destructive : accent;
+
+          // Distinct shape marker: diamond with slash for Quit, circle with plus for Build.
+          ctx.fillStyle = markerColor;
+          ctx.beginPath();
+          if (isQuit) {
+            ctx.moveTo(79, y + 12);
+            ctx.lineTo(86, y + 19);
+            ctx.lineTo(79, y + 26);
+            ctx.lineTo(72, y + 19);
+            ctx.closePath();
+          } else {
+            ctx.arc(79, y + 19, 6.5, 0, Math.PI * 2);
+          }
+          ctx.fill();
+
+          ctx.strokeStyle = bgCard;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          if (isQuit) {
+            ctx.moveTo(76, y + 19);
+            ctx.lineTo(82, y + 19);
+          } else {
+            ctx.moveTo(76, y + 19);
+            ctx.lineTo(82, y + 19);
+            ctx.moveTo(79, y + 16);
+            ctx.lineTo(79, y + 22);
+          }
+          ctx.stroke();
+
+          // Explicit text badge alongside shape marker (WCAG 1.4.1).
+          ctx.fillStyle = isQuit ? 'rgba(158, 42, 43, 0.1)' : 'rgba(168, 59, 36, 0.1)';
+          ctx.fillRect(94, y + 9, 48, 20);
+          ctx.strokeStyle = markerColor;
+          ctx.lineWidth = 1;
+          ctx.strokeRect(94, y + 9, 48, 20);
+
+          ctx.fillStyle = markerColor;
+          ctx.font = '600 12px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(isQuit ? 'Quit' : 'Build', 118, y + 23);
+          ctx.textAlign = 'left';
 
           ctx.fillStyle = textMain;
           ctx.font = '500 18px sans-serif';
-          ctx.fillText(h.title.slice(0, 42), 96, y + 25);
+          ctx.fillText(h.title.slice(0, 38), 154, y + 25);
 
           ctx.fillStyle = textMuted;
           ctx.font = '400 14px sans-serif';
@@ -350,16 +391,31 @@ function ShareStreakModalDialog({
             <ul className="divide-y divide-(--border-subtle) border-t border-subtle">
               {activeHabits.slice(0, 5).map((h) => {
                 const s = statsList.find((x) => x.habit.id === h.id)?.stats;
+                const isQuit = h.nature === 'dont';
                 return (
                   <li key={h.id} className="flex items-center justify-between gap-3 py-2 text-sm">
                     <span className="flex min-w-0 items-center gap-2 text-main">
-                      <span
-                        className={`h-2.5 w-2.5 shrink-0 rounded-[2px] ${
-                          h.nature === 'dont' ? 'bg-destructive' : 'bg-accent'
-                        }`}
-                        aria-hidden="true"
-                      />
+                      {isQuit ? (
+                        <ShieldOff
+                          className="h-3.5 w-3.5 shrink-0 text-destructive"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <PlusCircle
+                          className="h-3.5 w-3.5 shrink-0 text-accent"
+                          aria-hidden="true"
+                        />
+                      )}
                       <span className="truncate">{h.title}</span>
+                      <span
+                        className={`shrink-0 rounded-[4px] border px-1.5 py-0.5 text-[10px] font-medium leading-none ${
+                          isQuit
+                            ? 'border-(--destructive)/40 bg-destructive-soft text-destructive'
+                            : 'border-accent-soft bg-accent-soft text-accent'
+                        }`}
+                      >
+                        {isQuit ? 'Quit' : 'Build'}
+                      </span>
                     </span>
                     <span className="shrink-0 font-mono text-xs text-positive tabular-nums">
                       {s?.currentStreak || 0}

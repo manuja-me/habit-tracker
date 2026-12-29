@@ -56,9 +56,11 @@ export function ModalShell({
   const descriptionId = useId();
   const wrapperRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   const prevFocusTransitionKeyRef = useRef(focusTransitionKey);
   const [portalContainer, setPortalContainer] = useState<HTMLDivElement | null>(null);
+  const [isBodyOverflowing, setIsBodyOverflowing] = useState(false);
 
   useEffect(() => {
     onCloseRef.current = onClose;
@@ -125,7 +127,38 @@ export function ModalShell({
     };
   }, [isOpen, focusTransitionKey, modalId]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const bodyEl = bodyRef.current;
+    if (!bodyEl) return;
+
+    const updateOverflow = () => {
+      setIsBodyOverflowing(bodyEl.scrollHeight > bodyEl.clientHeight);
+    };
+
+    const frameId = window.requestAnimationFrame(updateOverflow);
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(updateOverflow);
+      observer.observe(bodyEl);
+      Array.from(bodyEl.children).forEach((child) => {
+        observer?.observe(child);
+      });
+    }
+
+    window.addEventListener('resize', updateOverflow);
+
+    return () => {
+      window.cancelAnimationFrame(frameId);
+      observer?.disconnect();
+      window.removeEventListener('resize', updateOverflow);
+    };
+  }, [isOpen, children]);
+
   if (!isOpen || typeof document === 'undefined') return null;
+
+  const isBodyScrollable = isOpen && isBodyOverflowing;
 
   const modalRoot = getOrCreateModalRoot(document);
 
@@ -177,7 +210,14 @@ export function ModalShell({
               </button>
             </div>
 
-            <div data-modal-body="" className="flex-1 overflow-y-auto px-5 pt-4 pb-6">
+            <div
+              ref={bodyRef}
+              data-modal-body=""
+              role={isBodyScrollable ? 'region' : undefined}
+              aria-labelledby={isBodyScrollable ? titleId : undefined}
+              tabIndex={isBodyScrollable ? 0 : undefined}
+              className="flex-1 overflow-y-auto px-5 pt-4 pb-6 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--accent)"
+            >
               {children}
             </div>
 

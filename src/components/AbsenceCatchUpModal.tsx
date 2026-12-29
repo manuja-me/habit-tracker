@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Calendar, Check, ShieldAlert, ShieldCheck, SkipForward } from 'lucide-react';
 import { Habit, HabitLog, HabitLogStatus } from '../lib/types';
 import {
@@ -63,6 +63,8 @@ function AbsenceCatchUpModalDialog({
   // Store pending status changes keyed by `${habitId}_${dateStr}` matching the log map.
   const [pendingStatuses, setPendingStatuses] = useState<Record<string, HabitLogStatus>>({});
   const [liveAnnouncement, setLiveAnnouncement] = useState('');
+  const quitHeadingId = useId();
+  const buildHeadingId = useId();
 
   const todayStr = getTodayDateString();
   const dontHabits = habits.filter((h) => h.nature === 'dont' && !h.archived);
@@ -196,11 +198,11 @@ function AbsenceCatchUpModalDialog({
         ) : null}
 
         {dontHabits.length > 0 && missedDates.length > 0 ? (
-          <section className="space-y-2.5">
-            <div className="flex items-center gap-2 text-xs font-medium text-sub">
+          <section aria-labelledby={quitHeadingId} className="space-y-2.5">
+            <h3 id={quitHeadingId} className="flex items-center gap-2 text-xs font-medium text-sub">
               <ShieldCheck className="h-4 w-4 text-positive" aria-hidden="true" />
               <span>Quit habits</span>
-            </div>
+            </h3>
             <p className="text-xs leading-relaxed text-muted">
               Click a date to cycle between Clean, Slipped, and Skipped (rest day).
             </p>
@@ -287,12 +289,18 @@ function AbsenceCatchUpModalDialog({
         ) : null}
 
         {doHabits.length > 0 && missedDates.length > 0 ? (
-          <section className="space-y-2.5 border-t border-subtle pt-4">
+          <section
+            aria-labelledby={buildHeadingId}
+            className="space-y-2.5 border-t border-subtle pt-4"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-medium text-sub">
+              <h3
+                id={buildHeadingId}
+                className="flex items-center gap-2 text-xs font-medium text-sub"
+              >
                 <Calendar className="h-4 w-4 text-accent" aria-hidden="true" />
                 <span>Build habits</span>
-              </div>
+              </h3>
               <button
                 type="button"
                 aria-disabled={unloggedDoPairs.length === 0}
