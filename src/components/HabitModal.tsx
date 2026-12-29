@@ -1,10 +1,18 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useSyncExternalStore } from 'react';
 import { Habit, HabitCategory, HabitFrequency, HabitType, HabitNature } from '../lib/types';
 import { AVAILABLE_ICONS } from '../lib/utils/icons';
 import { DEFAULT_HABIT_COLOR, HABIT_CATEGORIES } from '../lib/utils/categories';
-import { Archive, Minus, Plus, PlusCircle, ShieldAlert, ShieldOff } from 'lucide-react';
+import {
+  Archive,
+  ChevronRight,
+  Minus,
+  Plus,
+  PlusCircle,
+  ShieldAlert,
+  ShieldOff,
+} from 'lucide-react';
 import { ModalShell } from './ui/ModalShell';
 import { Select } from './ui/Select';
 
@@ -60,6 +68,41 @@ const WEANING_PROTOCOLS: { id: WeaningProtocolType; title: string; desc: string 
 ];
 
 const FORM_ID = 'habit-modal-form';
+const SM_VIEWPORT_QUERY = '(min-width: 640px)';
+
+function subscribeSmViewport(callback: () => void) {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return () => {};
+  }
+  const mql = window.matchMedia(SM_VIEWPORT_QUERY);
+  mql.addEventListener('change', callback);
+  return () => mql.removeEventListener('change', callback);
+}
+
+function getSmViewportSnapshot() {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  return window.matchMedia(SM_VIEWPORT_QUERY).matches;
+}
+
+function getSmViewportServerSnapshot() {
+  return false;
+}
+
+export function shouldExpandHabitDetails(editingHabit?: Habit | null): boolean {
+  if (!editingHabit) return false;
+  const defaultNat = editingHabit.nature || 'do';
+  const defaultCategory: HabitCategory = defaultNat === 'dont' ? 'health' : 'productivity';
+  const defaultIcon = defaultNat === 'dont' ? 'ShieldOff' : 'Flame';
+  return Boolean(
+    editingHabit.description?.trim() ||
+    editingHabit.type === 'number' ||
+    editingHabit.category !== defaultCategory ||
+    (editingHabit.icon && editingHabit.icon !== defaultIcon) ||
+    (defaultNat === 'dont' && editingHabit.replacement_habit_id)
+  );
+}
 
 export function HabitModal(props: HabitModalProps) {
   if (!props.isOpen) return null;
@@ -120,6 +163,14 @@ function HabitModalDialog({
   const [titleError, setTitleError] = useState<string | null>(null);
   const [targetError, setTargetError] = useState<string | null>(null);
   const [customDaysError, setCustomDaysError] = useState<string | null>(null);
+  const [isDetailsExpanded, setIsDetailsExpanded] = useState<boolean>(() =>
+    shouldExpandHabitDetails(editingHabit)
+  );
+  const isSmViewport = useSyncExternalStore(
+    subscribeSmViewport,
+    getSmViewportSnapshot,
+    getSmViewportServerSnapshot
+  );
 
   const handleSubmit = (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -135,6 +186,7 @@ function HabitModalDialog({
     const parsedTarget = Number(targetValue);
     if (type === 'number' && (!Number.isFinite(parsedTarget) || parsedTarget < 1)) {
       setTargetError('Enter a target of 1 or more.');
+      setIsDetailsExpanded(true);
       hasError = true;
     } else {
       setTargetError(null);
@@ -226,10 +278,18 @@ function HabitModalDialog({
           </div>
         ) : (
           <>
-            <button type="button" onClick={onClose} className="btn-secondary min-h-[44px]">
+            <button
+              type="button"
+              onClick={onClose}
+              className="btn-secondary min-h-[44px] flex-1 sm:flex-none"
+            >
               Cancel
             </button>
-            <button type="submit" form={FORM_ID} className="btn-primary min-h-[44px]">
+            <button
+              type="submit"
+              form={FORM_ID}
+              className="btn-primary min-h-[44px] flex-1 sm:flex-none"
+            >
               {editingHabit ? 'Save changes' : 'Create habit'}
             </button>
           </>
@@ -296,63 +356,44 @@ function HabitModalDialog({
           </div>
         </fieldset>
 
-        {/* Name & description */}
-        <div className="space-y-4 border-t border-subtle pt-4">
-          <div>
-            <label htmlFor="habit-title" className="mb-1.5 block text-xs font-medium text-sub">
-              {nature === 'do' ? 'Habit name' : 'Habit to quit'}
-              <span className="ml-1 text-destructive" aria-hidden="true">
-                *
-              </span>
-            </label>
-            <input
-              id="habit-title"
-              type="text"
-              required
-              value={title}
-              aria-invalid={Boolean(titleError)}
-              aria-describedby={titleError ? 'habit-title-error' : undefined}
-              onChange={(e) => {
-                setTitle(e.target.value);
-                if (titleError && e.target.value.trim()) setTitleError(null);
-              }}
-              placeholder={
-                nature === 'do' ? 'Read 20 pages, morning walk' : 'Late-night phone, sugary drinks'
-              }
-              className="input-editorial"
-            />
-            {titleError ? (
-              <p
-                id="habit-title-error"
-                role="alert"
-                className="mt-1.5 text-xs font-medium text-destructive"
-              >
-                {titleError}
-              </p>
-            ) : null}
-          </div>
-
-          <div>
-            <label
-              htmlFor="habit-description"
-              className="mb-1.5 block text-xs font-medium text-sub"
+        {/* Name */}
+        <div className="border-t border-subtle pt-4">
+          <label htmlFor="habit-title" className="mb-1.5 block text-xs font-medium text-sub">
+            {nature === 'do' ? 'Habit name' : 'Habit to quit'}
+            <span className="ml-1 text-destructive" aria-hidden="true">
+              *
+            </span>
+          </label>
+          <input
+            id="habit-title"
+            type="text"
+            required
+            value={title}
+            aria-invalid={Boolean(titleError)}
+            aria-describedby={titleError ? 'habit-title-error' : undefined}
+            onChange={(e) => {
+              setTitle(e.target.value);
+              if (titleError && e.target.value.trim()) setTitleError(null);
+            }}
+            placeholder={
+              nature === 'do' ? 'Read 20 pages, morning walk' : 'Late-night phone, sugary drinks'
+            }
+            className="input-editorial"
+          />
+          {titleError ? (
+            <p
+              id="habit-title-error"
+              role="alert"
+              className="mt-1.5 text-xs font-medium text-destructive"
             >
-              Notes (optional)
-            </label>
-            <textarea
-              id="habit-description"
-              rows={2}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Context, cues, or why this matters"
-              className="input-editorial resize-y py-2.5"
-            />
-          </div>
+              {titleError}
+            </p>
+          ) : null}
         </div>
 
-        {/* Quit habit tapering & replacement */}
+        {/* Quit habit tapering */}
         {nature === 'dont' ? (
-          <div className="space-y-4 border-t border-subtle pt-4">
+          <div className="border-t border-subtle pt-4">
             <fieldset className="space-y-2">
               <legend className="flex items-center gap-1.5 text-xs font-medium text-sub">
                 <ShieldAlert className="h-3.5 w-3.5 text-destructive" aria-hidden="true" />
@@ -385,214 +426,8 @@ function HabitModalDialog({
                 })}
               </div>
             </fieldset>
-
-            <div>
-              <label
-                htmlFor="habit-replacement"
-                className="mb-1.5 block text-xs font-medium text-sub"
-              >
-                Replacement habit (optional)
-              </label>
-              <p className="mb-2 text-xs text-muted">
-                Pair a build habit to practice when cravings appear.
-              </p>
-              <Select
-                id="habit-replacement"
-                value={replacementHabitId}
-                onChange={setReplacementHabitId}
-                options={[
-                  { value: '', label: 'None' },
-                  ...replacementOptions.map((h) => ({
-                    value: h.id,
-                    label: `${h.title} (${h.category})`,
-                  })),
-                ]}
-              />
-            </div>
           </div>
         ) : null}
-
-        {/* Category */}
-        <fieldset className="space-y-2 border-t border-subtle pt-4">
-          <legend className="text-xs font-medium text-sub">Category</legend>
-          <div className="flex flex-wrap gap-2">
-            {HABIT_CATEGORIES.map((cat) => {
-              const isSelected = category === cat.id;
-              return (
-                <button
-                  type="button"
-                  key={cat.id}
-                  aria-pressed={isSelected}
-                  onClick={() => setCategory(cat.id)}
-                  className={`min-h-[44px] rounded-[8px] border px-3.5 text-xs font-medium transition-colors sm:min-h-[38px] ${
-                    isSelected
-                      ? 'border-accent bg-accent text-(--accent-fg)'
-                      : 'border-control bg-input text-sub hover:border-strong hover:text-main'
-                  }`}
-                >
-                  {cat.label}
-                </button>
-              );
-            })}
-          </div>
-        </fieldset>
-
-        {/* Symbol */}
-        <fieldset className="space-y-2 border-t border-subtle pt-4">
-          <div className="flex items-baseline justify-between gap-2">
-            <legend className="text-xs font-medium text-sub">Symbol</legend>
-            <span className="font-mono text-[11px] text-muted">{icon}</span>
-          </div>
-          <div className="grid max-h-[156px] grid-cols-6 gap-1.5 overflow-y-auto p-0.5 sm:max-h-none sm:grid-cols-10">
-            {Object.keys(AVAILABLE_ICONS).map((iconName) => {
-              const IconComp = AVAILABLE_ICONS[iconName];
-              const isSelected = icon === iconName;
-              const selectedClasses =
-                nature === 'dont'
-                  ? 'border-destructive bg-destructive-soft text-destructive'
-                  : 'border-accent bg-accent-soft text-accent';
-              return (
-                <button
-                  type="button"
-                  key={iconName}
-                  aria-label={iconName}
-                  aria-pressed={isSelected}
-                  title={iconName}
-                  onClick={() => setIcon(iconName)}
-                  className={`flex h-11 w-full min-h-[44px] min-w-[44px] items-center justify-center rounded-[8px] border transition-colors sm:h-9 sm:min-h-[36px] sm:min-w-[36px] ${
-                    isSelected
-                      ? selectedClasses
-                      : 'border-control bg-input text-sub hover:border-strong hover:text-main'
-                  }`}
-                >
-                  <IconComp className="h-4 w-4" aria-hidden="true" />
-                </button>
-              );
-            })}
-          </div>
-        </fieldset>
-
-        {/* Tracking type */}
-        <div className="space-y-3 border-t border-subtle pt-4">
-          <fieldset className="space-y-2">
-            <legend className="text-xs font-medium text-sub">Tracking type</legend>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                aria-pressed={type === 'boolean'}
-                onClick={() => {
-                  setType('boolean');
-                  setTargetError(null);
-                }}
-                className={`min-h-[44px] rounded-[8px] border px-3 text-xs font-medium transition-colors ${
-                  type === 'boolean'
-                    ? 'border-accent bg-accent-soft text-main'
-                    : 'border-control bg-input text-sub hover:border-strong hover:text-main'
-                }`}
-              >
-                Yes / No
-              </button>
-              <button
-                type="button"
-                aria-pressed={type === 'number'}
-                onClick={() => setType('number')}
-                className={`min-h-[44px] rounded-[8px] border px-3 text-xs font-medium transition-colors ${
-                  type === 'number'
-                    ? 'border-accent bg-accent-soft text-main'
-                    : 'border-control bg-input text-sub hover:border-strong hover:text-main'
-                }`}
-              >
-                Count
-              </button>
-            </div>
-          </fieldset>
-
-          {type === 'number' ? (
-            <div className="grid grid-cols-1 gap-3 rounded-[8px] border border-subtle bg-main/60 p-3.5 sm:grid-cols-2">
-              <div>
-                <label
-                  htmlFor="habit-target-value"
-                  className="mb-1.5 block text-xs font-medium text-sub"
-                >
-                  {nature === 'dont' ? 'Daily limit' : 'Target value'}
-                </label>
-                {(() => {
-                  const parsedTarget = Number(targetValue);
-                  const canDecrement = Number.isFinite(parsedTarget) && parsedTarget > 1;
-                  const stepTarget = (delta: number) => {
-                    const base = Number.isFinite(parsedTarget) ? parsedTarget : 1;
-                    const next = Math.max(1, Math.round((base + delta) * 1000) / 1000);
-                    setTargetValue(String(next));
-                    if (targetError) setTargetError(null);
-                  };
-                  return (
-                    <div className="flex items-stretch gap-1.5">
-                      <button
-                        type="button"
-                        disabled={!canDecrement}
-                        onClick={() => stepTarget(-1)}
-                        aria-label={`Decrease ${nature === 'dont' ? 'daily limit' : 'target value'} by 1`}
-                        className="flex min-h-[44px] w-11 shrink-0 items-center justify-center rounded-[8px] border border-control bg-input text-sub hover:border-strong hover:bg-subtle hover:text-main disabled:opacity-45 transition-colors touch-manipulation"
-                      >
-                        <Minus className="h-4 w-4" aria-hidden="true" />
-                      </button>
-                      <input
-                        id="habit-target-value"
-                        type="number"
-                        inputMode="decimal"
-                        min={1}
-                        step="any"
-                        required
-                        value={targetValue}
-                        aria-invalid={Boolean(targetError)}
-                        aria-describedby={targetError ? 'habit-target-error' : undefined}
-                        onChange={(e) => {
-                          setTargetValue(e.target.value);
-                          const n = Number(e.target.value);
-                          if (targetError && Number.isFinite(n) && n >= 1) setTargetError(null);
-                        }}
-                        className="input-editorial min-w-0 flex-1 text-center font-mono tabular-nums"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => stepTarget(1)}
-                        aria-label={`Increase ${nature === 'dont' ? 'daily limit' : 'target value'} by 1`}
-                        className="flex min-h-[44px] w-11 shrink-0 items-center justify-center rounded-[8px] border border-control bg-input text-sub hover:border-strong hover:bg-subtle hover:text-main disabled:opacity-45 transition-colors touch-manipulation"
-                      >
-                        <Plus className="h-4 w-4" aria-hidden="true" />
-                      </button>
-                    </div>
-                  );
-                })()}
-                {targetError ? (
-                  <p
-                    id="habit-target-error"
-                    role="alert"
-                    className="mt-1.5 text-xs font-medium text-destructive"
-                  >
-                    {targetError}
-                  </p>
-                ) : null}
-              </div>
-              <div>
-                <label
-                  htmlFor="habit-target-unit"
-                  className="mb-1.5 block text-xs font-medium text-sub"
-                >
-                  Unit (optional)
-                </label>
-                <input
-                  id="habit-target-unit"
-                  type="text"
-                  value={targetUnit}
-                  onChange={(e) => setTargetUnit(e.target.value)}
-                  placeholder={nature === 'dont' ? 'cups, drinks' : 'pages, ml, reps'}
-                  className="input-editorial"
-                />
-              </div>
-            </div>
-          ) : null}
-        </div>
 
         {/* Frequency */}
         <div className="space-y-3 border-t border-subtle pt-4">
@@ -700,6 +535,266 @@ function HabitModalDialog({
                 </p>
               ) : null}
             </fieldset>
+          ) : null}
+        </div>
+
+        {/* Progressive disclosure: Customize details */}
+        <div className="border-t border-subtle pt-4">
+          <button
+            type="button"
+            aria-expanded={isDetailsExpanded}
+            aria-controls="habit-customize-details"
+            onClick={() => setIsDetailsExpanded((prev) => !prev)}
+            className="flex w-full min-h-[44px] items-center justify-between gap-3 rounded-[12px] border border-control bg-input px-4 py-3 text-left transition-colors hover:border-strong hover:bg-subtle/60"
+          >
+            <div className="min-w-0">
+              <span className="block text-sm font-medium text-main">Customize details</span>
+              <span className="mt-0.5 block text-xs text-sub">
+                {isSmViewport
+                  ? 'Notes, category, count target, symbol'
+                  : 'Notes, category, count target'}
+              </span>
+            </div>
+            <ChevronRight
+              className={`h-4 w-4 shrink-0 text-sub transition-transform duration-150 ${
+                isDetailsExpanded ? 'rotate-90' : ''
+              }`}
+              aria-hidden="true"
+            />
+          </button>
+
+          {isDetailsExpanded ? (
+            <div id="habit-customize-details" className="mt-4 space-y-5">
+              {/* Notes */}
+              <div>
+                <label
+                  htmlFor="habit-description"
+                  className="mb-1.5 block text-xs font-medium text-sub"
+                >
+                  Notes (optional)
+                </label>
+                <textarea
+                  id="habit-description"
+                  rows={2}
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Context, cues, or why this matters"
+                  className="input-editorial resize-y py-2.5"
+                />
+              </div>
+
+              {/* Replacement habit (Quit only) */}
+              {nature === 'dont' ? (
+                <div className="border-t border-subtle pt-4">
+                  <label
+                    htmlFor="habit-replacement"
+                    className="mb-1.5 block text-xs font-medium text-sub"
+                  >
+                    Replacement habit (optional)
+                  </label>
+                  <p className="mb-2 text-xs text-muted">
+                    Pair a build habit to practice when cravings appear.
+                  </p>
+                  <Select
+                    id="habit-replacement"
+                    value={replacementHabitId}
+                    onChange={setReplacementHabitId}
+                    options={[
+                      { value: '', label: 'None' },
+                      ...replacementOptions.map((h) => ({
+                        value: h.id,
+                        label: `${h.title} (${h.category})`,
+                      })),
+                    ]}
+                  />
+                </div>
+              ) : null}
+
+              {/* Category */}
+              <fieldset className="space-y-2 border-t border-subtle pt-4">
+                <legend className="text-xs font-medium text-sub">Category</legend>
+                <div className="flex flex-wrap gap-2">
+                  {HABIT_CATEGORIES.map((cat) => {
+                    const isSelected = category === cat.id;
+                    return (
+                      <button
+                        type="button"
+                        key={cat.id}
+                        aria-pressed={isSelected}
+                        onClick={() => setCategory(cat.id)}
+                        className={`min-h-[44px] rounded-[8px] border px-3.5 text-xs font-medium transition-colors sm:min-h-[38px] ${
+                          isSelected
+                            ? 'border-accent bg-accent text-(--accent-fg)'
+                            : 'border-control bg-input text-sub hover:border-strong hover:text-main'
+                        }`}
+                      >
+                        {cat.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </fieldset>
+
+              {/* Tracking type */}
+              <div className="space-y-3 border-t border-subtle pt-4">
+                <fieldset className="space-y-2">
+                  <legend className="text-xs font-medium text-sub">Tracking type</legend>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      aria-pressed={type === 'boolean'}
+                      onClick={() => {
+                        setType('boolean');
+                        setTargetError(null);
+                      }}
+                      className={`min-h-[44px] rounded-[8px] border px-3 text-xs font-medium transition-colors ${
+                        type === 'boolean'
+                          ? 'border-accent bg-accent-soft text-main'
+                          : 'border-control bg-input text-sub hover:border-strong hover:text-main'
+                      }`}
+                    >
+                      Yes / No
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={type === 'number'}
+                      onClick={() => setType('number')}
+                      className={`min-h-[44px] rounded-[8px] border px-3 text-xs font-medium transition-colors ${
+                        type === 'number'
+                          ? 'border-accent bg-accent-soft text-main'
+                          : 'border-control bg-input text-sub hover:border-strong hover:text-main'
+                      }`}
+                    >
+                      Count
+                    </button>
+                  </div>
+                </fieldset>
+
+                {type === 'number' ? (
+                  <div className="grid grid-cols-1 gap-3 rounded-[8px] border border-subtle bg-main/60 p-3.5 sm:grid-cols-2">
+                    <div>
+                      <label
+                        htmlFor="habit-target-value"
+                        className="mb-1.5 block text-xs font-medium text-sub"
+                      >
+                        {nature === 'dont' ? 'Daily limit' : 'Target value'}
+                      </label>
+                      {(() => {
+                        const parsedTarget = Number(targetValue);
+                        const canDecrement = Number.isFinite(parsedTarget) && parsedTarget > 1;
+                        const stepTarget = (delta: number) => {
+                          const base = Number.isFinite(parsedTarget) ? parsedTarget : 1;
+                          const next = Math.max(1, Math.round((base + delta) * 1000) / 1000);
+                          setTargetValue(String(next));
+                          if (targetError) setTargetError(null);
+                        };
+                        return (
+                          <div className="flex items-stretch gap-1.5">
+                            <button
+                              type="button"
+                              disabled={!canDecrement}
+                              onClick={() => stepTarget(-1)}
+                              aria-label={`Decrease ${nature === 'dont' ? 'daily limit' : 'target value'} by 1`}
+                              className="flex min-h-[44px] w-11 shrink-0 items-center justify-center rounded-[8px] border border-control bg-input text-sub hover:border-strong hover:bg-subtle hover:text-main disabled:opacity-45 transition-colors touch-manipulation"
+                            >
+                              <Minus className="h-4 w-4" aria-hidden="true" />
+                            </button>
+                            <input
+                              id="habit-target-value"
+                              type="number"
+                              inputMode="decimal"
+                              min={1}
+                              step="any"
+                              required
+                              value={targetValue}
+                              aria-invalid={Boolean(targetError)}
+                              aria-describedby={targetError ? 'habit-target-error' : undefined}
+                              onChange={(e) => {
+                                setTargetValue(e.target.value);
+                                const n = Number(e.target.value);
+                                if (targetError && Number.isFinite(n) && n >= 1)
+                                  setTargetError(null);
+                              }}
+                              className="input-editorial min-w-0 flex-1 text-center font-mono tabular-nums"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => stepTarget(1)}
+                              aria-label={`Increase ${nature === 'dont' ? 'daily limit' : 'target value'} by 1`}
+                              className="flex min-h-[44px] w-11 shrink-0 items-center justify-center rounded-[8px] border border-control bg-input text-sub hover:border-strong hover:bg-subtle hover:text-main disabled:opacity-45 transition-colors touch-manipulation"
+                            >
+                              <Plus className="h-4 w-4" aria-hidden="true" />
+                            </button>
+                          </div>
+                        );
+                      })()}
+                      {targetError ? (
+                        <p
+                          id="habit-target-error"
+                          role="alert"
+                          className="mt-1.5 text-xs font-medium text-destructive"
+                        >
+                          {targetError}
+                        </p>
+                      ) : null}
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="habit-target-unit"
+                        className="mb-1.5 block text-xs font-medium text-sub"
+                      >
+                        Unit (optional)
+                      </label>
+                      <input
+                        id="habit-target-unit"
+                        type="text"
+                        value={targetUnit}
+                        onChange={(e) => setTargetUnit(e.target.value)}
+                        placeholder={nature === 'dont' ? 'cups, drinks' : 'pages, ml, reps'}
+                        className="input-editorial"
+                      />
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+
+              {/* Symbol (sm and wider viewports only, matching MinimalHabitItem icon visibility) */}
+              {isSmViewport ? (
+                <fieldset className="space-y-2 border-t border-subtle pt-4">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <legend className="text-xs font-medium text-sub">Symbol</legend>
+                    <span className="font-mono text-[11px] text-muted">{icon}</span>
+                  </div>
+                  <div className="grid grid-cols-10 gap-1.5 p-0.5">
+                    {Object.keys(AVAILABLE_ICONS).map((iconName) => {
+                      const IconComp = AVAILABLE_ICONS[iconName];
+                      const isSelected = icon === iconName;
+                      const selectedClasses =
+                        nature === 'dont'
+                          ? 'border-destructive bg-destructive-soft text-destructive'
+                          : 'border-accent bg-accent-soft text-accent';
+                      return (
+                        <button
+                          type="button"
+                          key={iconName}
+                          aria-label={iconName}
+                          aria-pressed={isSelected}
+                          title={iconName}
+                          onClick={() => setIcon(iconName)}
+                          className={`flex h-9 w-full min-h-[36px] min-w-[36px] items-center justify-center rounded-[8px] border transition-colors ${
+                            isSelected
+                              ? selectedClasses
+                              : 'border-control bg-input text-sub hover:border-strong hover:text-main'
+                          }`}
+                        >
+                          <IconComp className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </fieldset>
+              ) : null}
+            </div>
           ) : null}
         </div>
       </form>
