@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
+import React, { useState } from 'react';
 import {
   CheckSquare,
   Calendar,
@@ -12,15 +12,9 @@ import {
   Check,
 } from 'lucide-react';
 import { ModalShell } from './ui/ModalShell';
-import {
-  ALL_VIEW_TAB_IDS,
-  getNextViewTab,
-  getViewTabId,
-  getViewTabPanelId,
-  type ActiveTab,
-} from '../lib/utils/viewTabs';
+import { type ActiveTab } from '../lib/utils/viewTabs';
 
-export { getViewTabId, getViewTabPanelId, type ActiveTab };
+export { type ActiveTab };
 
 interface ViewTabsProps {
   activeTab: ActiveTab;
@@ -35,7 +29,6 @@ interface TabDef {
 
 export function ViewTabs({ activeTab, onTabChange }: ViewTabsProps) {
   const [isMoreOpen, setIsMoreOpen] = useState(false);
-  const tabRefs = useRef<Partial<Record<ActiveTab, HTMLButtonElement | null>>>({});
 
   const primaryTabs: TabDef[] = [
     { id: 'today', label: 'Today', icon: CheckSquare },
@@ -50,65 +43,42 @@ export function ViewTabs({ activeTab, onTabChange }: ViewTabsProps) {
   ];
 
   const allTabs = [...primaryTabs, ...secondaryTabs];
-  const isSecondaryActive = secondaryTabs.some((t) => t.id === activeTab);
-
-  const handleDesktopTabKeyDown = (
-    event: React.KeyboardEvent<HTMLButtonElement>,
-    currentTab: ActiveTab
-  ) => {
-    const nextTab = getNextViewTab(ALL_VIEW_TAB_IDS, currentTab, event.key);
-    if (!nextTab) return;
-    event.preventDefault();
-    tabRefs.current[nextTab]?.focus();
-    if (nextTab !== activeTab) {
-      onTabChange(nextTab);
-    }
-  };
+  const activeSecondaryTab = secondaryTabs.find((t) => t.id === activeTab);
+  const isSecondaryActive = Boolean(activeSecondaryTab);
 
   return (
     <>
-      {/* Desktop hairline tab bar */}
+      {/* Desktop hairline navigation bar */}
       <nav
         aria-label="Primary views"
         className="hidden md:block w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6 mb-6"
       >
-        <div
-          role="tablist"
-          aria-label="App views"
-          className="flex items-center gap-1 border-b border-main"
-        >
+        <ul className="flex items-center gap-1 border-b border-main list-none m-0 p-0">
           {allTabs.map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
             return (
-              <button
-                key={tab.id}
-                ref={(el) => {
-                  tabRefs.current[tab.id] = el;
-                }}
-                id={getViewTabId(tab.id)}
-                type="button"
-                role="tab"
-                tabIndex={isActive ? 0 : -1}
-                aria-selected={isActive}
-                aria-controls={getViewTabPanelId(tab.id)}
-                onClick={() => onTabChange(tab.id)}
-                onKeyDown={(event) => handleDesktopTabKeyDown(event, tab.id)}
-                className={`relative flex items-center gap-2 min-h-[44px] px-3.5 text-sm whitespace-nowrap select-none border-b-2 -mb-px transition-colors ${
-                  isActive
-                    ? 'border-accent text-main font-semibold'
-                    : 'border-transparent text-sub font-medium hover:text-main hover:border-border-strong'
-                }`}
-              >
-                <Icon
-                  className={`w-4 h-4 ${isActive ? 'text-accent' : 'text-muted'}`}
-                  aria-hidden={true}
-                />
-                <span>{tab.label}</span>
-              </button>
+              <li key={tab.id}>
+                <button
+                  type="button"
+                  aria-current={isActive ? 'page' : undefined}
+                  onClick={() => onTabChange(tab.id)}
+                  className={`relative flex items-center gap-2 min-h-[44px] px-3.5 text-sm whitespace-nowrap select-none border-b-2 -mb-px transition-colors ${
+                    isActive
+                      ? 'border-accent text-main font-semibold'
+                      : 'border-transparent text-sub font-medium hover:text-main hover:border-border-strong'
+                  }`}
+                >
+                  <Icon
+                    className={`w-4 h-4 ${isActive ? 'text-accent' : 'text-muted'}`}
+                    aria-hidden={true}
+                  />
+                  <span>{tab.label}</span>
+                </button>
+              </li>
             );
           })}
-        </div>
+        </ul>
       </nav>
 
       {/* Mobile bottom navigation bar */}
@@ -144,6 +114,7 @@ export function ViewTabs({ activeTab, onTabChange }: ViewTabsProps) {
 
           <button
             type="button"
+            aria-current={isSecondaryActive ? 'true' : undefined}
             aria-expanded={isMoreOpen}
             aria-haspopup="dialog"
             onClick={() => setIsMoreOpen(true)}
@@ -158,7 +129,12 @@ export function ViewTabs({ activeTab, onTabChange }: ViewTabsProps) {
               />
             )}
             <MoreHorizontal className="w-[18px] h-[18px]" aria-hidden={true} />
-            <span>More</span>
+            <span>
+              More
+              {activeSecondaryTab && (
+                <span className="sr-only">, {activeSecondaryTab.label} selected</span>
+              )}
+            </span>
           </button>
         </div>
       </nav>

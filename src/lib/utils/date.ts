@@ -23,7 +23,7 @@ export function isPlannerNoteExpired(
     const createdDate = /^\d{4}-\d{2}-\d{2}$/.test(createdAtIso)
       ? parseISO(createdAtIso)
       : new Date(createdAtIso);
-    if (!isNaN(createdDate.getTime())) {
+    if (!Number.isNaN(createdDate.getTime())) {
       if (addMonths(createdDate, PLANNER_RETENTION_MONTHS).getTime() <= now.getTime()) {
         return true;
       }
@@ -37,7 +37,7 @@ export function isPlannerNoteExpired(
     const noteDate = parseISO(dateStr);
     const todayStart = parseISO(format(now, 'yyyy-MM-dd'));
     if (
-      !isNaN(noteDate.getTime()) &&
+      !Number.isNaN(noteDate.getTime()) &&
       addMonths(noteDate, PLANNER_RETENTION_MONTHS).getTime() <= todayStart.getTime()
     ) {
       return true;
@@ -92,7 +92,7 @@ export function getHabitCreatedDateString(habit: Habit, fallbackStr?: string): s
   if (!habit.created_at) return fallbackStr || getTodayDateString();
   if (/^\d{4}-\d{2}-\d{2}$/.test(habit.created_at)) return habit.created_at;
   const parsed = new Date(habit.created_at);
-  if (isNaN(parsed.getTime())) return habit.created_at.split('T')[0];
+  if (Number.isNaN(parsed.getTime())) return habit.created_at.split('T')[0];
   return format(parsed, 'yyyy-MM-dd');
 }
 
