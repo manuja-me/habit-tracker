@@ -60,6 +60,19 @@ export interface HabitStats {
   todayValue: number;
 }
 
+export interface StatsCalendarDay {
+  date: string;
+  dayOfWeek: number;
+}
+
+export interface StatsCalendarWindow {
+  todayStr: string;
+  referenceDate: Date;
+  days: StatsCalendarDay[];
+  weeks: string[][];
+  currentWeekStartStr: string;
+}
+
 export interface HeatmapCalendarDay {
   date: string;
   dayOfWeek: number;
