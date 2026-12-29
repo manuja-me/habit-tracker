@@ -40,6 +40,7 @@ import {
   type ProjectEdit,
   type ProjectsServerActions,
 } from '../lib/utils/projectWriteQueue';
+import { isAuthError } from '../lib/auth/errors';
 import { ModalShell } from './ui/ModalShell';
 import { Select, type SelectItem } from './ui/Select';
 
@@ -56,15 +57,6 @@ const GROUP_KIND_OPTIONS: SelectItem[] = [
 const DEFAULT_GROUP_COLOR = COLOR_PALETTES[0]?.hex || '#FE8019';
 
 const SessionExpiredContext = createContext<(() => void) | undefined>(undefined);
-
-function isAuthError(err?: string | null): boolean {
-  if (!err) return false;
-  return (
-    err.includes('Unauthorized') ||
-    err.includes('Valid session required') ||
-    err.includes('signed-in account changed')
-  );
-}
 
 function getSwatchCheckColor(hex: string): string {
   const clean = hex.replace('#', '');
