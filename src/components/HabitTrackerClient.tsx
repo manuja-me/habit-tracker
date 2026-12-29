@@ -5,7 +5,10 @@ import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { Award, X } from 'lucide-react';
 import {
-  useHabitStore,
+  useHabitStoreSelector,
+  useHabitStoreActions,
+  shallowEqual,
+  loadHistoricalLogs,
   broadcastSignOut,
   clearLocalUserData,
   createHabitStoreSnapshot,
@@ -17,7 +20,7 @@ import {
 } from '../lib/store';
 import { Habit, HabitLogStatus } from '../lib/types';
 import {
-  calculateHabitStats,
+  createHabitStatsCache,
   isDaySkipped,
   isDaySuccessful,
   isWeeklyHabitSatisfiedForWeek,
@@ -174,14 +177,32 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
   const [isVaultReady, setIsVaultReady] = useState<boolean>(true);
 
   const {
-    habits,
+    activeHabits: habits,
     logs,
     pausePeriods,
+    habitLogVersions,
     currentUser,
     lastAccountActiveAt,
     isInitialSyncDone,
     isHistoryLoaded,
     syncError,
+  } = useHabitStoreSelector(
+    (state) => ({
+      activeHabits: state.activeHabits,
+      logs: state.logs,
+      pausePeriods: state.pausePeriods,
+      habitLogVersions: state.habitLogVersions,
+      currentUser: state.currentUser,
+      lastAccountActiveAt: state.lastAccountActiveAt,
+      isInitialSyncDone: state.isInitialSyncDone,
+      isHistoryLoaded: state.isHistoryLoaded,
+      syncError: state.syncError,
+    }),
+    shallowEqual,
+    initialSnapshot
+  );
+
+  const {
     toggleHabit,
     saveHabitLogsBatch,
     addHabit,
@@ -190,8 +211,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     deleteHabit,
     reorderHabits,
     resumeEarly,
-    loadHistoricalLogs,
-  } = useHabitStore(initialSnapshot);
+  } = useHabitStoreActions();
 
   const [selectedDate, setSelectedDate] = useState<string>(initialData.initialDate);
   const [activeTab, setActiveTab] = useState<ActiveTab>(initialData.initialTab);
@@ -353,7 +373,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
       void loadHistoricalLogs();
     }, 1500);
     return () => window.clearTimeout(timer);
-  }, [isUnlocked, isInitialSyncDone, isHistoryLoaded, habits, loadHistoricalLogs]);
+  }, [isUnlocked, isInitialSyncDone, isHistoryLoaded, habits]);
 
   const handleSessionExpired = useCallback(() => {
     clearLocalUserData();
@@ -420,13 +440,18 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     return habits.filter((h) => isHabitDueOnDate(h, selectedDate));
   }, [habits, selectedDate]);
 
+  const todayStr = getTodayDateString();
+  const [statsCache] = useState(() => createHabitStatsCache());
   const statsMap = useMemo(() => {
-    const map: Record<string, ReturnType<typeof calculateHabitStats>> = {};
-    habits.forEach((h) => {
-      map[h.id] = calculateHabitStats(h, logs, undefined, pausePeriods);
-    });
-    return map;
-  }, [habits, logs, pausePeriods]);
+    return statsCache.getStatsMap(
+      habits,
+      logs,
+      habitLogVersions,
+      todayStr,
+      undefined,
+      pausePeriods
+    );
+  }, [statsCache, habits, logs, habitLogVersions, todayStr, pausePeriods]);
 
   const { completedCount, totalCount } = useMemo(() => {
     const activeDue = dueHabits.filter(
@@ -805,6 +830,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
           habits={habits}
           logs={logs}
           profile={gamificationProfile}
+          statsMap={statsMap}
         />
       )}
 

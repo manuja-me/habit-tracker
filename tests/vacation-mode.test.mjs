@@ -184,7 +184,13 @@ test('build habit streaks freeze across pause periods and allow voluntary check-
   );
 
   // Streak bridges across 3-day vacation (Mar 8, 9, 10 + Mar 14 = 4 days)
-  const stats = calculateHabitStats(habit, logs, new Date('2026-03-14T12:00:00'), pausePeriods);
+  const stats = calculateHabitStats(
+    habit,
+    logs,
+    new Date('2026-03-14T12:00:00'),
+    undefined,
+    pausePeriods
+  );
   assert.equal(stats.currentStreak, 4);
   assert.equal(stats.longestStreak, 4);
   assert.equal(stats.totalCompletions, 4);
@@ -206,6 +212,7 @@ test('build habit streaks freeze across pause periods and allow voluntary check-
     habit,
     logsWithVoluntary,
     new Date('2026-03-14T12:00:00'),
+    undefined,
     pausePeriods
   );
   assert.equal(statsVoluntary.currentStreak, 5);
@@ -236,6 +243,7 @@ test('quit habit streaks neither artificially increment nor slip during pause pe
     quitHabit,
     logs,
     new Date('2026-03-12T12:00:00'),
+    undefined,
     pausePeriods
   );
   assert.equal(duringPauseStats.currentStreak, 3);
@@ -245,6 +253,7 @@ test('quit habit streaks neither artificially increment nor slip during pause pe
     quitHabit,
     logs,
     new Date('2026-03-14T12:00:00'),
+    undefined,
     pausePeriods
   );
   assert.equal(afterPauseStats.currentStreak, 4);
@@ -286,6 +295,7 @@ test('weekly quota habits preserve weekly streaks across paused weeks', () => {
     weeklyHabit,
     logs,
     new Date('2026-03-22T12:00:00'),
+    undefined,
     pausePeriods
   );
   assert.equal(stats.currentStreak, 2);

@@ -43,6 +43,8 @@ export default async function HabitTrackerPage({
         pausePeriods: data.pausePeriods,
         lastActiveAt: data.lastActiveAt,
         isConfigured: data.isConfigured,
+        syncedAt: data.syncedAt,
+        windowStartDate: data.windowStartDate,
         initialTab,
         initialDate: data.initialDate,
       }}

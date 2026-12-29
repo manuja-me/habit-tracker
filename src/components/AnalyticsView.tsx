@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { format, getDay, subDays } from 'date-fns';
 import { Award, Check, Flame, Lock } from 'lucide-react';
-import { useHabitStore } from '../lib/store';
+import { loadHistoricalLogs } from '../lib/store';
 import { Habit, HabitLog, HabitStats, PausePeriod } from '../lib/types';
 import { getTodayDateString, isHabitDueOnDate, isWeeklyQuotaHabit } from '../lib/utils/date';
 import {
@@ -61,12 +61,11 @@ export function AnalyticsView({
   statsMap,
   pausePeriods,
 }: AnalyticsViewProps) {
-  const { loadHistoricalLogs } = useHabitStore();
   const [milestoneFilter, setMilestoneFilter] = useState<'all' | AchievementCategory>('all');
 
   useEffect(() => {
     void loadHistoricalLogs();
-  }, [loadHistoricalLogs]);
+  }, []);
 
   const todayStr = getTodayDateString();
   const profile = useMemo(
@@ -82,7 +81,8 @@ export function AnalyticsView({
         .map((habit) => ({
           habit,
           stats: pausePeriods?.length
-            ? (statsMap?.[habit.id] ?? calculateHabitStats(habit, logs, undefined, pausePeriods))
+            ? (statsMap?.[habit.id] ??
+              calculateHabitStats(habit, logs, undefined, undefined, pausePeriods))
             : (statsMap?.[habit.id] ?? calculateHabitStats(habit, logs)),
         }))
         .sort((a, b) => b.stats.completionRate30Days - a.stats.completionRate30Days),
