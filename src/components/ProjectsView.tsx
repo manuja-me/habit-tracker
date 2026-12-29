@@ -638,7 +638,7 @@ function ProjectSettingsModal({
               onClose();
               onRequestDelete();
             }}
-            className="inline-flex min-h-[44px] sm:min-h-[40px] items-center justify-center gap-1.5 rounded-[8px] border border-main px-3.5 py-2 text-sm font-medium text-destructive hover:bg-destructive-soft transition-colors"
+            className="inline-flex min-h-[44px] sm:min-h-[40px] items-center justify-center gap-1.5 rounded-[8px] border border-control px-3.5 py-2 text-sm font-medium text-destructive hover:border-strong hover:bg-destructive-soft transition-colors"
           >
             <Trash2 className="h-4 w-4" aria-hidden="true" />
             Delete project

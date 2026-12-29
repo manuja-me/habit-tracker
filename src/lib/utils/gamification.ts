@@ -1,7 +1,7 @@
-import { subDays, format, parseISO, differenceInCalendarDays } from 'date-fns';
+import { subDays, parseISO, differenceInCalendarDays } from 'date-fns';
 import type { Habit, HabitLog, HabitStats } from '../types';
-import { getTodayDateString, getHabitCreatedDateString, isHabitDueOnDate } from './date';
-import { isDaySuccessful, calculateHabitStats } from './streaks';
+import { getTodayDateString, getHabitCreatedDateString } from './date';
+import { calculateHabitStats } from './streaks';
 
 /* ==========================================================================
    1. PRESTIGE TIERS & LEVEL FORMULA
@@ -592,64 +592,179 @@ export interface GamificationProfile {
   };
 }
 
+interface ActiveHabitSweepMeta {
+  createdStr: string;
+  weekdayMask: number;
+  isDont: boolean;
+  isNumber: boolean;
+  targetValue: number;
+  baseXp: number;
+}
+
+const ALL_WEEKDAYS_MASK = 0b1111111;
+const WEEKDAYS_MASK = (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5);
+const WEEKENDS_MASK = (1 << 0) | (1 << 6);
+
+const TWO_DIGIT: readonly string[] = Array.from({ length: 100 }, (_, n) =>
+  n < 10 ? `0${n}` : `${n}`
+);
+
+function formatCalendarDate(year: number, month: number, day: number): string {
+  const yearStr = year >= 1000 ? `${year}` : String(year).padStart(4, '0');
+  return `${yearStr}-${TWO_DIGIT[month]}-${TWO_DIGIT[day]}`;
+}
+
+function getDaysInMonth(year: number, month: number): number {
+  switch (month) {
+    case 4:
+    case 6:
+    case 9:
+    case 11:
+      return 30;
+    case 2:
+      return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0 ? 29 : 28;
+    default:
+      return 31;
+  }
+}
+
+function buildWeekdayMask(habit: Habit): number {
+  switch (habit.frequency) {
+    case 'daily':
+    case 'weekly':
+      return ALL_WEEKDAYS_MASK;
+    case 'weekdays':
+      return WEEKDAYS_MASK;
+    case 'weekends':
+      return WEEKENDS_MASK;
+    case 'custom': {
+      const customDays = habit.custom_days;
+      if (!customDays || customDays.length === 0) return ALL_WEEKDAYS_MASK;
+      let mask = 0;
+      for (let i = 0; i < customDays.length; i++) {
+        const d = customDays[i];
+        if (Number.isInteger(d) && d >= 0 && d <= 6) {
+          mask |= 1 << d;
+        }
+      }
+      return mask;
+    }
+    default:
+      return ALL_WEEKDAYS_MASK;
+  }
+}
+
 export function calculateGamificationProfile(
   habits: Habit[],
   logs: Record<string, HabitLog>,
   referenceDateStr: string = getTodayDateString(),
   precomputedStats?: Record<string, HabitStats>
 ): GamificationProfile {
-  const activeHabits = habits.filter((h) => !h.archived);
-
-  // 1. Calculate habit stats & baseline metrics
-  const statsList = habits.map((h) => ({
-    habit: h,
-    stats: precomputedStats?.[h.id] || calculateHabitStats(h, logs),
-  }));
-
-  const activeStatsList = statsList.filter((s) => !s.habit.archived);
-  const bestStreak = Math.max(0, ...statsList.map((s) => s.stats.longestStreak));
-  const activeStreak = Math.max(0, ...activeStatsList.map((s) => s.stats.currentStreak));
-  const totalCompletions = Object.values(logs).filter((l) => l.completed).length;
-
-  const avg30DayRate =
-    activeStatsList.length > 0
-      ? Math.round(
-          activeStatsList.reduce((acc, s) => acc + s.stats.completionRate30Days, 0) /
-            activeStatsList.length
-        )
-      : 0;
-
-  // Best clean streak on quit/addiction habits
-  const dontStats = statsList.filter((s) => s.habit.nature === 'dont');
-  const bestCleanStreak = Math.max(0, ...dontStats.map((s) => s.stats.longestStreak));
-
-  // Distinct categories among active habits
-  const categoriesSet = new Set<string>();
-  activeHabits.forEach((h) => categoriesSet.add(h.category));
-  const distinctCategories = categoriesSet.size;
-
-  // 2. Chronological Forward Sweep for Banked Monotonic XP & Comeback detection
-  // Sweep through today so user account level, XP, and lifetime stats remain stable and monotonic
   const todayStr = getTodayDateString();
   const sweepEndStr = referenceDateStr > todayStr ? referenceDateStr : todayStr;
-  const createdMap = new Map<string, string>();
+  const sweepEndDate = parseISO(sweepEndStr);
+  const isSweepEndValid = !isNaN(sweepEndDate.getTime());
 
+  // 1. Calculate habit stats, baseline metrics, and precomputed sweep metadata in one pass
+  let bestStreak = 0;
+  let activeStreak = 0;
+  let bestCleanStreak = 0;
+  let activeRateSum = 0;
+  let activeHabitCount = 0;
   let earliestDateStr = todayStr;
-  habits.forEach((h) => {
-    const d = getHabitCreatedDateString(h, todayStr);
-    createdMap.set(h.id, d);
-    if (d < earliestDateStr) earliestDateStr = d;
-  });
-  Object.values(logs).forEach((l) => {
-    if (l.date && l.date < earliestDateStr) earliestDateStr = l.date;
-  });
 
+  const categoriesSet = new Set<string>();
+  const activeHabitMeta: ActiveHabitSweepMeta[] = [];
+  const activeHabitIndexById = new Map<string, number>();
+
+  for (let i = 0; i < habits.length; i++) {
+    const h = habits[i];
+    const stats = precomputedStats?.[h.id] || calculateHabitStats(h, logs);
+
+    if (stats.longestStreak > bestStreak) bestStreak = stats.longestStreak;
+    if (h.nature === 'dont' && stats.longestStreak > bestCleanStreak) {
+      bestCleanStreak = stats.longestStreak;
+    }
+
+    const createdStr = getHabitCreatedDateString(h, todayStr);
+    if (createdStr < earliestDateStr) earliestDateStr = createdStr;
+
+    if (!h.archived) {
+      if (stats.currentStreak > activeStreak) activeStreak = stats.currentStreak;
+      activeRateSum += stats.completionRate30Days;
+      categoriesSet.add(h.category);
+
+      const isDont = h.nature === 'dont';
+      const isNumber = h.type === 'number';
+      activeHabitIndexById.set(h.id, activeHabitCount);
+      activeHabitMeta.push({
+        createdStr,
+        weekdayMask: buildWeekdayMask(h),
+        isDont,
+        isNumber,
+        targetValue: h.target_value ?? 0,
+        baseXp: isDont ? 20 : isNumber ? 25 : 15,
+      });
+      activeHabitCount++;
+    }
+  }
+
+  const avg30DayRate = activeHabitCount > 0 ? Math.round(activeRateSum / activeHabitCount) : 0;
+  const distinctCategories = categoriesSet.size;
+
+  // 2. Single-pass log scan: count totalCompletions, find earliestDateStr, and bucket logs within the 730-day window
+  let minSweepStartStr = '';
+  if (isSweepEndValid) {
+    const minSweepStartDate = subDays(sweepEndDate, 730);
+    minSweepStartStr = formatCalendarDate(
+      minSweepStartDate.getFullYear(),
+      minSweepStartDate.getMonth() + 1,
+      minSweepStartDate.getDate()
+    );
+  }
+
+  let totalCompletions = 0;
+  const logsByDate = new Map<string, Array<HabitLog | undefined>>();
+  const shouldIndexLogs = isSweepEndValid && activeHabitCount > 0;
+  let lastBucketDate = '';
+  let lastBucket: Array<HabitLog | undefined> | undefined;
+
+  for (const key in logs) {
+    if (!Object.prototype.hasOwnProperty.call(logs, key)) continue;
+    const l = logs[key];
+    if (!l) continue;
+
+    if (l.completed) totalCompletions++;
+
+    const d = l.date;
+    if (d) {
+      if (d < earliestDateStr) earliestDateStr = d;
+
+      if (shouldIndexLogs && d >= minSweepStartStr && d <= sweepEndStr) {
+        const habitIdx = activeHabitIndexById.get(l.habit_id);
+        if (habitIdx !== undefined) {
+          if (d !== lastBucketDate) {
+            lastBucketDate = d;
+            lastBucket = logsByDate.get(d);
+            if (!lastBucket) {
+              lastBucket = new Array<HabitLog | undefined>(activeHabitCount);
+              logsByDate.set(d, lastBucket);
+            }
+          }
+          lastBucket![habitIdx] = l;
+        }
+      }
+    }
+  }
+
+  // 3. Chronological Forward Sweep for Banked Monotonic XP & Comeback detection
+  // Sweep through today so user account level, XP, and lifetime stats remain stable and monotonic
   // Calculate day difference capped at 730 days (2 years) for performance
   let daysToSweep = 0;
   try {
     daysToSweep = Math.min(
       730,
-      Math.max(0, differenceInCalendarDays(parseISO(sweepEndStr), parseISO(earliestDateStr)))
+      Math.max(0, differenceInCalendarDays(sweepEndDate, parseISO(earliestDateStr)))
     );
   } catch {
     daysToSweep = 30;
@@ -661,84 +776,115 @@ export function calculateGamificationProfile(
   let missedCount = 0;
   let wasPreviousDayMissed = false;
 
-  const sweepEndDate = parseISO(sweepEndStr);
+  if (activeHabitCount > 0 && isSweepEndValid && daysToSweep >= 0) {
+    const sweepStartDate = subDays(sweepEndDate, daysToSweep);
+    let year = sweepStartDate.getFullYear();
+    let month = sweepStartDate.getMonth() + 1;
+    let day = sweepStartDate.getDate();
+    let dayOfWeek = sweepStartDate.getDay();
+    let daysInCurrentMonth = getDaysInMonth(year, month);
 
-  for (let i = daysToSweep; i >= 0; i--) {
-    const currentDay = subDays(sweepEndDate, i);
-    const dStr = format(currentDay, 'yyyy-MM-dd');
-    const dayOfWeek = currentDay.getDay();
-    const isToday = dStr === todayStr;
+    for (let step = 0; step <= daysToSweep; step++) {
+      const dStr = formatCalendarDate(year, month, day);
+      const dayBit = 1 << dayOfWeek;
+      const isToday = dStr === todayStr;
+      const isFutureDay = dStr > todayStr;
+      const dayLogs = logsByDate.get(dStr);
 
-    const dueToday = habits.filter((h) =>
-      isHabitDueOnDate(h, dStr, createdMap.get(h.id), dayOfWeek)
-    );
-    if (dueToday.length === 0) continue;
+      // Active combo multiplier for this day based on active streak: starts at 1.0x, +0.1x per 7 days, max 2.0x
+      const dayMultiplier = Math.min(2.0, 1.0 + Math.floor(runningDailyStreak / 7) * 0.1);
 
-    let dayCompletedCount = 0;
-    let dayXp = 0;
+      let dueCount = 0;
+      let dayCompletedCount = 0;
+      let dayXp = 0;
 
-    // Active combo multiplier for this day based on active streak: starts at 1.0x, +0.1x per 7 days, max 2.0x
-    const dayMultiplier = Math.min(2.0, 1.0 + Math.floor(runningDailyStreak / 7) * 0.1);
-
-    dueToday.forEach((h) => {
-      const isSuccess = isDaySuccessful(h, dStr, logs, todayStr, createdMap.get(h.id));
-      if (isSuccess) {
-        dayCompletedCount++;
-        if (h.nature === 'dont') {
-          dayXp += 20 * dayMultiplier;
-        } else if (h.type === 'number') {
-          dayXp += 25 * dayMultiplier;
-        } else {
-          dayXp += 15 * dayMultiplier;
+      for (let hIdx = 0; hIdx < activeHabitCount; hIdx++) {
+        const meta = activeHabitMeta[hIdx];
+        if ((meta.weekdayMask & dayBit) === 0 || dStr < meta.createdStr) {
+          continue;
         }
-      } else if (h.type === 'number' && h.nature !== 'dont') {
-        // Proportional incremental steps for DO number habits
-        const log = logs[`${h.id}_${dStr}`];
-        if (log && log.value > 0 && h.target_value > 0) {
-          const ratio = Math.min(0.99, Math.max(0, log.value / h.target_value));
-          dayXp += Math.round(25 * ratio * dayMultiplier);
+        dueCount++;
+
+        const log = dayLogs !== undefined ? dayLogs[hIdx] : undefined;
+        let isSuccess = false;
+        if (!isFutureDay && log?.status !== 'skipped') {
+          if (meta.isDont) {
+            if (meta.isNumber) {
+              const val = log?.value ?? 0;
+              isSuccess = val <= meta.targetValue && (log === undefined || log.completed !== false);
+            } else {
+              isSuccess = log === undefined ? true : Boolean(log.completed);
+            }
+          } else {
+            isSuccess = Boolean(log?.completed);
+          }
+        }
+
+        if (isSuccess) {
+          dayCompletedCount++;
+          dayXp += meta.baseXp * dayMultiplier;
+        } else if (meta.isNumber && !meta.isDont) {
+          // Proportional incremental steps for DO number habits
+          if (log && log.value > 0 && meta.targetValue > 0) {
+            const ratio = Math.min(0.99, Math.max(0, log.value / meta.targetValue));
+            dayXp += Math.round(25 * ratio * dayMultiplier);
+          }
         }
       }
-    });
 
-    const isAllDueCompleted = dayCompletedCount === dueToday.length && dueToday.length > 0;
-    if (isAllDueCompleted) {
-      dayXp += 50 * dayMultiplier; // Perfect Day bonus
-    }
+      if (dueCount > 0) {
+        if (dayCompletedCount === dueCount) {
+          dayXp += 50 * dayMultiplier; // Perfect Day bonus
+        }
 
-    accumulatedXp += Math.round(dayXp);
+        accumulatedXp += Math.round(dayXp);
 
-    // Track daily streak & resilience
-    if (dayCompletedCount > 0) {
-      if (wasPreviousDayMissed) {
-        comebackCount++;
-        wasPreviousDayMissed = false;
+        // Track daily streak & resilience
+        if (dayCompletedCount > 0) {
+          if (wasPreviousDayMissed) {
+            comebackCount++;
+            wasPreviousDayMissed = false;
+          }
+          runningDailyStreak++;
+        } else if (!isToday) {
+          // Past day with 0 completions is a missed day
+          missedCount++;
+          wasPreviousDayMissed = true;
+          runningDailyStreak = 0;
+        }
       }
-      runningDailyStreak++;
-    } else if (!isToday) {
-      // Past day with 0 completions is a missed day
-      missedCount++;
-      wasPreviousDayMissed = true;
-      runningDailyStreak = 0;
+
+      // Advance calendar date by 1 day
+      day++;
+      if (day > daysInCurrentMonth) {
+        day = 1;
+        month++;
+        if (month > 12) {
+          month = 1;
+          year++;
+        }
+        daysInCurrentMonth = getDaysInMonth(year, month);
+      }
+      dayOfWeek = dayOfWeek === 6 ? 0 : dayOfWeek + 1;
     }
   }
 
   const effectiveActiveStreak = Math.max(activeStreak, runningDailyStreak);
 
-  // 3. Calculate Level & Prestige Tier
+  // 4. Calculate Level & Prestige Tier
   const levelInfo = calculateLevelFromXp(accumulatedXp);
 
-  // 4. Calculate Discipline Rating
+  // 5. Calculate Discipline Rating
   const discipline = calculateDisciplineRating({
     avg30DayRate,
     activeStreak: effectiveActiveStreak,
     comebackCount,
     missedCount,
     distinctCategories,
-    totalHabits: activeHabits.length,
+    totalHabits: activeHabitCount,
   });
 
-  // 5. Calculate 24-Achievement Codex
+  // 6. Calculate 24-Achievement Codex
   const achievements = calculateAchievements({
     bestStreak,
     totalCompletions,
