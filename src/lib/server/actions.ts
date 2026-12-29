@@ -56,6 +56,7 @@ import {
   type LogPage,
   type LogsSyncMode,
 } from './log-sync';
+import { runWithConcurrency } from './concurrency';
 
 interface DbProjectRecord {
   id: string;
@@ -105,6 +106,8 @@ const VALID_HABIT_FREQUENCIES = new Set<HabitFrequency>([
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
 const ICON_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+const OWNERSHIP_OR_FK_ERROR_CODES = new Set(['42501', '23503']);
 
 const PERMANENT_PG_ERROR_CODES = new Set([
   '42501', // insufficient_privilege / RLS violation
@@ -192,6 +195,26 @@ function getErrorMessage(err: unknown, defaultMessage = 'An unexpected error occ
   return defaultMessage;
 }
 
+function getPostgresErrorCode(err: unknown): string | null {
+  if (typeof err === 'object' && err !== null && 'code' in err) {
+    const code = (err as { code?: unknown }).code;
+    return typeof code === 'string' ? code : null;
+  }
+  return null;
+}
+
+function getWriteErrorMessage(
+  err: unknown,
+  defaultMessage: string,
+  referenceNotFoundMessage?: string
+): string {
+  const code = getPostgresErrorCode(err);
+  if (referenceNotFoundMessage && code !== null && OWNERSHIP_OR_FK_ERROR_CODES.has(code)) {
+    return referenceNotFoundMessage;
+  }
+  return getErrorMessage(err, defaultMessage);
+}
+
 async function requireExpectedAccount(expectedUserId?: string) {
   const auth = await requireAuth();
   if (expectedUserId !== undefined && auth.user.id !== expectedUserId) {
@@ -243,24 +266,11 @@ async function upsertOwnedRecord(
   table: OwnedTable,
   id: string,
   userId: string,
-  payload: Record<string, unknown>,
-  existingRecord?: { id: string } | null
+  payload: Record<string, unknown>
 ): Promise<void> {
-  let existing = existingRecord;
-  if (existing === undefined) {
-    const { data, error: lookupError } = await supabase
-      .from(table)
-      .select('id')
-      .eq('id', id)
-      .eq('user_id', userId)
-      .maybeSingle();
-    if (lookupError) throw lookupError;
-    existing = data;
-  }
-
-  const { error } = existing
-    ? await supabase.from(table).update(payload).eq('id', id).eq('user_id', userId)
-    : await supabase.from(table).insert(payload);
+  const { error } = await supabase
+    .from(table)
+    .upsert({ ...payload, id, user_id: userId }, { onConflict: 'id' });
   if (error) throw error;
 }
 
@@ -304,7 +314,9 @@ export async function getHabitsAndLogsAction(
     const isDelta = validSinceIso !== null;
     const plannerCutoffDateStr = getPlannerCutoffDateString(now);
 
-    void purgeExpiredDayNotes(supabase, user.id, now).catch(() => {});
+    if (!isDelta) {
+      void purgeExpiredDayNotes(supabase, user.id, now).catch(() => {});
+    }
 
     const [habitsRes, logsRes, notesRes, profileRes] = await Promise.all([
       supabase
@@ -591,15 +603,17 @@ export async function saveHabitAction(
   errorKind?: ActionErrorKind;
   retryable?: boolean;
 }> {
+  let replacementId: string | null = null;
   try {
     const { supabase, user } = await requireExpectedAccount(expectedUserId);
-    const { error: validationErr, replacementId } = validateHabitFields(habit, {
+    const validation = validateHabitFields(habit, {
       validateWeeklyTarget: true,
       replacementMode: 'quit-only',
     });
-    if (validationErr) {
-      return permanentActionError(validationErr);
+    if (validation.error) {
+      return permanentActionError(validation.error);
     }
+    replacementId = validation.replacementId;
 
     const cleanTitle = habit.title.trim().slice(0, 200);
     const cleanDescription = habit.description ? habit.description.slice(0, 5000) : '';
@@ -608,23 +622,6 @@ export async function saveHabitAction(
     const cleanTargetValue = habit.target_value ?? 1;
     const cleanCustomDays = habit.custom_days ? [...new Set(habit.custom_days)] : [];
     const cleanOrder = habit.order === undefined ? 0 : Math.trunc(habit.order);
-
-    const [existingHabitRes, repHabitRes] = await Promise.all([
-      supabase.from('habits').select('id').eq('id', habit.id).eq('user_id', user.id).maybeSingle(),
-      replacementId
-        ? supabase
-            .from('habits')
-            .select('id')
-            .eq('id', replacementId)
-            .eq('user_id', user.id)
-            .maybeSingle()
-        : Promise.resolve({ data: null, error: null }),
-    ]);
-    if (existingHabitRes.error) throw existingHabitRes.error;
-    if (repHabitRes.error) throw repHabitRes.error;
-    if (replacementId && !repHabitRes.data) {
-      return permanentActionError('Replacement habit not found.');
-    }
 
     const storedDesc = serializeHabitDescription({
       ...habit,
@@ -653,11 +650,20 @@ export async function saveHabitAction(
       updated_at: new Date().toISOString(),
     };
 
-    const existingHabit = existingHabitRes.data;
-    await upsertOwnedRecord(supabase, 'habits', habit.id, user.id, habitPayload, existingHabit);
+    await upsertOwnedRecord(supabase, 'habits', habit.id, user.id, habitPayload);
     return { success: true };
   } catch (err: unknown) {
-    return caughtActionError(err, 'Failed to save habit');
+    const errorKind = classifyServerActionError(err);
+    return {
+      success: false,
+      error: getWriteErrorMessage(
+        err,
+        'Failed to save habit',
+        replacementId ? 'Replacement habit not found.' : undefined
+      ),
+      errorKind,
+      retryable: errorKind === 'retryable',
+    };
   }
 }
 
@@ -695,17 +701,6 @@ export async function saveHabitLogAction(
       return permanentActionError(validation.error);
     }
 
-    const { data: parentHabit, error: parentError } = await supabase
-      .from('habits')
-      .select('id')
-      .eq('id', log.habit_id)
-      .eq('user_id', user.id)
-      .maybeSingle();
-    if (parentError) throw parentError;
-    if (!parentHabit) {
-      return permanentActionError('Habit not found.');
-    }
-
     const { error } = await supabase
       .from('habit_logs')
       .upsert(buildHabitLogUpsertRow(log, user.id), { onConflict: 'habit_id,date' });
@@ -713,7 +708,13 @@ export async function saveHabitLogAction(
     if (error) throw error;
     return { success: true };
   } catch (err: unknown) {
-    return caughtActionError(err, 'Failed to save habit log');
+    const errorKind = classifyServerActionError(err);
+    return {
+      success: false,
+      error: getWriteErrorMessage(err, 'Failed to save habit log', 'Habit not found.'),
+      errorKind,
+      retryable: errorKind === 'retryable',
+    };
   }
 }
 
@@ -745,19 +746,6 @@ export async function saveHabitLogsBatchAction(
     }
 
     const dedupedLogs = [...dedupedByKey.values()];
-    const uniqueHabitIds = [...new Set(dedupedLogs.map((log) => log.habit_id))];
-    const { data: ownedHabits, error: parentError } = await supabase
-      .from('habits')
-      .select('id')
-      .in('id', uniqueHabitIds)
-      .eq('user_id', user.id);
-    if (parentError) throw parentError;
-
-    const ownedHabitIds = new Set((ownedHabits ?? []).map((h: { id: string }) => h.id));
-    if (uniqueHabitIds.some((id) => !ownedHabitIds.has(id))) {
-      return permanentActionError('Habit not found.');
-    }
-
     const nowIso = new Date().toISOString();
     const rows = dedupedLogs.map((log) => buildHabitLogUpsertRow(log, user.id, nowIso));
 
@@ -767,7 +755,13 @@ export async function saveHabitLogsBatchAction(
     if (error) throw error;
     return { success: true };
   } catch (err: unknown) {
-    return caughtActionError(err, 'Failed to save habit logs');
+    const errorKind = classifyServerActionError(err);
+    return {
+      success: false,
+      error: getWriteErrorMessage(err, 'Failed to save habit logs', 'Habit not found.'),
+      errorKind,
+      retryable: errorKind === 'retryable',
+    };
   }
 }
 
@@ -922,13 +916,14 @@ export async function saveProjectAction(
   project: Project,
   expectedUserId?: string
 ): Promise<{ success: boolean; error?: string }> {
+  let groupId: string | null = null;
   try {
     const { supabase, user } = await requireExpectedAccount(expectedUserId);
 
     const title = String(project?.title ?? '')
       .trim()
       .slice(0, 200);
-    const groupId = project?.group_id ?? null;
+    groupId = project?.group_id ?? null;
     if (!isValidUuid(project?.id)) return { success: false, error: 'Invalid project id.' };
     if (!title) return { success: false, error: 'Project title is required.' };
     if (project.status !== 'active' && project.status !== 'planned') {
@@ -948,28 +943,6 @@ export async function saveProjectAction(
       done: Boolean(t?.done),
     }));
 
-    const [groupRes, existingRes] = await Promise.all([
-      groupId !== null
-        ? supabase
-            .from('project_groups')
-            .select('id')
-            .eq('id', groupId)
-            .eq('user_id', user.id)
-            .maybeSingle()
-        : Promise.resolve({ data: null, error: null }),
-      supabase
-        .from('projects')
-        .select('id')
-        .eq('id', project.id)
-        .eq('user_id', user.id)
-        .maybeSingle(),
-    ]);
-    if (groupRes.error) throw groupRes.error;
-    if (groupId !== null && !groupRes.data) {
-      return { success: false, error: 'Organization / person not found.' };
-    }
-    if (existingRes.error) throw existingRes.error;
-
     const projectPayload = {
       id: project.id,
       user_id: user.id,
@@ -981,11 +954,17 @@ export async function saveProjectAction(
       sort_order: Number.isFinite(project.order) ? Math.trunc(project.order) : 0,
     };
 
-    const existing = existingRes.data;
-    await upsertOwnedRecord(supabase, 'projects', project.id, user.id, projectPayload, existing);
+    await upsertOwnedRecord(supabase, 'projects', project.id, user.id, projectPayload);
     return { success: true };
   } catch (err: unknown) {
-    return { success: false, error: getErrorMessage(err, 'Failed to save project') };
+    return {
+      success: false,
+      error: getWriteErrorMessage(
+        err,
+        'Failed to save project',
+        groupId !== null ? 'Organization / person not found.' : undefined
+      ),
+    };
   }
 }
 
@@ -1161,6 +1140,8 @@ function buildImportHabitUpdatePayload(
   };
 }
 
+const IMPORT_CONCURRENCY = 8;
+
 export async function bulkImportDataAction(
   payload: BulkImportPayload,
   expectedUserId?: string
@@ -1239,70 +1220,160 @@ export async function bulkImportDataAction(
 
     const nowIso = new Date().toISOString();
     const toInsert = passOneHabits.filter((h) => !existingIdSet.has(h.id));
-    const toUpdate = passOneHabits.filter((h) => existingIdSet.has(h.id));
+    const toUpdateMap = new Map<string, (typeof passOneHabits)[number]>();
+    for (const h of passOneHabits) {
+      if (existingIdSet.has(h.id)) {
+        toUpdateMap.set(h.id, h);
+      }
+    }
+    const toUpdate = [...toUpdateMap.values()];
 
     let habitsCreated = 0;
     let habitsUpdated = 0;
 
-    // Pass 1a: Batch insert new habits with replacement_habit_id = null
+    // Pass 1a & 1b: Run new-habit batch inserts and existing-habit updates concurrently
+    // under a shared concurrency bound so disjoint habit rows overlap safely.
     const HABIT_BATCH_SIZE = 50;
+    const insertChunks: Array<Array<(typeof toInsert)[number]>> = [];
     for (let i = 0; i < toInsert.length; i += HABIT_BATCH_SIZE) {
-      const chunk = toInsert.slice(i, i + HABIT_BATCH_SIZE);
-      const rows = chunk.map((h) => ({
-        id: h.id,
-        user_id: user.id,
-        ...buildImportHabitUpdatePayload(h, nowIso),
-        created_at:
-          typeof h.created_at === 'string' && !Number.isNaN(Date.parse(h.created_at))
-            ? h.created_at
-            : nowIso,
-      }));
-
-      const { error } = await supabase.from('habits').insert(rows);
-      if (error) {
-        batchErrors.push(
-          `Habit insert batch ${Math.floor(i / HABIT_BATCH_SIZE) + 1} failed (${chunk.length} habits).`
-        );
-      } else {
-        habitsCreated += chunk.length;
-        for (const h of chunk) ownedHabitIds.add(h.id);
-      }
+      insertChunks.push(toInsert.slice(i, i + HABIT_BATCH_SIZE));
     }
 
-    // Pass 1b: Update existing matched habits (metadata restore from JSON) with replacement_habit_id = null
-    for (const h of toUpdate) {
-      const { error } = await supabase
-        .from('habits')
-        .update(buildImportHabitUpdatePayload(h, nowIso))
-        .eq('id', h.id)
-        .eq('user_id', user.id);
-      if (error) {
-        batchErrors.push(`Failed to update existing habit "${h.title.slice(0, 60)}".`);
-      } else {
+    type PassOneTask =
+      | { kind: 'insert'; batchNumber: number; chunk: Array<(typeof toInsert)[number]> }
+      | { kind: 'update'; habit: (typeof toUpdate)[number] };
+    type PassOneOutcome =
+      | { kind: 'insert'; ok: true; insertedIds: string[] }
+      | { kind: 'insert'; ok: false; errorMessage: string }
+      | { kind: 'update'; ok: true }
+      | { kind: 'update'; ok: false; errorMessage: string };
+
+    const passOneTasks: PassOneTask[] = [
+      ...insertChunks.map((chunk, idx) => ({
+        kind: 'insert' as const,
+        batchNumber: idx + 1,
+        chunk,
+      })),
+      ...toUpdate.map((habit) => ({
+        kind: 'update' as const,
+        habit,
+      })),
+    ];
+
+    const passOneOutcomes = await runWithConcurrency<PassOneTask, PassOneOutcome>(
+      passOneTasks,
+      IMPORT_CONCURRENCY,
+      async (task) => {
+        if (task.kind === 'insert') {
+          const rows = task.chunk.map((h) => ({
+            id: h.id,
+            user_id: user.id,
+            ...buildImportHabitUpdatePayload(h, nowIso),
+            created_at:
+              typeof h.created_at === 'string' && !Number.isNaN(Date.parse(h.created_at))
+                ? h.created_at
+                : nowIso,
+          }));
+          try {
+            const { error } = await supabase.from('habits').insert(rows);
+            if (error) {
+              return {
+                kind: 'insert',
+                ok: false,
+                errorMessage: `Habit insert batch ${task.batchNumber} failed (${task.chunk.length} habits).`,
+              };
+            }
+            return {
+              kind: 'insert',
+              ok: true,
+              insertedIds: task.chunk.map((h) => h.id),
+            };
+          } catch {
+            return {
+              kind: 'insert',
+              ok: false,
+              errorMessage: `Habit insert batch ${task.batchNumber} failed (${task.chunk.length} habits).`,
+            };
+          }
+        }
+
+        const h = task.habit;
+        try {
+          const { error } = await supabase
+            .from('habits')
+            .update(buildImportHabitUpdatePayload(h, nowIso))
+            .eq('id', h.id)
+            .eq('user_id', user.id);
+          if (error) {
+            return {
+              kind: 'update',
+              ok: false,
+              errorMessage: `Failed to update existing habit "${h.title.slice(0, 60)}".`,
+            };
+          }
+          return { kind: 'update', ok: true };
+        } catch {
+          return {
+            kind: 'update',
+            ok: false,
+            errorMessage: `Failed to update existing habit "${h.title.slice(0, 60)}".`,
+          };
+        }
+      }
+    );
+
+    for (const outcome of passOneOutcomes) {
+      if (outcome.kind === 'insert') {
+        if (outcome.ok) {
+          habitsCreated += outcome.insertedIds.length;
+          for (const id of outcome.insertedIds) ownedHabitIds.add(id);
+        } else {
+          batchErrors.push(outcome.errorMessage);
+        }
+      } else if (outcome.ok) {
         habitsUpdated += 1;
+      } else {
+        batchErrors.push(outcome.errorMessage);
       }
     }
 
     // Pass 2: Link replacement_habit_id for quit habits once all parent habits exist in DB
+    const dedupedPassTwoLinksMap = new Map<string, (typeof passTwoLinks)[number]>();
     for (const link of passTwoLinks) {
-      if (!ownedHabitIds.has(link.habitId) || !ownedHabitIds.has(link.replacementHabitId)) {
-        continue;
+      dedupedPassTwoLinksMap.set(link.habitId, link);
+    }
+    const eligiblePassTwoLinks = [...dedupedPassTwoLinksMap.values()].filter(
+      (link) => ownedHabitIds.has(link.habitId) && ownedHabitIds.has(link.replacementHabitId)
+    );
+
+    const passTwoOutcomes = await runWithConcurrency(
+      eligiblePassTwoLinks,
+      IMPORT_CONCURRENCY,
+      async (link) => {
+        try {
+          const { error } = await supabase
+            .from('habits')
+            .update({
+              replacement_habit_id: link.replacementHabitId,
+              description: link.serializedDescriptionPassTwo.slice(0, 5000),
+              updated_at: nowIso,
+            })
+            .eq('id', link.habitId)
+            .eq('user_id', user.id);
+          return error ? 'Failed to link a replacement habit reference.' : null;
+        } catch {
+          return 'Failed to link a replacement habit reference.';
+        }
       }
-      const { error } = await supabase
-        .from('habits')
-        .update({
-          replacement_habit_id: link.replacementHabitId,
-          description: link.serializedDescriptionPassTwo.slice(0, 5000),
-          updated_at: nowIso,
-        })
-        .eq('id', link.habitId)
-        .eq('user_id', user.id);
-      if (error) {
-        batchErrors.push('Failed to link a replacement habit reference.');
+    );
+
+    for (const errorMessage of passTwoOutcomes) {
+      if (errorMessage) {
+        batchErrors.push(errorMessage);
       }
     }
 
-    // Batch upsert habit_logs (onConflict: 'habit_id,date')
+    // Batch upsert habit_logs (onConflict: 'habit_id,date') and day_notes (onConflict: 'user_id,date')
     const dedupedValidLogs = new Map<string, HabitLogUpsertRow>();
     let invalidLogsSkipped = 0;
 
@@ -1320,34 +1391,11 @@ export async function bulkImportDataAction(
 
     const logRows = [...dedupedValidLogs.values()];
     const LOG_BATCH_SIZE = 500;
-    let logsImported = 0;
-    let logsSkipped = invalidLogsSkipped;
-
+    const logChunks: HabitLogUpsertRow[][] = [];
     for (let i = 0; i < logRows.length; i += LOG_BATCH_SIZE) {
-      const chunk = logRows.slice(i, i + LOG_BATCH_SIZE);
-      const { data, error } = await supabase
-        .from('habit_logs')
-        .upsert(chunk, {
-          onConflict: 'habit_id,date',
-          ignoreDuplicates: duplicateMode === 'skip',
-        })
-        .select('id');
-
-      if (error) {
-        batchErrors.push(
-          `Log batch ${Math.floor(i / LOG_BATCH_SIZE) + 1} failed (${chunk.length} rows).`
-        );
-      } else {
-        const writtenCount = Array.isArray(data) ? data.length : chunk.length;
-        logsImported += writtenCount;
-        if (duplicateMode === 'skip') {
-          logsSkipped += Math.max(0, chunk.length - writtenCount);
-        }
-      }
+      logChunks.push(logRows.slice(i, i + LOG_BATCH_SIZE));
     }
 
-    // Upsert active day notes
-    let dayNotesImported = 0;
     const validNoteRows: Array<{
       user_id: string;
       date: string;
@@ -1371,15 +1419,114 @@ export async function bulkImportDataAction(
     }
 
     const NOTE_BATCH_SIZE = 50;
+    const noteChunks: Array<typeof validNoteRows> = [];
     for (let i = 0; i < validNoteRows.length; i += NOTE_BATCH_SIZE) {
-      const chunk = validNoteRows.slice(i, i + NOTE_BATCH_SIZE);
-      const { error } = await supabase
-        .from('day_notes')
-        .upsert(chunk, { onConflict: 'user_id,date' });
-      if (error) {
-        batchErrors.push(`Day notes batch ${Math.floor(i / NOTE_BATCH_SIZE) + 1} failed.`);
+      noteChunks.push(validNoteRows.slice(i, i + NOTE_BATCH_SIZE));
+    }
+
+    type LogOrNoteTask =
+      | { kind: 'log'; batchNumber: number; chunk: HabitLogUpsertRow[] }
+      | { kind: 'note'; batchNumber: number; chunk: typeof validNoteRows };
+    type LogOrNoteOutcome =
+      | { kind: 'log'; ok: true; writtenCount: number; chunkLength: number }
+      | { kind: 'log'; ok: false; errorMessage: string }
+      | { kind: 'note'; ok: true; importedCount: number }
+      | { kind: 'note'; ok: false; errorMessage: string };
+
+    const logAndNoteTasks: LogOrNoteTask[] = [
+      ...logChunks.map((chunk, idx) => ({
+        kind: 'log' as const,
+        batchNumber: idx + 1,
+        chunk,
+      })),
+      ...noteChunks.map((chunk, idx) => ({
+        kind: 'note' as const,
+        batchNumber: idx + 1,
+        chunk,
+      })),
+    ];
+
+    const logAndNoteOutcomes = await runWithConcurrency<LogOrNoteTask, LogOrNoteOutcome>(
+      logAndNoteTasks,
+      IMPORT_CONCURRENCY,
+      async (task) => {
+        if (task.kind === 'log') {
+          try {
+            const { data, error } = await supabase
+              .from('habit_logs')
+              .upsert(task.chunk, {
+                onConflict: 'habit_id,date',
+                ignoreDuplicates: duplicateMode === 'skip',
+              })
+              .select('id');
+
+            if (error) {
+              return {
+                kind: 'log',
+                ok: false,
+                errorMessage: `Log batch ${task.batchNumber} failed (${task.chunk.length} rows).`,
+              };
+            }
+            const writtenCount = Array.isArray(data) ? data.length : task.chunk.length;
+            return {
+              kind: 'log',
+              ok: true,
+              writtenCount,
+              chunkLength: task.chunk.length,
+            };
+          } catch {
+            return {
+              kind: 'log',
+              ok: false,
+              errorMessage: `Log batch ${task.batchNumber} failed (${task.chunk.length} rows).`,
+            };
+          }
+        }
+
+        try {
+          const { error } = await supabase
+            .from('day_notes')
+            .upsert(task.chunk, { onConflict: 'user_id,date' });
+          if (error) {
+            return {
+              kind: 'note',
+              ok: false,
+              errorMessage: `Day notes batch ${task.batchNumber} failed.`,
+            };
+          }
+          return {
+            kind: 'note',
+            ok: true,
+            importedCount: task.chunk.length,
+          };
+        } catch {
+          return {
+            kind: 'note',
+            ok: false,
+            errorMessage: `Day notes batch ${task.batchNumber} failed.`,
+          };
+        }
+      }
+    );
+
+    let logsImported = 0;
+    let logsSkipped = invalidLogsSkipped;
+    let dayNotesImported = 0;
+
+    for (const outcome of logAndNoteOutcomes) {
+      if (outcome.kind === 'log') {
+        if (outcome.ok) {
+          logsImported += outcome.writtenCount;
+          if (duplicateMode === 'skip') {
+            logsSkipped += Math.max(0, outcome.chunkLength - outcome.writtenCount);
+          }
+        } else {
+          batchErrors.push(outcome.errorMessage);
+        }
+      } else if (outcome.ok) {
+        dayNotesImported += outcome.importedCount;
       } else {
-        dayNotesImported += chunk.length;
+        batchErrors.push(outcome.errorMessage);
       }
     }
 
