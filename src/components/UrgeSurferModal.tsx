@@ -13,7 +13,6 @@ interface UrgeSurferModalProps {
   replacementHabit?: Habit | null;
   isReplacementCompleted?: boolean;
   onCompleteReplacement?: (replacementHabitId: string) => void;
-  onCravingResisted?: () => void;
 }
 
 type BreathPhase = 'inhale' | 'hold1' | 'exhale' | 'hold2';
@@ -58,7 +57,6 @@ export function UrgeSurferModal({
   replacementHabit,
   isReplacementCompleted = false,
   onCompleteReplacement,
-  onCravingResisted,
 }: UrgeSurferModalProps) {
   const [remainingSeconds, setRemainingSeconds] = useState(TOTAL_DURATION_SECONDS);
   const [isActive, setIsActive] = useState(true);
@@ -86,8 +84,7 @@ export function UrgeSurferModal({
     setIsCompleted(true);
     setIsActive(false);
     targetEndTimeRef.current = null;
-    onCravingResisted?.();
-  }, [onCravingResisted]);
+  }, []);
 
   // Anchor countdown end time only when running state starts or resumes
   useEffect(() => {

@@ -522,7 +522,7 @@ function SettingsModalDialog({
         onToggleMilestoneNotifications ? (
           <section className="space-y-2 border-t border-subtle pt-5">
             <h3 className="text-xs font-medium text-sub">Tools and reminders</h3>
-            <div className="divide-y divide-[var(--border-subtle)] rounded-[8px] border border-subtle bg-main/60">
+            <div className="divide-y divide-(--border-subtle) rounded-[8px] border border-subtle bg-main/60">
               {onOpenNotificationModal ? (
                 <button
                   type="button"
@@ -696,7 +696,7 @@ function SettingsModalDialog({
           ) : (
             <div
               role="list"
-              className="divide-y divide-[var(--border-subtle)] rounded-[8px] border border-subtle bg-main/60"
+              className="divide-y divide-(--border-subtle) rounded-[8px] border border-subtle bg-main/60"
             >
               {archivedHabits.map((habit, index) => {
                 const isConfirming = confirmDeleteId === habit.id;
