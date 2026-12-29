@@ -426,7 +426,7 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
                 className={`h-10 min-w-[40px] min-h-[40px] px-2.5 flex items-center justify-center gap-1.5 rounded-[8px] border text-xs font-medium transition-colors touch-manipulation disabled:opacity-40 ${
                   isSkipped
                     ? 'bg-subtle border-dashed border-strong text-main hover:border-accent'
-                    : 'border-transparent text-muted hover:text-main hover:bg-subtle hover:border-main'
+                    : 'border-transparent text-muted hover:text-main hover:bg-subtle hover:border-control'
                 }`}
               >
                 <SkipForward className="w-3.5 h-3.5" aria-hidden="true" />
@@ -485,7 +485,7 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
                 disabled={currentValue <= 0}
                 onClick={(e) => handleIncrement(e, -stepAmount)}
                 aria-label={`Decrease ${habit.title} by ${stepAmount}`}
-                className="h-10 w-10 sm:h-9 sm:w-9 flex items-center justify-center rounded-[8px] border border-main bg-input text-sub hover:border-strong hover:text-main hover:bg-subtle disabled:opacity-45 transition-colors touch-manipulation"
+                className="h-10 w-10 sm:h-9 sm:w-9 flex items-center justify-center rounded-[8px] border border-control bg-input text-sub hover:border-strong hover:text-main hover:bg-subtle disabled:opacity-45 transition-colors touch-manipulation"
               >
                 <Minus className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
@@ -611,7 +611,7 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
                         replacementHabit.target_value || 1
                       );
                     }}
-                    className="min-h-[40px] sm:min-h-[34px] px-2.5 rounded-[8px] border border-main bg-positive-soft text-positive text-xs font-medium hover:opacity-90 transition-opacity"
+                    className="min-h-[40px] sm:min-h-[34px] px-2.5 rounded-[8px] border border-control bg-positive-soft text-positive text-xs font-medium hover:border-strong hover:opacity-90 transition-colors"
                   >
                     Log replacement
                   </button>

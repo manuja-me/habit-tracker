@@ -261,7 +261,7 @@ function AbsenceCatchUpModalDialog({
                                 ? 'border-dashed border-strong bg-subtle text-sub'
                                 : isSlipped
                                   ? 'border-destructive bg-destructive text-[var(--destructive-fg)]'
-                                  : 'border-main bg-card text-sub hover:border-strong hover:text-main'
+                                  : 'border-control bg-card text-sub hover:border-strong hover:text-main'
                             }`}
                           >
                             {isSkipped ? (
@@ -364,7 +364,7 @@ function AbsenceCatchUpModalDialog({
                                 ? 'border-dashed border-strong bg-subtle text-sub'
                                 : isDone
                                   ? 'border-positive bg-positive text-[var(--positive-fg)]'
-                                  : 'border-main bg-card text-sub hover:border-strong hover:text-main'
+                                  : 'border-control bg-card text-sub hover:border-strong hover:text-main'
                             }`}
                           >
                             {isSkipped ? (
