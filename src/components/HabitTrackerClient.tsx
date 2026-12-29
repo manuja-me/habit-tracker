@@ -21,6 +21,11 @@ import {
   isWeeklyHabitSatisfiedForWeek,
 } from '../lib/utils/streaks';
 import { getTodayDateString, isHabitDueOnDate } from '../lib/utils/date';
+import {
+  filterDailyHabits,
+  type HabitCategoryFilter,
+  type HabitStatusFilter,
+} from '../lib/utils/habit-filters';
 import { calculateGamificationProfile } from '../lib/utils/gamification';
 import { signOutAction, type AppUser } from '../lib/server/auth';
 import { createBrowserSupabaseClient } from '../lib/supabase/client';
@@ -177,6 +182,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     addHabit,
     updateHabit,
     archiveHabit,
+    restoreHabit,
     deleteHabit,
     reorderHabits,
     loadHistoricalLogs,
@@ -184,7 +190,13 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
 
   const [selectedDate, setSelectedDate] = useState<string>(initialData.initialDate);
   const [activeTab, setActiveTab] = useState<ActiveTab>(initialData.initialTab);
-  const [filterCategory, setFilterCategory] = useState<string>('all');
+  const [statusFilter, setStatusFilter] = useState<HabitStatusFilter>('all');
+  const [categoryFilter, setCategoryFilter] = useState<HabitCategoryFilter>('all');
+  const [archiveToast, setArchiveToast] = useState<{
+    habitId: string;
+    title: string;
+    token: number;
+  } | null>(null);
   const [isHabitModalOpen, setIsHabitModalOpen] = useState(false);
   const [editingHabit, setEditingHabit] = useState<Habit | null>(null);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
@@ -464,18 +476,41 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
   });
 
   const displayedDailyHabits = useMemo(() => {
-    const filtered = dueHabits.filter((h) => {
-      if (filterCategory === 'all') return true;
-      if (filterCategory === 'completed') {
-        return isDaySuccessful(h, selectedDate, logs);
-      }
-      if (filterCategory === 'pending') {
-        return !isDaySuccessful(h, selectedDate, logs) && !isDaySkipped(h, selectedDate, logs);
-      }
-      return h.category === filterCategory;
-    });
-    return filtered.sort((a, b) => Number(a.nature === 'dont') - Number(b.nature === 'dont'));
-  }, [dueHabits, filterCategory, logs, selectedDate]);
+    return filterDailyHabits(dueHabits, statusFilter, categoryFilter, selectedDate, logs);
+  }, [dueHabits, statusFilter, categoryFilter, logs, selectedDate]);
+
+  const handleResetFilters = useCallback(() => {
+    setStatusFilter('all');
+    setCategoryFilter('all');
+  }, []);
+
+  useEffect(() => {
+    if (!archiveToast) return;
+    const timer = window.setTimeout(() => {
+      setArchiveToast(null);
+    }, 6000);
+    return () => window.clearTimeout(timer);
+  }, [archiveToast]);
+
+  const handleArchiveHabit = useCallback(
+    (habitId: string) => {
+      const target = habits.find((h) => h.id === habitId);
+      void archiveHabit(habitId);
+      setArchiveToast({
+        habitId,
+        title: target?.title || 'Habit',
+        token: Date.now(),
+      });
+    },
+    [archiveHabit, habits]
+  );
+
+  const handleUndoArchive = useCallback(() => {
+    if (!archiveToast) return;
+    const { habitId } = archiveToast;
+    setArchiveToast(null);
+    void restoreHabit(habitId);
+  }, [archiveToast, restoreHabit]);
 
   const doHabits = useMemo(() => {
     return displayedDailyHabits.filter((h) => h.nature !== 'dont');
@@ -595,8 +630,11 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
                   displayedDailyHabits={displayedDailyHabits}
                   doHabits={doHabits}
                   dontHabits={dontHabits}
-                  filterCategory={filterCategory}
-                  onSelectFilterCategory={setFilterCategory}
+                  statusFilter={statusFilter}
+                  categoryFilter={categoryFilter}
+                  onSelectStatusFilter={setStatusFilter}
+                  onSelectCategoryFilter={setCategoryFilter}
+                  onResetFilters={handleResetFilters}
                   logs={logs}
                   statsMap={statsMap}
                   selectedDate={selectedDate}
@@ -605,7 +643,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
                   onFocusIndex={setFocusedIndex}
                   onToggleHabit={toggleHabit}
                   onEditHabit={handleEditHabit}
-                  onArchiveHabit={archiveHabit}
+                  onArchiveHabit={handleArchiveHabit}
                   onDeleteHabit={deleteHabit}
                   onReorderHabits={reorderHabits}
                   onOpenAddModal={handleOpenAddModal}
@@ -706,7 +744,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
           isOpen={isHabitModalOpen}
           onClose={() => setIsHabitModalOpen(false)}
           onSave={handleSaveHabit}
-          onArchive={archiveHabit}
+          onArchive={handleArchiveHabit}
           editingHabit={editingHabit}
           initialNature={modalInitialNature}
           availableHabits={habits}
@@ -754,30 +792,65 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
         />
       )}
 
-      {/* Level Up Editorial Toast */}
-      {showLevelUpToast && levelUpToast && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="fixed bottom-24 md:bottom-6 right-4 sm:right-6 z-50 max-w-xs pl-4 pr-2 py-3 bg-card border border-main border-l-4 border-l-positive rounded-[12px] shadow-dialog dialog-panel-in flex items-center gap-3"
-        >
-          <div className="w-9 h-9 rounded-[8px] bg-positive-soft text-positive flex items-center justify-center shrink-0">
-            <Award className="w-5 h-5" aria-hidden="true" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="text-xs font-medium text-positive">Level reached</div>
-            <div className="text-sm font-medium text-main tabular-nums truncate">
-              Level {levelUpToast.level}, {levelUpToast.tierName}
+      {/* Editorial Bottom Toast Stack */}
+      {(archiveToast || (showLevelUpToast && levelUpToast)) && (
+        <div className="fixed bottom-24 md:bottom-6 left-1/2 -translate-x-1/2 md:left-auto md:translate-x-0 md:right-6 z-50 flex flex-col gap-2.5 w-[calc(100%-2rem)] max-w-md md:w-auto md:min-w-[300px] pointer-events-none">
+          {showLevelUpToast && levelUpToast && (
+            <div
+              role="status"
+              aria-live="polite"
+              style={{ borderLeftColor: 'var(--positive)' }}
+              className="pointer-events-auto pl-4 pr-2 py-3 bg-card border border-main border-l-4 rounded-[12px] shadow-dialog dialog-panel-in flex items-center gap-3"
+            >
+              <div className="w-9 h-9 rounded-[8px] bg-positive-soft text-positive flex items-center justify-center shrink-0">
+                <Award className="w-5 h-5" aria-hidden="true" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="text-xs font-medium text-positive">Level reached</div>
+                <div className="text-sm font-medium text-main tabular-nums truncate">
+                  Level {levelUpToast.level}, {levelUpToast.tierName}
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Dismiss notification"
+                onClick={() => setDismissedToastLevel(levelUpToast.level)}
+                className="flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-[8px] text-sub hover:text-main hover:bg-subtle transition-colors"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
             </div>
-          </div>
-          <button
-            type="button"
-            aria-label="Dismiss notification"
-            onClick={() => setDismissedToastLevel(levelUpToast.level)}
-            className="flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-[8px] text-sub hover:text-main hover:bg-subtle transition-colors"
-          >
-            <X className="w-4 h-4" aria-hidden="true" />
-          </button>
+          )}
+
+          {archiveToast && (
+            <div
+              role="status"
+              aria-live="polite"
+              style={{ borderLeftColor: 'var(--positive)' }}
+              className="pointer-events-auto pl-4 pr-1.5 py-1.5 bg-card border border-main border-l-4 rounded-[12px] shadow-dialog dialog-panel-in flex items-center justify-between gap-2"
+            >
+              <span className="text-sm text-main truncate">
+                Archived &lsquo;{archiveToast.title}&rsquo;
+              </span>
+              <div className="flex items-center gap-0.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleUndoArchive}
+                  className="min-h-[44px] min-w-[44px] px-3 rounded-[8px] text-sm font-semibold text-accent hover:bg-subtle transition-colors touch-manipulation"
+                >
+                  Undo
+                </button>
+                <button
+                  type="button"
+                  aria-label="Dismiss archive notification"
+                  onClick={() => setArchiveToast(null)}
+                  className="flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-[8px] text-sub hover:text-main hover:bg-subtle transition-colors touch-manipulation"
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>
