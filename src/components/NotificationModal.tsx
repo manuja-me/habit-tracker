@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { Bell, Check, Clock, ShieldAlert } from 'lucide-react';
 import { ModalShell } from './ui/ModalShell';
+import { Switch } from './ui/Switch';
 
 interface NotificationModalProps {
   isOpen: boolean;
@@ -142,21 +143,24 @@ function NotificationModalDialog({ isOpen, onClose }: NotificationModalProps) {
           <div className="space-y-4">
             <div className="flex items-center justify-between gap-4 rounded-[8px] border border-subtle bg-main/60 p-3.5">
               <div>
-                <div className="text-sm font-medium text-main">Reminder status</div>
-                <p className="text-xs text-sub">Notify once per day if habits are still pending.</p>
+                <div
+                  id="notification-reminder-status-label"
+                  className="text-sm font-medium text-main"
+                >
+                  Reminder status
+                </div>
+                <p id="notification-reminder-status-desc" className="text-xs text-sub">
+                  Notify once per day if habits are still pending.
+                </p>
               </div>
-              <button
-                type="button"
-                aria-pressed={enabled}
-                onClick={() => setEnabled((prev) => !prev)}
-                className={`min-h-[44px] shrink-0 rounded-[8px] border px-4 text-xs font-medium transition-colors ${
-                  enabled
-                    ? 'border-positive bg-positive text-[var(--positive-fg)]'
-                    : 'border-control bg-card text-sub hover:border-strong hover:text-main'
-                }`}
-              >
-                {enabled ? 'Enabled' : 'Disabled'}
-              </button>
+              <Switch
+                checked={enabled}
+                onCheckedChange={setEnabled}
+                checkedLabel="Enabled"
+                uncheckedLabel="Disabled"
+                aria-labelledby="notification-reminder-status-label"
+                aria-describedby="notification-reminder-status-desc"
+              />
             </div>
 
             <div>

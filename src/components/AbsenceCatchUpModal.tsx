@@ -11,15 +11,14 @@ import {
 import { getHabitCreatedDateString, getTodayDateString } from '../lib/utils/date';
 import {
   formatCatchUpDateLabel,
-  getBuildDayAriaLabel,
   getBuildStatusLabel,
   getNextBuildStatus,
   getNextQuitStatus,
-  getQuitDayAriaLabel,
   getQuitStatusLabel,
 } from '../lib/utils/absenceCatchUp';
 import { getHabitIcon } from '../lib/utils/icons';
 import { ModalShell } from './ui/ModalShell';
+import { CycleStateButton } from './ui/CycleStateButton';
 
 interface AbsenceCatchUpModalProps {
   isOpen: boolean;
@@ -70,6 +69,7 @@ function AbsenceCatchUpModalDialog({
 }: AbsenceCatchUpModalProps) {
   // Store pending status changes keyed by `${habitId}_${dateStr}` matching the log map.
   const [pendingStatuses, setPendingStatuses] = useState<Record<string, HabitLogStatus>>({});
+  const [liveAnnouncement, setLiveAnnouncement] = useState('');
 
   const todayStr = getTodayDateString();
   const dontHabits = habits.filter((h) => h.nature === 'dont' && !h.archived);
@@ -116,6 +116,7 @@ function AbsenceCatchUpModalDialog({
 
   const handleMarkAllAsRestDays = () => {
     if (unloggedDoPairs.length === 0) return;
+    const count = unloggedDoPairs.length;
     setPendingStatuses((prev) => {
       const next = { ...prev };
       for (const key of unloggedDoPairs) {
@@ -123,6 +124,9 @@ function AbsenceCatchUpModalDialog({
       }
       return next;
     });
+    setLiveAnnouncement(
+      `Marked ${count} unlogged build habit ${count === 1 ? 'date' : 'dates'} as rest ${count === 1 ? 'day' : 'days'}.`
+    );
   };
 
   const handleConfirm = () => {
@@ -189,6 +193,9 @@ function AbsenceCatchUpModalDialog({
       }
     >
       <div className="space-y-6">
+        <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+          {liveAnnouncement}
+        </div>
         {!hasContent ? (
           <p className="text-sm text-sub">
             No missed days need review. Continue whenever you are ready.
@@ -251,13 +258,26 @@ function AbsenceCatchUpModalDialog({
                         const dateLabel = formatCatchUpDateLabel(dStr);
                         const statusLabel = getQuitStatusLabel(status);
 
+                        const nextActionLabel = isSkipped
+                          ? 'Mark clean'
+                          : isSlipped
+                            ? 'Mark rest day'
+                            : 'Mark slipped';
+                        const nextStateLabel = isSkipped
+                          ? 'clean'
+                          : isSlipped
+                            ? 'rest day'
+                            : 'slipped';
+
                         return (
-                          <button
+                          <CycleStateButton
                             key={dStr}
-                            type="button"
-                            aria-pressed={isSlipped || isSkipped}
-                            aria-label={getQuitDayAriaLabel(habit.title, dStr, status)}
-                            onClick={() => handleCycleDont(habit, dStr)}
+                            subjectLabel={`${habit.title}, ${dateLabel}`}
+                            currentStateLabel={statusLabel}
+                            nextActionLabel={nextActionLabel}
+                            nextStateLabel={nextStateLabel}
+                            onCycle={() => handleCycleDont(habit, dStr)}
+                            onAnnounce={setLiveAnnouncement}
                             className={`flex min-h-[44px] flex-col items-start justify-center rounded-[8px] border px-3 py-2 text-left transition-colors ${
                               isSkipped
                                 ? 'border-dashed border-strong bg-subtle/60 hover:border-strong'
@@ -287,7 +307,7 @@ function AbsenceCatchUpModalDialog({
                               )}
                               <span>{statusLabel}</span>
                             </span>
-                          </button>
+                          </CycleStateButton>
                         );
                       })}
                     </div>
@@ -312,10 +332,10 @@ function AbsenceCatchUpModalDialog({
               </h3>
               <button
                 type="button"
-                disabled={unloggedDoPairs.length === 0}
+                aria-disabled={unloggedDoPairs.length === 0}
                 onClick={handleMarkAllAsRestDays}
                 aria-label={`Mark all ${unloggedDoPairs.length} unlogged build habit dates as rest days`}
-                className="btn-secondary min-h-[44px] px-3 py-1.5 text-xs"
+                className="btn-secondary min-h-[44px] px-3 py-1.5 text-xs aria-disabled:opacity-50"
               >
                 <SkipForward className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Mark all as rest days</span>
@@ -370,13 +390,26 @@ function AbsenceCatchUpModalDialog({
                         const dateLabel = formatCatchUpDateLabel(dStr);
                         const statusLabel = getBuildStatusLabel(status);
 
+                        const nextActionLabel = isSkipped
+                          ? 'Mark unlogged'
+                          : isDone
+                            ? 'Mark rest day'
+                            : 'Mark done';
+                        const nextStateLabel = isSkipped
+                          ? 'unlogged'
+                          : isDone
+                            ? 'rest day'
+                            : 'done';
+
                         return (
-                          <button
+                          <CycleStateButton
                             key={dStr}
-                            type="button"
-                            aria-pressed={isDone || isSkipped}
-                            aria-label={getBuildDayAriaLabel(habit.title, dStr, status)}
-                            onClick={() => handleCycleDo(habit, dStr)}
+                            subjectLabel={`${habit.title}, ${dateLabel}`}
+                            currentStateLabel={statusLabel}
+                            nextActionLabel={nextActionLabel}
+                            nextStateLabel={nextStateLabel}
+                            onCycle={() => handleCycleDo(habit, dStr)}
+                            onAnnounce={setLiveAnnouncement}
                             className={`flex min-h-[44px] flex-col items-start justify-center rounded-[8px] border px-3 py-2 text-left transition-colors ${
                               isSkipped
                                 ? 'border-dashed border-strong bg-subtle/60 hover:border-strong'
@@ -405,7 +438,7 @@ function AbsenceCatchUpModalDialog({
                               )}
                               <span>{statusLabel}</span>
                             </span>
-                          </button>
+                          </CycleStateButton>
                         );
                       })}
                     </div>
