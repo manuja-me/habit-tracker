@@ -212,7 +212,6 @@ function AbsenceCatchUpModalDialog({
                 Quit habits
               </h3>
             </div>
-
             <div
               aria-label="Quit habit states"
               className="flex flex-wrap items-center gap-x-5 gap-y-1.5 font-mono text-[11px] text-sub"
@@ -341,7 +340,6 @@ function AbsenceCatchUpModalDialog({
                 <span>Mark all as rest days</span>
               </button>
             </div>
-
             <div
               aria-label="Build habit states"
               className="flex flex-wrap items-center gap-x-5 gap-y-1.5 font-mono text-[11px] text-sub"
