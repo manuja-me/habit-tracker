@@ -228,3 +228,66 @@ test('weekly quota migration and schema.sql allow weekly frequency and validate 
     );
   }
 });
+
+test('dependabot.yml configures groups, 7-day cooldown, and major-version ignore rules', () => {
+  const dependabotConfig = readFileSync(
+    new URL('../.github/dependabot.yml', import.meta.url),
+    'utf8'
+  );
+
+  const npmBlockMatch = dependabotConfig.match(
+    /- package-ecosystem:\s*'npm'[\s\S]*?(?=\n\s*- package-ecosystem:|$)/
+  );
+  const actionsBlockMatch = dependabotConfig.match(
+    /- package-ecosystem:\s*'github-actions'[\s\S]*?(?=\n\s*- package-ecosystem:|$)/
+  );
+
+  assert.ok(npmBlockMatch, 'dependabot.yml must configure npm updates');
+  assert.ok(actionsBlockMatch, 'dependabot.yml must configure github-actions updates');
+
+  const npmBlock = npmBlockMatch[0];
+  const actionsBlock = actionsBlockMatch[0];
+
+  assert.match(
+    npmBlock,
+    /cooldown:\s*\n\s+default-days:\s*7\b/,
+    'npm updates must set a 7-day release cooldown'
+  );
+  assert.match(
+    actionsBlock,
+    /cooldown:\s*\n\s+default-days:\s*7\b/,
+    'github-actions updates must set a 7-day release cooldown'
+  );
+
+  assert.match(
+    npmBlock,
+    /groups:[\s\S]*?dependency-type:\s*'production'[\s\S]*?update-types:\s*\n\s+- 'minor'\s*\n\s+- 'patch'/,
+    'npm updates must group minor and patch production dependency updates'
+  );
+  assert.match(
+    npmBlock,
+    /groups:[\s\S]*?dependency-type:\s*'development'[\s\S]*?update-types:\s*\n\s+- 'minor'\s*\n\s+- 'patch'/,
+    'npm updates must group minor and patch development dependency updates'
+  );
+  assert.match(
+    actionsBlock,
+    /groups:[\s\S]*?github-actions:[\s\S]*?update-types:\s*\n\s+- 'minor'\s*\n\s+- 'patch'/,
+    'github-actions updates must group minor and patch action updates'
+  );
+
+  assert.match(
+    npmBlock,
+    /ignore:[\s\S]*?dependency-name:\s*'eslint'[\s\S]*?update-types:\s*\n\s+- 'version-update:semver-major'/,
+    'npm updates must ignore eslint major version updates'
+  );
+  assert.match(
+    npmBlock,
+    /ignore:[\s\S]*?dependency-name:\s*'typescript'[\s\S]*?update-types:\s*\n\s+- 'version-update:semver-major'/,
+    'npm updates must ignore typescript major version updates'
+  );
+  assert.match(
+    npmBlock,
+    /ignore:[\s\S]*?dependency-name:\s*'@types\/node'[\s\S]*?versions:\s*\n\s+- '>=23'/,
+    'npm updates must ignore @types/node versions >=23 to match Node 22 in CI'
+  );
+});
