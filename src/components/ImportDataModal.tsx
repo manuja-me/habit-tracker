@@ -107,7 +107,9 @@ function CsvColumnSelect({ config, value, headers, onChange }: CsvColumnSelectPr
         {required ? (
           <>
             {' '}
-            <span className="text-destructive">*</span>
+            <span className="text-destructive" aria-hidden="true">
+              *
+            </span>
           </>
         ) : null}
       </label>
@@ -115,6 +117,8 @@ function CsvColumnSelect({ config, value, headers, onChange }: CsvColumnSelectPr
         id={selectId}
         value={value ?? ''}
         onChange={(e) => onChange(field, e.target.value)}
+        required={Boolean(required)}
+        aria-required={required ? 'true' : undefined}
         className="input-editorial"
       >
         <option value="">{emptyLabel}</option>
@@ -479,7 +483,9 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
                 id="import-file-input"
                 type="file"
                 accept=".json,.csv,application/json,text/csv"
-                className="sr-only"
+                className="hidden"
+                tabIndex={-1}
+                aria-hidden="true"
                 disabled={isLoadingFile}
                 onChange={(e) => {
                   const selected = e.target.files?.[0] ?? null;
@@ -536,6 +542,8 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
             <div>
               <button
                 type="button"
+                aria-expanded={showAdvancedMapping}
+                aria-controls="import-advanced-mapping"
                 onClick={() => setShowAdvancedMapping((v) => !v)}
                 className="btn-ghost px-0 text-xs text-sub hover:bg-transparent hover:text-main"
               >
@@ -548,7 +556,10 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
               </button>
 
               {showAdvancedMapping ? (
-                <div className="mt-2 grid grid-cols-1 gap-3 rounded-[8px] border border-subtle bg-main/40 p-3 sm:grid-cols-2">
+                <div
+                  id="import-advanced-mapping"
+                  className="mt-2 grid grid-cols-1 gap-3 rounded-[8px] border border-subtle bg-main/40 p-3 sm:grid-cols-2"
+                >
                   {OPTIONAL_CSV_MAPPING_FIELDS.map((config) => (
                     <CsvColumnSelect
                       key={config.field}
@@ -565,18 +576,25 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
             {/* Sample rows table */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs text-sub">
-                <span>Sample rows from CSV</span>
+                <span id="import-csv-sample-label">Sample rows from CSV</span>
                 <span className="font-mono tabular-nums">
                   {parsedCsv.rows.length.toLocaleString()} total row
                   {parsedCsv.rows.length === 1 ? '' : 's'}
                 </span>
               </div>
               <div className="overflow-x-auto rounded-[8px] border border-subtle bg-main/40">
-                <table className="w-full border-collapse text-left text-xs">
+                <table
+                  aria-labelledby="import-csv-sample-label"
+                  className="w-full border-collapse text-left text-xs"
+                >
                   <thead>
                     <tr className="border-b border-subtle bg-subtle/60 text-sub">
                       {parsedCsv.headers.map((h, idx) => (
-                        <th key={`${h}-${idx}`} className="whitespace-nowrap px-3 py-2 font-medium">
+                        <th
+                          key={`${h}-${idx}`}
+                          scope="col"
+                          className="whitespace-nowrap px-3 py-2 font-medium"
+                        >
                           {h}
                         </th>
                       ))}
@@ -686,6 +704,8 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
                   </div>
                   <button
                     type="button"
+                    aria-expanded={showInvalidDetails}
+                    aria-controls="import-invalid-rows"
                     onClick={() => setShowInvalidDetails((v) => !v)}
                     className="text-xs font-medium text-destructive underline underline-offset-2"
                   >
@@ -693,7 +713,10 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
                   </button>
                 </div>
                 {showInvalidDetails ? (
-                  <ul className="max-h-36 overflow-y-auto space-y-1 border-t border-destructive/20 pt-2 font-mono text-[11px] text-destructive">
+                  <ul
+                    id="import-invalid-rows"
+                    className="max-h-36 overflow-y-auto space-y-1 border-t border-destructive/20 pt-2 font-mono text-[11px] text-destructive"
+                  >
                     {preview.invalidRows.slice(0, 25).map((err, idx) => (
                       <li key={idx}>
                         Row {err.row}: {err.message}
