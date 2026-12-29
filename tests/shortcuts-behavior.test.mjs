@@ -97,6 +97,7 @@ function makeEvent(key, { target = makeTarget(), ...overrides } = {}) {
 function createHarness(overrides = {}) {
   const calls = {
     navigate: [],
+    reorder: [],
     toggle: [],
     setSelectedDate: [],
     setActiveTab: [],
@@ -118,6 +119,7 @@ function createHarness(overrides = {}) {
     displayedDailyHabits: habits,
     safeFocusedIndex: 0,
     onNavigateHabit: (idx) => calls.navigate.push(idx),
+    onReorderFocusedHabit: (habitId, delta) => calls.reorder.push({ habitId, delta }),
     logs: {},
     selectedDate: '2026-05-01',
     setSelectedDate: (date) => calls.setSelectedDate.push(date),
@@ -333,4 +335,164 @@ test('Focus synchronization: navigation clamps at list boundaries and ignores ed
   });
   assert.equal(handleAppShortcutKeyDown(inputEvent, options), false);
   assert.equal(inputEvent.wasPrevented, false);
+});
+
+test('Keyboard reorder shortcuts: Alt+ArrowUp and Alt+ArrowDown reorder focused habit inside the habit list', () => {
+  const { calls, options } = createHarness({
+    enableSingleKeyShortcuts: false,
+    safeFocusedIndex: 1,
+  });
+  const listTarget = makeTarget({ insideHabitList: true });
+
+  const moveUpEvent = makeEvent('ArrowUp', { altKey: true, target: listTarget });
+  assert.equal(handleAppShortcutKeyDown(moveUpEvent, options), true);
+  assert.equal(moveUpEvent.wasPrevented, true);
+
+  const moveDownEvent = makeEvent('ArrowDown', { altKey: true, target: listTarget });
+  assert.equal(handleAppShortcutKeyDown(moveDownEvent, options), true);
+  assert.equal(moveDownEvent.wasPrevented, true);
+
+  assert.deepEqual(calls.reorder, [
+    { habitId: 'h-2', delta: -1 },
+    { habitId: 'h-2', delta: 1 },
+  ]);
+  assert.deepEqual(calls.navigate, []);
+});
+
+test('Keyboard reorder shortcuts: Alt+ArrowUp/Down are ignored outside list, in editable inputs, with open modals, or on other tabs', () => {
+  const listTarget = makeTarget({ insideHabitList: true });
+
+  // Outside habit list container
+  const outside = createHarness({ safeFocusedIndex: 1 });
+  const outsideEvent = makeEvent('ArrowDown', {
+    altKey: true,
+    target: makeTarget({ insideHabitList: false }),
+  });
+  assert.equal(handleAppShortcutKeyDown(outsideEvent, outside.options), false);
+  assert.equal(outsideEvent.wasPrevented, false);
+  assert.deepEqual(outside.calls.reorder, []);
+
+  // Inside editable input
+  const editable = createHarness({ safeFocusedIndex: 1 });
+  const editableEvent = makeEvent('ArrowUp', {
+    altKey: true,
+    target: makeTarget({ insideHabitList: true, isEditable: true }),
+  });
+  assert.equal(handleAppShortcutKeyDown(editableEvent, editable.options), false);
+  assert.equal(editableEvent.wasPrevented, false);
+  assert.deepEqual(editable.calls.reorder, []);
+
+  // Open modal
+  const modal = createHarness({ hasOpenModal: true, safeFocusedIndex: 1 });
+  const modalEvent = makeEvent('ArrowUp', { altKey: true, target: listTarget });
+  assert.equal(handleAppShortcutKeyDown(modalEvent, modal.options), false);
+  assert.equal(modalEvent.wasPrevented, false);
+  assert.deepEqual(modal.calls.reorder, []);
+
+  // Non-today tab
+  const otherTab = createHarness({ activeTab: 'week', safeFocusedIndex: 1 });
+  const tabEvent = makeEvent('ArrowDown', { altKey: true, target: listTarget });
+  assert.equal(handleAppShortcutKeyDown(tabEvent, otherTab.options), false);
+  assert.equal(tabEvent.wasPrevented, false);
+  assert.deepEqual(otherTab.calls.reorder, []);
+
+  // Other Alt+key combinations remain ignored
+  const otherAlt = createHarness({ safeFocusedIndex: 1 });
+  const altJEvent = makeEvent('j', { altKey: true, target: listTarget });
+  assert.equal(handleAppShortcutKeyDown(altJEvent, otherAlt.options), false);
+  assert.equal(altJEvent.wasPrevented, false);
+  assert.deepEqual(otherAlt.calls.navigate, []);
+  assert.deepEqual(otherAlt.calls.reorder, []);
+});
+
+test('Undo shortcut: Ctrl+Z and Cmd+Z invoke onUndo and preventDefault even when single-key shortcuts are disabled', () => {
+  for (const modifier of [{ ctrlKey: true }, { metaKey: true }]) {
+    for (const enableSingleKeyShortcuts of [true, false]) {
+      let undoCalls = 0;
+      const { options } = createHarness({
+        enableSingleKeyShortcuts,
+        onUndo: () => {
+          undoCalls += 1;
+          return true;
+        },
+      });
+
+      const event = makeEvent('z', modifier);
+      const handled = handleAppShortcutKeyDown(event, options);
+      assert.equal(handled, true);
+      assert.equal(event.wasPrevented, true);
+      assert.equal(undoCalls, 1);
+
+      // Uppercase Z also matches
+      const upperEvent = makeEvent('Z', modifier);
+      assert.equal(handleAppShortcutKeyDown(upperEvent, options), true);
+      assert.equal(upperEvent.wasPrevented, true);
+      assert.equal(undoCalls, 2);
+    }
+  }
+});
+
+test('Undo shortcut: Ctrl+Z and Cmd+Z do not preventDefault when no active undo entry exists', () => {
+  // Missing onUndo callback
+  const withoutCallback = createHarness({ onUndo: undefined });
+  const ev1 = makeEvent('z', { ctrlKey: true });
+  assert.equal(handleAppShortcutKeyDown(ev1, withoutCallback.options), false);
+  assert.equal(ev1.wasPrevented, false);
+
+  // Callback returning false (no active undo entry)
+  let calls = 0;
+  const returningFalse = createHarness({
+    onUndo: () => {
+      calls += 1;
+      return false;
+    },
+  });
+  const ev2 = makeEvent('z', { metaKey: true });
+  assert.equal(handleAppShortcutKeyDown(ev2, returningFalse.options), false);
+  assert.equal(ev2.wasPrevented, false);
+  assert.equal(calls, 1);
+});
+
+test('Undo shortcut: Ctrl+Z and Cmd+Z are suppressed inside editable fields, modals, and with Shift or Alt', () => {
+  let undoCalls = 0;
+  const onUndo = () => {
+    undoCalls += 1;
+    return true;
+  };
+
+  // Editable target
+  const editableHarness = createHarness({ onUndo });
+  const editableEvent = makeEvent('z', {
+    ctrlKey: true,
+    target: makeTarget({ isEditable: true }),
+  });
+  assert.equal(handleAppShortcutKeyDown(editableEvent, editableHarness.options), false);
+  assert.equal(editableEvent.wasPrevented, false);
+
+  // Open modal flag
+  const openModalHarness = createHarness({ hasOpenModal: true, onUndo });
+  const modalEvent = makeEvent('z', { metaKey: true });
+  assert.equal(handleAppShortcutKeyDown(modalEvent, openModalHarness.options), false);
+  assert.equal(modalEvent.wasPrevented, false);
+
+  // ARIA modal in DOM
+  const ariaModalHarness = createHarness({ hasAriaModal: () => true, onUndo });
+  const ariaModalEvent = makeEvent('z', { ctrlKey: true });
+  assert.equal(handleAppShortcutKeyDown(ariaModalEvent, ariaModalHarness.options), false);
+  assert.equal(ariaModalEvent.wasPrevented, false);
+
+  // Shift or Alt modifier held (e.g. redo Ctrl+Shift+Z or Ctrl+Alt+Z)
+  const modifierHarness = createHarness({ onUndo });
+  for (const extra of [
+    { ctrlKey: true, shiftKey: true },
+    { metaKey: true, shiftKey: true },
+    { ctrlKey: true, altKey: true },
+    { metaKey: true, altKey: true },
+  ]) {
+    const modEvent = makeEvent('z', extra);
+    assert.equal(handleAppShortcutKeyDown(modEvent, modifierHarness.options), false);
+    assert.equal(modEvent.wasPrevented, false);
+  }
+
+  assert.equal(undoCalls, 0);
 });

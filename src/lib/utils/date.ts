@@ -11,6 +11,22 @@ import {
 import type { Habit } from '../types';
 
 export const PLANNER_RETENTION_MONTHS = 3;
+export const RECENT_HISTORY_WINDOW_DAYS = 60;
+
+export function getRecentHistoryWindowStartDate(now: Date = new Date()): string {
+  return format(subDays(now, RECENT_HISTORY_WINDOW_DAYS), 'yyyy-MM-dd');
+}
+
+export function hasHabitsOlderThanRecentWindow(
+  habits: Habit[],
+  nowMs: number = Date.now()
+): boolean {
+  const cutoffMs = nowMs - RECENT_HISTORY_WINDOW_DAYS * 24 * 60 * 60 * 1000;
+  return habits.some((habit) => {
+    const createdMs = Date.parse(habit.created_at);
+    return Number.isFinite(createdMs) && createdMs < cutoffMs;
+  });
+}
 
 export function getPlannerCutoffDate(now: Date = new Date()): Date {
   return subMonths(now, PLANNER_RETENTION_MONTHS);
@@ -86,17 +102,6 @@ export function formatDayName(dateStr: string): string {
   return format(date, 'EEE');
 }
 
-export function formatRelativeDate(dateStr: string): string {
-  const today = getTodayDateString();
-  const yesterday = format(subDays(new Date(), 1), 'yyyy-MM-dd');
-  const tomorrow = format(addDays(new Date(), 1), 'yyyy-MM-dd');
-
-  if (dateStr === today) return 'Today';
-  if (dateStr === yesterday) return 'Yesterday';
-  if (dateStr === tomorrow) return 'Tomorrow';
-  return formatDisplayDate(dateStr);
-}
-
 export function getWeekDays(referenceDateStr: string = getTodayDateString()): string[] {
   const refDate = parseISO(referenceDateStr);
   // Start week on Monday
@@ -104,15 +109,6 @@ export function getWeekDays(referenceDateStr: string = getTodayDateString()): st
   const days: string[] = [];
   for (let i = 0; i < 7; i++) {
     days.push(format(addDays(weekStart, i), 'yyyy-MM-dd'));
-  }
-  return days;
-}
-
-export function getLastNDays(n: number): string[] {
-  const days: string[] = [];
-  const today = new Date();
-  for (let i = n - 1; i >= 0; i--) {
-    days.push(format(subDays(today, i), 'yyyy-MM-dd'));
   }
   return days;
 }
