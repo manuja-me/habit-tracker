@@ -4,10 +4,17 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
-import { AuthAlert, AuthCard, GoogleAuthButton, PasswordField } from '@/components/AuthCard';
-import { createBrowserSupabaseClient } from '@/lib/supabase/client';
+import {
+  AuthAlert,
+  AuthCard,
+  AuthDivider,
+  EmailField,
+  GoogleAuthButton,
+  PasswordField,
+} from '@/components/AuthCard';
+import { useGoogleAuth } from '@/lib/hooks/useGoogleAuth';
 import { signUpWithPasswordAction } from '@/lib/server/auth';
-import { isValidEmail, validateDisplayName, validatePassword } from '@/lib/auth/validation';
+import { validateDisplayName, validateEmail, validatePassword } from '@/lib/auth/validation';
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -18,35 +25,9 @@ export default function RegisterPage() {
   const [error, setError] = useState<string | null>(null);
   const [needsConfirmation, setNeedsConfirmation] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isGoogleLoading, setIsGoogleLoading] = useState(false);
+  const { isGoogleLoading, handleGoogleSignIn } = useGoogleAuth({ onError: setError });
 
   const isBusy = isSubmitting || isGoogleLoading;
-
-  const handleGoogleSignIn = async () => {
-    setError(null);
-    const supabase = createBrowserSupabaseClient();
-    if (!supabase) {
-      setError('Authentication service is not configured.');
-      return;
-    }
-
-    setIsGoogleLoading(true);
-    try {
-      const { error: oauthError } = await supabase.auth.signInWithOAuth({
-        provider: 'google',
-        options: {
-          redirectTo: `${window.location.origin}/auth/callback`,
-        },
-      });
-      if (oauthError) {
-        setError('Could not start Google sign-in. Please try again.');
-        setIsGoogleLoading(false);
-      }
-    } catch {
-      setError('Could not start Google sign-in. Please try again.');
-      setIsGoogleLoading(false);
-    }
-  };
 
   const handleSubmit = async (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -59,9 +40,9 @@ export default function RegisterPage() {
       return;
     }
 
-    const cleanEmail = email.trim().toLowerCase();
-    if (!isValidEmail(cleanEmail)) {
-      setError('Please enter a valid email address.');
+    const emailCheck = validateEmail(email);
+    if (!emailCheck.valid) {
+      setError(emailCheck.error);
       return;
     }
 
@@ -78,7 +59,7 @@ export default function RegisterPage() {
 
     setIsSubmitting(true);
     try {
-      const result = await signUpWithPasswordAction(cleanEmail, password, cleanName);
+      const result = await signUpWithPasswordAction(emailCheck.email, password, cleanName);
       if (!result.success) {
         setError(result.error ?? 'Could not create account. Please try again.');
         setIsSubmitting(false);
@@ -148,15 +129,7 @@ export default function RegisterPage() {
           loading={isGoogleLoading}
         />
 
-        <div
-          className="flex items-center gap-3"
-          role="separator"
-          aria-label="Or create an account with email"
-        >
-          <div className="h-px flex-1 bg-border-subtle" />
-          <span className="text-xs text-muted whitespace-nowrap">or with email</span>
-          <div className="h-px flex-1 bg-border-subtle" />
-        </div>
+        <AuthDivider ariaLabel="Or create an account with email" />
 
         <form onSubmit={handleSubmit} className="space-y-4" noValidate>
           <div className="space-y-1.5">
@@ -177,24 +150,7 @@ export default function RegisterPage() {
             />
           </div>
 
-          <div className="space-y-1.5">
-            <label htmlFor="register-email" className="block text-sm font-medium text-main">
-              Email
-            </label>
-            <input
-              id="register-email"
-              name="email"
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              autoComplete="email"
-              inputMode="email"
-              placeholder="you@example.com"
-              required
-              disabled={isBusy}
-              className="input-editorial"
-            />
-          </div>
+          <EmailField id="register-email" value={email} onChange={setEmail} disabled={isBusy} />
 
           <PasswordField
             id="register-password"
