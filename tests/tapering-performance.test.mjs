@@ -365,7 +365,7 @@ test('calculateWeaningStatus and calculateWeaningStatusMap never call Array.prot
     let readCount = 0;
     const logsProxy = new Proxy(logs, {
       get(target, prop, receiver) {
-        if (typeof prop === 'string' && Object.prototype.hasOwnProperty.call(target, prop)) {
+        if (typeof prop === 'string' && Object.hasOwn(target, prop)) {
           readCount++;
         }
         return Reflect.get(target, prop, receiver);
