@@ -60,6 +60,8 @@ export interface MinimalHabitItemProps {
   dateStr: string;
   isFocused?: boolean;
   isDraggable?: boolean;
+  isDragging?: boolean;
+  dropPosition?: 'before' | 'after' | null;
   onRegisterToggleButton?: (habitId: string, el: HTMLButtonElement | null) => void;
   onFocusRow?: (habitId: string) => void;
   onToggle: (
@@ -72,10 +74,10 @@ export interface MinimalHabitItemProps {
   onEdit: (habit: Habit) => void;
   onArchive?: (habitId: string) => void;
   onDelete: (habitId: string) => void;
-  onDragStart?: (habitId: string, e: React.DragEvent<HTMLDivElement>) => void;
-  onDragOver?: (e: React.DragEvent<HTMLDivElement>) => void;
-  onDrop?: (habitId: string, e: React.DragEvent<HTMLDivElement>) => void;
-  onDragEnd?: () => void;
+  onReorderPointerDown?: (habitId: string, e: React.PointerEvent<HTMLButtonElement>) => void;
+  onReorderPointerMove?: (e: React.PointerEvent<HTMLButtonElement>) => void;
+  onReorderPointerUp?: (e: React.PointerEvent<HTMLButtonElement>) => void;
+  onReorderPointerCancel?: (e: React.PointerEvent<HTMLButtonElement>) => void;
 }
 
 export const MinimalHabitItem = React.memo(function MinimalHabitItem({
@@ -90,16 +92,18 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
   dateStr,
   isFocused,
   isDraggable = true,
+  isDragging = false,
+  dropPosition = null,
   onRegisterToggleButton,
   onFocusRow,
   onToggle,
   onEdit,
   onArchive,
   onDelete,
-  onDragStart,
-  onDragOver,
-  onDrop,
-  onDragEnd,
+  onReorderPointerDown,
+  onReorderPointerMove,
+  onReorderPointerUp,
+  onReorderPointerCancel,
 }: MinimalHabitItemProps) {
   const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
   const [isUrgeSurferOpen, setIsUrgeSurferOpen] = useState(false);
@@ -115,6 +119,13 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
   const handleFocusCapture = useCallback(() => {
     onFocusRow?.(habit.id);
   }, [habit.id, onFocusRow]);
+
+  const handleReorderPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLButtonElement>) => {
+      onReorderPointerDown?.(habit.id, e);
+    },
+    [habit.id, onReorderPointerDown]
+  );
 
   const isDont = habit.nature === 'dont';
   const isWeekly = isWeeklyQuotaHabit(habit);
@@ -221,34 +232,52 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
   return (
     <div
       role="listitem"
-      draggable={isDraggable}
+      data-habit-id={habit.id}
+      data-habit-section={isDont ? 'dont' : 'do'}
+      data-dragging={isDragging ? 'true' : undefined}
       onFocusCapture={onFocusRow ? handleFocusCapture : undefined}
-      onDragStart={onDragStart ? (e) => onDragStart(habit.id, e) : undefined}
-      onDragOver={onDragOver}
-      onDrop={onDrop ? (e) => onDrop(habit.id, e) : undefined}
-      onDragEnd={onDragEnd}
       className={`group relative px-2.5 sm:px-3.5 py-2.5 sm:py-3 transition-colors ${
-        isFocused
-          ? 'bg-subtle/55 shadow-[inset_3px_0_0_var(--accent)]'
-          : isSkipped
-            ? 'bg-subtle/35 hover:bg-subtle/50'
-            : isSlippedUp
-              ? 'bg-destructive-soft/55 hover:bg-destructive-soft/75'
-              : 'hover:bg-subtle/35'
+        isDragging
+          ? 'opacity-60 bg-subtle/70'
+          : isFocused
+            ? 'bg-subtle/55 shadow-[inset_3px_0_0_var(--accent)]'
+            : isSkipped
+              ? 'bg-subtle/35 hover:bg-subtle/50'
+              : isSlippedUp
+                ? 'bg-destructive-soft/55 hover:bg-destructive-soft/75'
+                : 'hover:bg-subtle/35'
       }`}
     >
+      {dropPosition === 'before' && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-0.5 bg-accent"
+        />
+      )}
+      {dropPosition === 'after' && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-accent"
+        />
+      )}
+
       {/* Main Ledger Row */}
       <div className="flex items-start sm:items-center justify-between gap-2">
         {/* Left: Drag Handle, 44x44 Toggle, Title & Metadata */}
-        <div className="flex items-start sm:items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
+        <div className="flex items-start sm:items-center gap-1 sm:gap-2 min-w-0 flex-1">
           {isDraggable && (
-            <div
-              className="hidden sm:flex items-center justify-center w-5 h-11 text-muted/60 hover:text-sub cursor-grab active:cursor-grabbing shrink-0"
-              title="Drag to reorder"
-              aria-hidden="true"
+            <button
+              type="button"
+              onPointerDown={onReorderPointerDown ? handleReorderPointerDown : undefined}
+              onPointerMove={onReorderPointerMove}
+              onPointerUp={onReorderPointerUp}
+              onPointerCancel={onReorderPointerCancel}
+              aria-label={`Reorder ${habit.title}`}
+              title="Drag to reorder (or press Alt+↑ / Alt+↓)"
+              className="flex items-center justify-center w-7 sm:w-6 h-11 min-h-[44px] rounded-[6px] text-muted/70 hover:text-sub hover:bg-subtle/60 cursor-grab active:cursor-grabbing shrink-0 touch-none select-none transition-colors"
             >
               <GripVertical className="w-3.5 h-3.5" aria-hidden="true" />
-            </div>
+            </button>
           )}
 
           {/* 44x44px Completion / Status Control */}

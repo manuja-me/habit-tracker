@@ -1,12 +1,36 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { Habit, HabitLog, HabitLogStatus } from '../lib/types';
 import { calculateHabitStats } from '../lib/utils/streaks';
 import { calculateWeaningStatusMap } from '../lib/utils/tapering';
 import { getHabitCategoryLabel, HABIT_CATEGORIES, isHabitCategory } from '../lib/utils/categories';
+import {
+  getHabitSection,
+  moveHabitToTargetInSection,
+  type HabitSection,
+} from '../lib/utils/habit-reorder';
 import { MinimalHabitItem } from './MinimalHabitItem';
+
+export interface ReorderAnnouncement {
+  ts: number;
+  text: string;
+}
+
+interface DragSession {
+  habitId: string;
+  section: HabitSection;
+  pointerId: number;
+  captureTarget: HTMLButtonElement;
+  overHabitId: string | null;
+}
+
+interface DragState {
+  draggedHabitId: string;
+  overHabitId: string | null;
+  dropPosition: 'before' | 'after' | null;
+}
 
 interface DailyHabitsListProps {
   habits: Habit[];
@@ -20,6 +44,7 @@ interface DailyHabitsListProps {
   selectedDate: string;
   safeFocusedIndex: number;
   focusRequestId?: number;
+  reorderAnnouncement?: ReorderAnnouncement | null;
   onFocusIndex?: (index: number) => void;
   onToggleHabit: (
     habitId: string,
@@ -62,6 +87,7 @@ export function DailyHabitsList({
   selectedDate,
   safeFocusedIndex,
   focusRequestId = 0,
+  reorderAnnouncement = null,
   onFocusIndex,
   onToggleHabit,
   onEditHabit,
@@ -70,7 +96,10 @@ export function DailyHabitsList({
   onReorderHabits,
   onOpenAddModal,
 }: DailyHabitsListProps) {
-  const draggedHabitIdRef = useRef<string | null>(null);
+  const listContainerRef = useRef<HTMLDivElement | null>(null);
+  const dragSessionRef = useRef<DragSession | null>(null);
+  const [dragState, setDragState] = useState<DragState | null>(null);
+  const [pointerAnnouncement, setPointerAnnouncement] = useState<ReorderAnnouncement | null>(null);
   const toggleButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const lastHandledFocusRequestIdRef = useRef<number>(0);
 
@@ -89,6 +118,13 @@ export function DailyHabitsList({
     lastHandledFocusRequestIdRef.current = focusRequestId;
     const targetHabit = displayedDailyHabits[safeFocusedIndex];
     if (!targetHabit) return;
+    const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+    if (
+      activeEl instanceof HTMLElement &&
+      activeEl.closest('[data-habit-id]')?.getAttribute('data-habit-id') === targetHabit.id
+    ) {
+      return;
+    }
     toggleButtonRefs.current.get(targetHabit.id)?.focus();
   }, [focusRequestId, displayedDailyHabits, safeFocusedIndex]);
 
@@ -123,36 +159,197 @@ export function DailyHabitsList({
     [habitIndexMap, onFocusIndex]
   );
 
-  const handleDragStart = useCallback((habitId: string) => {
-    draggedHabitIdRef.current = habitId;
-  }, []);
-
-  const handleDragOver = useCallback((e: React.DragEvent<HTMLDivElement>) => {
-    e.preventDefault();
-  }, []);
-
-  const handleDrop = useCallback(
-    (targetHabitId: string) => {
-      const draggedHabitId = draggedHabitIdRef.current;
-      if (!draggedHabitId || draggedHabitId === targetHabitId) return;
-
-      const updated = [...habits];
-      const fromIndex = updated.findIndex((h) => h.id === draggedHabitId);
-      const toIndex = updated.findIndex((h) => h.id === targetHabitId);
-
-      if (fromIndex !== -1 && toIndex !== -1) {
-        const [movedItem] = updated.splice(fromIndex, 1);
-        updated.splice(toIndex, 0, movedItem);
-        onReorderHabits(updated);
+  const cancelActiveDrag = useCallback((announce: boolean) => {
+    const session = dragSessionRef.current;
+    if (!session) return;
+    try {
+      if (session.captureTarget.hasPointerCapture?.(session.pointerId)) {
+        session.captureTarget.releasePointerCapture(session.pointerId);
       }
-      draggedHabitIdRef.current = null;
+    } catch {
+      // Ignore release errors on detached or synthetic pointer targets
+    }
+    dragSessionRef.current = null;
+    setDragState(null);
+    if (announce) {
+      setPointerAnnouncement({ ts: Date.now(), text: 'Reordering cancelled.' });
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!dragState) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        cancelActiveDrag(true);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [dragState, cancelActiveDrag]);
+
+  const handleReorderPointerDown = useCallback(
+    (habitId: string, e: React.PointerEvent<HTMLButtonElement>) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      const habit = habitsById.get(habitId);
+      if (!habit) return;
+
+      const section = getHabitSection(habit);
+      const sectionHabits = section === 'dont' ? dontHabits : doHabits;
+      if (sectionHabits.length <= 1) return;
+
+      e.preventDefault();
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore capture failures in synthetic test environments
+      }
+
+      dragSessionRef.current = {
+        habitId,
+        section,
+        pointerId: e.pointerId,
+        captureTarget: e.currentTarget,
+        overHabitId: null,
+      };
+      setDragState({
+        draggedHabitId: habitId,
+        overHabitId: null,
+        dropPosition: null,
+      });
+      handleFocusRow(habitId);
     },
-    [habits, onReorderHabits]
+    [doHabits, dontHabits, habitsById, handleFocusRow]
   );
 
-  const handleDragEnd = useCallback(() => {
-    draggedHabitIdRef.current = null;
-  }, []);
+  const handleReorderPointerMove = useCallback(
+    (e: React.PointerEvent<HTMLButtonElement>) => {
+      const session = dragSessionRef.current;
+      if (!session || session.pointerId !== e.pointerId) return;
+
+      const sectionList = listContainerRef.current?.querySelector<HTMLElement>(
+        `[data-habit-section-list="${session.section}"]`
+      );
+      if (!sectionList) return;
+
+      const listRect = sectionList.getBoundingClientRect();
+      if (e.clientY < listRect.top || e.clientY > listRect.bottom) {
+        if (session.overHabitId !== null) {
+          session.overHabitId = null;
+          setDragState((prev) =>
+            prev ? { ...prev, overHabitId: null, dropPosition: null } : null
+          );
+        }
+        return;
+      }
+
+      const rowElements = sectionList.querySelectorAll<HTMLElement>('[data-habit-id]');
+      let targetHabitId: string | null = null;
+      let closestDistance = Number.POSITIVE_INFINITY;
+
+      for (const rowEl of rowElements) {
+        const rect = rowEl.getBoundingClientRect();
+        const rowId = rowEl.getAttribute('data-habit-id');
+        if (!rowId) continue;
+        if (e.clientY >= rect.top && e.clientY <= rect.bottom) {
+          targetHabitId = rowId;
+          break;
+        }
+        const midY = (rect.top + rect.bottom) / 2;
+        const distance = Math.abs(e.clientY - midY);
+        if (distance < closestDistance) {
+          closestDistance = distance;
+          targetHabitId = rowId;
+        }
+      }
+
+      if (!targetHabitId || targetHabitId === session.habitId) {
+        if (session.overHabitId !== null) {
+          session.overHabitId = null;
+          setDragState((prev) =>
+            prev ? { ...prev, overHabitId: null, dropPosition: null } : null
+          );
+        }
+        return;
+      }
+
+      const sectionHabits = session.section === 'dont' ? dontHabits : doHabits;
+      const fromSectionIndex = sectionHabits.findIndex((h) => h.id === session.habitId);
+      const toSectionIndex = sectionHabits.findIndex((h) => h.id === targetHabitId);
+      if (fromSectionIndex === -1 || toSectionIndex === -1) return;
+
+      const nextDropPosition: 'before' | 'after' =
+        toSectionIndex < fromSectionIndex ? 'before' : 'after';
+
+      if (session.overHabitId !== targetHabitId) {
+        session.overHabitId = targetHabitId;
+        setDragState((prev) =>
+          prev
+            ? {
+                ...prev,
+                overHabitId: targetHabitId,
+                dropPosition: nextDropPosition,
+              }
+            : null
+        );
+      }
+    },
+    [doHabits, dontHabits]
+  );
+
+  const handleReorderPointerUp = useCallback(
+    (e: React.PointerEvent<HTMLButtonElement>) => {
+      const session = dragSessionRef.current;
+      if (!session || session.pointerId !== e.pointerId) return;
+
+      try {
+        if (session.captureTarget.hasPointerCapture?.(session.pointerId)) {
+          session.captureTarget.releasePointerCapture(session.pointerId);
+        }
+      } catch {
+        // Ignore release errors on detached or synthetic pointer targets
+      }
+
+      const { habitId: draggedId, overHabitId: targetId, section } = session;
+      dragSessionRef.current = null;
+      setDragState(null);
+
+      if (!targetId || targetId === draggedId) return;
+
+      const sectionHabits = section === 'dont' ? dontHabits : doHabits;
+      const result = moveHabitToTargetInSection(habits, sectionHabits, draggedId, targetId);
+      if (!result.moved) return;
+
+      onReorderHabits(result.habits);
+      const nextGlobalIndex =
+        section === 'dont' ? doHabits.length + result.toSectionIndex : result.toSectionIndex;
+      onFocusIndex?.(nextGlobalIndex);
+
+      const movedHabit = habitsById.get(draggedId);
+      if (movedHabit) {
+        const sectionLabel = section === 'dont' ? 'Quit' : 'Build';
+        setPointerAnnouncement({
+          ts: Date.now(),
+          text: `Moved ${movedHabit.title} to position ${result.toSectionIndex + 1} of ${result.sectionTotal} in ${sectionLabel}.`,
+        });
+      }
+    },
+    [doHabits, dontHabits, habits, habitsById, onFocusIndex, onReorderHabits]
+  );
+
+  const handleReorderPointerCancel = useCallback(
+    (e: React.PointerEvent<HTMLButtonElement>) => {
+      const session = dragSessionRef.current;
+      if (!session || session.pointerId !== e.pointerId) return;
+      cancelActiveDrag(true);
+    },
+    [cancelActiveDrag]
+  );
+
+  const activeAnnouncement =
+    (pointerAnnouncement?.ts ?? 0) >= (reorderAnnouncement?.ts ?? 0)
+      ? (pointerAnnouncement?.text ?? '')
+      : (reorderAnnouncement?.text ?? '');
 
   const isFirstRun = habits.length === 0;
   const isCategoryFilter = isHabitCategory(filterCategory);
@@ -199,7 +396,12 @@ export function DailyHabitsList({
               primary: false,
             };
 
-  const renderLedgerSection = (sectionHabits: Habit[], heading: string, headingId: string) => (
+  const renderLedgerSection = (
+    sectionHabits: Habit[],
+    heading: string,
+    headingId: string,
+    section: HabitSection
+  ) => (
     <section aria-labelledby={headingId} className="space-y-2">
       <div className="flex items-baseline justify-between gap-2 px-0.5">
         <h2 id={headingId} className="font-serif text-lg font-medium tracking-[-0.01em] text-main">
@@ -210,6 +412,7 @@ export function DailyHabitsList({
 
       <div
         role="list"
+        data-habit-section-list={section}
         className="divide-y divide-[var(--border-subtle)] border-t border-b border-main bg-card"
       >
         {sectionHabits.map((habit) => {
@@ -221,6 +424,8 @@ export function DailyHabitsList({
           const isReplacementCompleted = replacementHabit
             ? Boolean(logs[`${replacementHabit.id}_${selectedDate}`]?.completed)
             : false;
+          const isDragging = dragState?.draggedHabitId === habit.id;
+          const dropPosition = dragState?.overHabitId === habit.id ? dragState.dropPosition : null;
 
           return (
             <MinimalHabitItem
@@ -234,16 +439,18 @@ export function DailyHabitsList({
               dateStr={selectedDate}
               isFocused={globalIdx === safeFocusedIndex}
               isDraggable={true}
+              isDragging={isDragging}
+              dropPosition={dropPosition}
               onRegisterToggleButton={registerToggleButton}
               onFocusRow={handleFocusRow}
               onToggle={onToggleHabit}
               onEdit={onEditHabit}
               onArchive={onArchiveHabit}
               onDelete={onDeleteHabit}
-              onDragStart={handleDragStart}
-              onDragOver={handleDragOver}
-              onDrop={handleDrop}
-              onDragEnd={handleDragEnd}
+              onReorderPointerDown={handleReorderPointerDown}
+              onReorderPointerMove={handleReorderPointerMove}
+              onReorderPointerUp={handleReorderPointerUp}
+              onReorderPointerCancel={handleReorderPointerCancel}
             />
           );
         })}
@@ -333,10 +540,16 @@ export function DailyHabitsList({
           </div>
         </div>
       ) : (
-        <div data-habit-list-container="true" className="space-y-7">
-          {doHabits.length > 0 && renderLedgerSection(doHabits, 'Build', 'habits-section-build')}
+        <div ref={listContainerRef} data-habit-list-container="true" className="space-y-7">
+          <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+            {activeAnnouncement}
+          </div>
 
-          {dontHabits.length > 0 && renderLedgerSection(dontHabits, 'Quit', 'habits-section-quit')}
+          {doHabits.length > 0 &&
+            renderLedgerSection(doHabits, 'Build', 'habits-section-build', 'do')}
+
+          {dontHabits.length > 0 &&
+            renderLedgerSection(dontHabits, 'Quit', 'habits-section-quit', 'dont')}
         </div>
       )}
     </div>

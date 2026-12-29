@@ -13,6 +13,7 @@ interface UseAppShortcutsOptions {
   displayedDailyHabits: Habit[];
   safeFocusedIndex: number;
   onNavigateHabit: (nextIndex: number) => void;
+  onReorderFocusedHabit?: (habitId: string, delta: -1 | 1) => void;
   logs: Record<string, HabitLog>;
   selectedDate: string;
   setSelectedDate: (date: string) => void;
@@ -31,6 +32,7 @@ export function useAppShortcuts({
   displayedDailyHabits,
   safeFocusedIndex,
   onNavigateHabit,
+  onReorderFocusedHabit,
   logs,
   selectedDate,
   setSelectedDate,
@@ -51,6 +53,7 @@ export function useAppShortcuts({
         displayedDailyHabits,
         safeFocusedIndex,
         onNavigateHabit,
+        onReorderFocusedHabit,
         logs,
         selectedDate,
         setSelectedDate,
@@ -73,6 +76,7 @@ export function useAppShortcuts({
     displayedDailyHabits,
     safeFocusedIndex,
     onNavigateHabit,
+    onReorderFocusedHabit,
     logs,
     selectedDate,
     setSelectedDate,
