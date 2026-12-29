@@ -5,17 +5,22 @@ import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { Award, X } from 'lucide-react';
 import {
-  useHabitStore,
+  useHabitStoreSelector,
+  useHabitStoreActions,
+  shallowEqual,
+  loadHistoricalLogs,
+  broadcastSignOut,
   clearLocalUserData,
   createHabitStoreSnapshot,
   hydrateHabitStore,
   reconcileHydratedLocalData,
   setCurrentUser,
+  subscribeToSignOut,
   type InitialHabitStoreData,
 } from '../lib/store';
 import { Habit, HabitLogStatus } from '../lib/types';
 import {
-  calculateHabitStats,
+  createHabitStatsCache,
   isDaySkipped,
   isDaySuccessful,
   isWeeklyHabitSatisfiedForWeek,
@@ -23,7 +28,7 @@ import {
 import { getTodayDateString, isHabitDueOnDate } from '../lib/utils/date';
 import { calculateGamificationProfile } from '../lib/utils/gamification';
 import { signOutAction, type AppUser } from '../lib/server/auth';
-import { createBrowserSupabaseClient } from '../lib/supabase/client';
+import { isAuthError } from '../lib/auth/errors';
 import { useAppShortcuts } from '../lib/hooks/useAppShortcuts';
 import {
   readSingleKeyShortcutsEnabled,
@@ -174,12 +179,30 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
   const [isVaultReady, setIsVaultReady] = useState<boolean>(true);
 
   const {
-    habits,
+    activeHabits: habits,
     logs,
+    habitLogVersions,
     currentUser,
     lastAccountActiveAt,
     isInitialSyncDone,
     isHistoryLoaded,
+    syncError,
+  } = useHabitStoreSelector(
+    (state) => ({
+      activeHabits: state.activeHabits,
+      logs: state.logs,
+      habitLogVersions: state.habitLogVersions,
+      currentUser: state.currentUser,
+      lastAccountActiveAt: state.lastAccountActiveAt,
+      isInitialSyncDone: state.isInitialSyncDone,
+      isHistoryLoaded: state.isHistoryLoaded,
+      syncError: state.syncError,
+    }),
+    shallowEqual,
+    initialSnapshot
+  );
+
+  const {
     toggleHabit,
     saveHabitLogsBatch,
     addHabit,
@@ -188,8 +211,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     restoreHabit,
     deleteHabit,
     reorderHabits,
-    loadHistoricalLogs,
-  } = useHabitStore(initialSnapshot);
+  } = useHabitStoreActions();
 
   const [selectedDate, setSelectedDate] = useState<string>(initialData.initialDate);
   const [activeTab, setActiveTab] = useState<ActiveTab>(initialData.initialTab);
@@ -351,27 +373,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
       void loadHistoricalLogs();
     }, 1500);
     return () => window.clearTimeout(timer);
-  }, [isUnlocked, isInitialSyncDone, isHistoryLoaded, habits, loadHistoricalLogs]);
-
-  // Redirect if session signs out in another tab or expires
-  useEffect(() => {
-    const supabase = createBrowserSupabaseClient();
-    if (!supabase) return;
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((event) => {
-      if (event === 'SIGNED_OUT') {
-        clearLocalUserData();
-        setCurrentUser(null);
-        setIsUnlocked(false);
-        setIsVaultReady(false);
-        router.replace('/login');
-      }
-    });
-    return () => {
-      subscription.unsubscribe();
-    };
-  }, [router]);
+  }, [isUnlocked, isInitialSyncDone, isHistoryLoaded, habits]);
 
   const handleSessionExpired = useCallback(() => {
     clearLocalUserData();
@@ -381,8 +383,24 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     router.replace('/login');
   }, [router]);
 
+  // Redirect if another tab signs out via native cross-tab messaging
+  useEffect(() => {
+    if (!currentUser) return;
+    return subscribeToSignOut(handleSessionExpired);
+  }, [currentUser, handleSessionExpired]);
+
+  // Redirect if a Server Action reports an expired session or account change
+  useEffect(() => {
+    if (!currentUser || !isAuthError(syncError)) return;
+    const timer = window.setTimeout(() => {
+      handleSessionExpired();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [currentUser, syncError, handleSessionExpired]);
+
   const handleSignOut = useCallback(async () => {
     await signOutAction();
+    broadcastSignOut();
     clearLocalUserData();
     setCurrentUser(null);
     setActiveTab('today');
@@ -406,13 +424,11 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     return habits.filter((h) => isHabitDueOnDate(h, selectedDate));
   }, [habits, selectedDate]);
 
+  const todayStr = getTodayDateString();
+  const [statsCache] = useState(() => createHabitStatsCache());
   const statsMap = useMemo(() => {
-    const map: Record<string, ReturnType<typeof calculateHabitStats>> = {};
-    habits.forEach((h) => {
-      map[h.id] = calculateHabitStats(h, logs);
-    });
-    return map;
-  }, [habits, logs]);
+    return statsCache.getStatsMap(habits, logs, habitLogVersions, todayStr);
+  }, [statsCache, habits, logs, habitLogVersions, todayStr]);
 
   const { completedCount, totalCount } = useMemo(() => {
     const activeDue = dueHabits.filter(
@@ -798,6 +814,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
           habits={habits}
           logs={logs}
           profile={gamificationProfile}
+          statsMap={statsMap}
         />
       )}
 
