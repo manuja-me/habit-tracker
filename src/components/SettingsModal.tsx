@@ -150,7 +150,7 @@ function SettingsModalDialog({
     syncTimerRef.current = window.setTimeout(() => setJustSynced(false), 2000);
   };
 
-  const handleProfileSubmit = async (e: React.FormEvent) => {
+  const handleProfileSubmit = async (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (isSavingProfile) return;
     setProfileMsg(null);
@@ -176,7 +176,7 @@ function SettingsModalDialog({
     }
   };
 
-  const handlePasswordSubmit = async (e: React.FormEvent) => {
+  const handlePasswordSubmit = async (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (isSavingPassword) return;
     setPasswordMsg(null);

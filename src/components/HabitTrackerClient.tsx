@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo, useEffect, useCallback, useSyncExternalStore } from 'react';
+import { useState, useMemo, useEffect, useCallback, useSyncExternalStore } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { Award, X } from 'lucide-react';
@@ -761,7 +761,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
           aria-live="polite"
           className="fixed bottom-24 md:bottom-6 right-4 sm:right-6 z-50 max-w-xs pl-4 pr-2 py-3 bg-card border border-main border-l-4 border-l-positive rounded-[12px] shadow-dialog dialog-panel-in flex items-center gap-3"
         >
-          <div className="w-9 h-9 rounded-[8px] bg-positive-soft text-positive flex items-center justify-center flex-shrink-0">
+          <div className="w-9 h-9 rounded-[8px] bg-positive-soft text-positive flex items-center justify-center shrink-0">
             <Award className="w-5 h-5" aria-hidden="true" />
           </div>
           <div className="min-w-0 flex-1">
@@ -774,7 +774,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
             type="button"
             aria-label="Dismiss notification"
             onClick={() => setDismissedToastLevel(levelUpToast.level)}
-            className="flex h-11 w-11 min-h-[44px] min-w-[44px] flex-shrink-0 items-center justify-center rounded-[8px] text-sub hover:text-main hover:bg-subtle transition-colors"
+            className="flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-[8px] text-sub hover:text-main hover:bg-subtle transition-colors"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>

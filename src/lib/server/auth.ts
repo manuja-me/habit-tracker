@@ -5,8 +5,10 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { createServerSupabaseClient } from '../supabase/server';
 import {
   hasRecoveryAmr,
+  isLoopbackHost,
   isValidEmail,
   isValidUuid,
+  parseConfiguredAppOrigin,
   safeAvatarUrl,
   validateDisplayName,
   validatePassword,
@@ -16,7 +18,6 @@ import { mapAuthUser, type AppUser, type ProfileRow } from './habit-data';
 export type { AppUser };
 
 const HOST_HEADER_RE = /^[a-zA-Z0-9.-]+(:\d+)?$/;
-const LOOPBACK_HOST_RE = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
 
 // Ensure avatar URLs are always validated via safeAvatarUrl
 function withSafeAvatar(user: AppUser): AppUser {
@@ -24,22 +25,14 @@ function withSafeAvatar(user: AppUser): AppUser {
 }
 
 async function getAppOrigin(): Promise<string | null> {
-  const configured = process.env.NEXT_PUBLIC_APP_URL?.trim();
-  if (configured) {
-    try {
-      const parsed = new URL(configured);
-      const isLocal = parsed.protocol === 'http:' && LOOPBACK_HOST_RE.test(parsed.host);
-      if ((isLocal || parsed.protocol === 'https:') && !parsed.username && !parsed.password) {
-        return parsed.origin;
-      }
-    } catch {
-      // Fall through to platform origin or loopback header
-    }
+  const configuredOrigin = parseConfiguredAppOrigin(process.env.NEXT_PUBLIC_APP_URL);
+  if (configuredOrigin) {
+    return configuredOrigin;
   }
 
   const headerList = await headers();
   const rawHost = headerList.get('host')?.trim() || '';
-  if (LOOPBACK_HOST_RE.test(rawHost)) {
+  if (isLoopbackHost(rawHost)) {
     return `http://${rawHost}`;
   }
 
@@ -54,36 +47,6 @@ async function getAppOrigin(): Promise<string | null> {
   }
 
   return null;
-}
-
-export async function getCurrentUserAction(): Promise<AppUser | null> {
-  try {
-    const supabase = await createServerSupabaseClient();
-    if (!supabase) return null;
-
-    const {
-      data: { user: authUser },
-      error,
-    } = await supabase.auth.getUser();
-    if (error || !authUser || !isValidUuid(authUser.id)) {
-      return null;
-    }
-
-    let profile: { display_name?: string | null; avatar_url?: string | null } | null = null;
-    const { data: profileRow, error: profileError } = await supabase
-      .from('profiles')
-      .select('display_name, avatar_url')
-      .eq('id', authUser.id)
-      .maybeSingle();
-
-    if (!profileError && profileRow) {
-      profile = profileRow;
-    }
-
-    return withSafeAvatar(mapAuthUser(authUser, profile));
-  } catch {
-    return null;
-  }
 }
 
 export async function requireAuth(options?: { includeProfile?: boolean }): Promise<{

@@ -14,8 +14,15 @@ This repository uses [Lefthook](https://github.com/evilmartians/lefthook), ESLin
 
 ### Install Git Hooks
 
+Running `npm install` or `npm ci` installs Git hooks automatically via the `prepare` script in `package.json`:
+
 ```bash
 npm ci
+```
+
+If you ever reset or modify your local Git hooks, you can re-sync them manually with:
+
+```bash
 npx lefthook install
 ```
 
@@ -40,3 +47,4 @@ Run the same checks executed in GitHub Actions (`.github/workflows/ci.yml`) loca
 - `npm run typecheck` — Run strict TypeScript typechecking (`tsc --noEmit`)
 - `npm test` — Run all automated tests (`node --experimental-strip-types --test tests/*.test.mjs`)
 - `npm run build` — Build the production Next.js bundle
+- `npm audit --audit-level=high` — Check dependencies for high or critical security advisories

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { Bell, Check, Clock, ShieldAlert } from 'lucide-react';
 import { ModalShell } from './ui/ModalShell';
 
