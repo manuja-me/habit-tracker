@@ -21,6 +21,7 @@ import {
   type ProfileRow,
 } from './habit-data';
 import type {
+  ActionErrorKind,
   Habit,
   HabitCategory,
   HabitFrequency,
@@ -118,6 +119,81 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 const OWNERSHIP_OR_FK_ERROR_CODES = new Set(['42501', '23503']);
 
+const PERMANENT_PG_ERROR_CODES = new Set([
+  '42501', // insufficient_privilege / RLS violation
+  '23503', // foreign_key_violation
+  '23502', // not_null_violation
+  '23514', // check_violation
+  '22P02', // invalid_text_representation
+  '22003', // numeric_value_out_of_range
+  '22007', // invalid_datetime_format
+  'PGRST116',
+  'PGRST204',
+  'PGRST301',
+]);
+
+function classifyServerActionError(err: unknown): ActionErrorKind {
+  if (err instanceof Error) {
+    if (
+      err.message === 'Unauthorized: Valid session required.' ||
+      err.message.startsWith('Unauthorized:')
+    ) {
+      return 'auth';
+    }
+    if (
+      err.message === 'The signed-in account changed. Please sign in again.' ||
+      err.message === 'Invalid authenticated user ID.'
+    ) {
+      return 'permanent';
+    }
+  }
+  if (err && typeof err === 'object') {
+    const maybeErr = err as { code?: unknown; status?: unknown; statusCode?: unknown };
+    if (typeof maybeErr.code === 'string' && PERMANENT_PG_ERROR_CODES.has(maybeErr.code)) {
+      return 'permanent';
+    }
+    const status =
+      typeof maybeErr.status === 'number'
+        ? maybeErr.status
+        : typeof maybeErr.statusCode === 'number'
+          ? maybeErr.statusCode
+          : null;
+    if (status !== null) {
+      if (status === 401) return 'auth';
+      if (status === 408 || status === 429 || status >= 500) return 'retryable';
+      if (status >= 400 && status < 500) return 'permanent';
+    }
+  }
+  return 'retryable';
+}
+
+function permanentActionError(error: string): {
+  success: false;
+  error: string;
+  errorKind: 'permanent';
+  retryable: false;
+} {
+  return { success: false, error, errorKind: 'permanent', retryable: false };
+}
+
+function caughtActionError(
+  err: unknown,
+  defaultMessage: string
+): {
+  success: false;
+  error: string;
+  errorKind: ActionErrorKind;
+  retryable: boolean;
+} {
+  const errorKind = classifyServerActionError(err);
+  return {
+    success: false,
+    error: getErrorMessage(err, defaultMessage),
+    errorKind,
+    retryable: errorKind === 'retryable',
+  };
+}
+
 function getErrorMessage(err: unknown, defaultMessage = 'An unexpected error occurred'): string {
   if (
     err instanceof Error &&
@@ -161,24 +237,37 @@ export type { ActionUserSummary };
 
 type OwnedTable = 'habits' | 'projects' | 'project_groups';
 
+type MutationActionResult = {
+  success: boolean;
+  error?: string;
+  errorKind?: ActionErrorKind;
+  retryable?: boolean;
+};
+
 async function deleteOwnedRecord(
   table: OwnedTable,
   id: string,
   expectedUserId: string | undefined,
   invalidIdMessage: string,
   defaultErrorMessage: string
-): Promise<{ success: boolean; error?: string }> {
+): Promise<MutationActionResult> {
   try {
     const { supabase, user } = await requireExpectedAccount(expectedUserId);
     if (!isValidUuid(id)) {
-      return { success: false, error: invalidIdMessage };
+      return permanentActionError(invalidIdMessage);
     }
 
     const { error } = await supabase.from(table).delete().eq('id', id).eq('user_id', user.id);
     if (error) throw error;
     return { success: true };
   } catch (err: unknown) {
-    return { success: false, error: getErrorMessage(err, defaultErrorMessage) };
+    const errorKind = classifyServerActionError(err);
+    return {
+      success: false,
+      error: getErrorMessage(err, defaultErrorMessage),
+      errorKind,
+      retryable: errorKind === 'retryable',
+    };
   }
 }
 
@@ -231,6 +320,8 @@ export async function getHabitsAndLogsAction(
   syncedAt?: string;
   windowStartDate?: string;
   error?: string;
+  errorKind?: ActionErrorKind;
+  retryable?: boolean;
   user?: ActionUserSummary;
 }> {
   try {
@@ -315,10 +406,13 @@ export async function getHabitsAndLogsAction(
       user: userSummary,
     };
   } catch (err: unknown) {
+    const errorKind = classifyServerActionError(err);
     return {
       success: false,
       isConfigured: Boolean(getPublicSupabaseConfig()),
       error: getErrorMessage(err, 'Failed to fetch data'),
+      errorKind,
+      retryable: errorKind === 'retryable',
     };
   }
 }
@@ -530,7 +624,12 @@ function validateHabitFields(
 export async function saveHabitAction(
   habit: Habit,
   expectedUserId?: string
-): Promise<{ success: boolean; error?: string }> {
+): Promise<{
+  success: boolean;
+  error?: string;
+  errorKind?: ActionErrorKind;
+  retryable?: boolean;
+}> {
   let replacementId: string | null = null;
   try {
     const { supabase, user } = await requireExpectedAccount(expectedUserId);
@@ -539,7 +638,7 @@ export async function saveHabitAction(
       replacementMode: 'quit-only',
     });
     if (validation.error) {
-      return { success: false, error: validation.error };
+      return permanentActionError(validation.error);
     }
     replacementId = validation.replacementId;
 
@@ -582,6 +681,7 @@ export async function saveHabitAction(
     await upsertOwnedRecord(supabase, 'habits', habit.id, user.id, habitPayload);
     return { success: true };
   } catch (err: unknown) {
+    const errorKind = classifyServerActionError(err);
     return {
       success: false,
       error: getWriteErrorMessage(
@@ -589,6 +689,8 @@ export async function saveHabitAction(
         'Failed to save habit',
         replacementId ? 'Replacement habit not found.' : undefined
       ),
+      errorKind,
+      retryable: errorKind === 'retryable',
     };
   }
 }
@@ -596,7 +698,12 @@ export async function saveHabitAction(
 export async function deleteHabitAction(
   habitId: string,
   expectedUserId?: string
-): Promise<{ success: boolean; error?: string }> {
+): Promise<{
+  success: boolean;
+  error?: string;
+  errorKind?: ActionErrorKind;
+  retryable?: boolean;
+}> {
   return deleteOwnedRecord(
     'habits',
     habitId,
@@ -609,12 +716,17 @@ export async function deleteHabitAction(
 export async function saveHabitLogAction(
   log: HabitLog,
   expectedUserId?: string
-): Promise<{ success: boolean; error?: string }> {
+): Promise<{
+  success: boolean;
+  error?: string;
+  errorKind?: ActionErrorKind;
+  retryable?: boolean;
+}> {
   try {
     const { supabase, user } = await requireExpectedAccount(expectedUserId);
     const validation = validateHabitLogInput(log, 'format');
     if (!validation.valid) {
-      return { success: false, error: validation.error };
+      return permanentActionError(validation.error);
     }
 
     const { error } = await supabase
@@ -624,9 +736,12 @@ export async function saveHabitLogAction(
     if (error) throw error;
     return { success: true };
   } catch (err: unknown) {
+    const errorKind = classifyServerActionError(err);
     return {
       success: false,
       error: getWriteErrorMessage(err, 'Failed to save habit log', 'Habit not found.'),
+      errorKind,
+      retryable: errorKind === 'retryable',
     };
   }
 }
@@ -634,11 +749,17 @@ export async function saveHabitLogAction(
 export async function saveHabitLogsBatchAction(
   logs: HabitLog[],
   expectedUserId?: string
-): Promise<{ success: boolean; error?: string; missingHabitIds?: string[] }> {
+): Promise<{
+  success: boolean;
+  error?: string;
+  errorKind?: ActionErrorKind;
+  retryable?: boolean;
+  missingHabitIds?: string[];
+}> {
   try {
     const { supabase, user } = await requireExpectedAccount(expectedUserId);
     if (!Array.isArray(logs) || logs.length > 500) {
-      return { success: false, error: 'Invalid habit logs payload.' };
+      return permanentActionError('Invalid habit logs payload.');
     }
     if (logs.length === 0) {
       return { success: true, missingHabitIds: [] };
@@ -648,7 +769,7 @@ export async function saveHabitLogsBatchAction(
     for (const log of logs) {
       const validation = validateHabitLogInput(log, 'format');
       if (!validation.valid) {
-        return { success: false, error: validation.error };
+        return permanentActionError(validation.error);
       }
       dedupedByKey.set(`${log.habit_id}_${log.date}`, log);
     }
@@ -687,9 +808,12 @@ export async function saveHabitLogsBatchAction(
 
     return { success: true, missingHabitIds };
   } catch (err: unknown) {
+    const errorKind = classifyServerActionError(err);
     return {
       success: false,
       error: getWriteErrorMessage(err, 'Failed to save habit logs', 'Habit not found.'),
+      errorKind,
+      retryable: errorKind === 'retryable',
     };
   }
 }
@@ -697,11 +821,16 @@ export async function saveHabitLogsBatchAction(
 export async function reorderHabitsAction(
   orderedHabits: Habit[],
   expectedUserId?: string
-): Promise<{ success: boolean; error?: string }> {
+): Promise<{
+  success: boolean;
+  error?: string;
+  errorKind?: ActionErrorKind;
+  retryable?: boolean;
+}> {
   try {
     const { supabase, user } = await requireExpectedAccount(expectedUserId);
     if (!Array.isArray(orderedHabits) || orderedHabits.length > 500) {
-      return { success: false, error: 'Invalid habit reorder payload.' };
+      return permanentActionError('Invalid habit reorder payload.');
     }
     if (
       orderedHabits.some(
@@ -714,7 +843,7 @@ export async function reorderHabitsAction(
           h.order > 100_000
       )
     ) {
-      return { success: false, error: 'Invalid habit item in reorder payload.' };
+      return permanentActionError('Invalid habit item in reorder payload.');
     }
 
     const results = await Promise.all(
@@ -730,7 +859,7 @@ export async function reorderHabitsAction(
     if (failed?.error) throw failed.error;
     return { success: true };
   } catch (err: unknown) {
-    return { success: false, error: getErrorMessage(err, 'Failed to reorder habits') };
+    return caughtActionError(err, 'Failed to reorder habits');
   }
 }
 
@@ -738,11 +867,16 @@ export async function saveDayNoteAction(
   date: string,
   content: string,
   expectedUserId?: string
-): Promise<{ success: boolean; error?: string }> {
+): Promise<{
+  success: boolean;
+  error?: string;
+  errorKind?: ActionErrorKind;
+  retryable?: boolean;
+}> {
   try {
     const { supabase, user } = await requireExpectedAccount(expectedUserId);
     if (!date || typeof date !== 'string' || !DATE_RE.test(date)) {
-      return { success: false, error: 'Invalid date format.' };
+      return permanentActionError('Invalid date format.');
     }
 
     void purgeExpiredDayNotes(supabase, user.id).catch(() => {});
@@ -771,7 +905,7 @@ export async function saveDayNoteAction(
 
     return { success: true };
   } catch (err: unknown) {
-    return { success: false, error: getErrorMessage(err, 'Failed to save note') };
+    return caughtActionError(err, 'Failed to save note');
   }
 }
 

@@ -117,3 +117,5 @@ export interface Project {
   order: number;
   created_at: string;
 }
+
+export type ActionErrorKind = 'retryable' | 'permanent' | 'auth';

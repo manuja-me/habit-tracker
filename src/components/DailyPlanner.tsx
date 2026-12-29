@@ -268,38 +268,25 @@ export const DailyPlanner = React.memo(function DailyPlanner({
   initialSnapshot,
   headingLevel = 'h2',
 }: DailyPlannerProps) {
-  const { dayNotes, currentUser, isSyncing, syncError, isCloudReady } = useHabitStoreSelector(
-    (state) => ({
-      dayNotes: state.dayNotes,
-      currentUser: state.currentUser,
-      isSyncing: state.isSyncing,
-      syncError: state.syncError,
-      isCloudReady: state.isCloudReady,
-    }),
-    shallowEqual,
-    initialSnapshot
-  );
+  const { dayNotes, currentUser, isSyncing, syncError, isCloudReady, isOnline } =
+    useHabitStoreSelector(
+      (state) => ({
+        dayNotes: state.dayNotes,
+        currentUser: state.currentUser,
+        isSyncing: state.isSyncing,
+        syncError: state.syncError,
+        isCloudReady: state.isCloudReady,
+        isOnline: state.isOnline,
+      }),
+      shallowEqual,
+      initialSnapshot
+    );
   const { saveDayNote } = useHabitStoreActions();
   const isHydrated = useIsHydrated();
   const todayStr = isHydrated ? getTodayDateString() : selectedDate || getTodayDateString();
   const [prevSelectedDate, setPrevSelectedDate] = useState(selectedDate);
   const [anchorDate, setAnchorDate] = useState<string>(selectedDate || todayStr);
   const [pendingDates, setPendingDates] = useState<Record<string, boolean>>({});
-  const [isOnline, setIsOnline] = useState<boolean>(true);
-
-  useEffect(() => {
-    const syncOnlineStatus = () => setIsOnline(navigator.onLine);
-    const timer = window.setTimeout(syncOnlineStatus, 0);
-    const handleOnline = () => setIsOnline(true);
-    const handleOffline = () => setIsOnline(false);
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
-    };
-  }, []);
 
   if (selectedDate !== prevSelectedDate) {
     setPrevSelectedDate(selectedDate);

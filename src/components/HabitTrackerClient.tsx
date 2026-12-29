@@ -10,6 +10,7 @@ import {
   shallowEqual,
   loadHistoricalLogs,
   broadcastSignOut,
+  clearAppShellCache,
   clearLocalUserData,
   createHabitStoreSnapshot,
   hydrateHabitStore,
@@ -471,6 +472,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
   const handleSessionExpired = useCallback(() => {
     clearAllTimers();
     clearLocalUserData();
+    void clearAppShellCache();
     setCurrentUser(null);
     setIsUnlocked(false);
     setIsVaultReady(false);
@@ -497,6 +499,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     clearAllTimers();
     broadcastSignOut();
     clearLocalUserData();
+    await clearAppShellCache();
     setCurrentUser(null);
     setActiveTab('today');
     setIsUnlocked(false);
