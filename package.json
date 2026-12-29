@@ -2,6 +2,10 @@
   "name": "habit-tracker",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -10,7 +14,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test tests/*.test.mjs",
+    "test": "node --test tests/*.test.mjs",
     "prepare": "node -e \"const fs=require('fs'),cp=require('child_process');const ci=process.env.CI;if((ci&&ci!=='false'&&ci!=='0')||!fs.existsSync('.git'))process.exit(0);let bin;try{bin=require.resolve('lefthook');}catch{process.exit(0);}cp.spawnSync(process.execPath,[bin,'install'],{stdio:'inherit'});\""
   },
   "dependencies": {
