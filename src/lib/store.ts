@@ -68,6 +68,8 @@ export interface HabitStoreState {
   isInitialSyncDone: boolean;
   isSyncing: boolean;
   isHistoryLoaded: boolean;
+  isLoadingHistory: boolean;
+  historyError: string | null;
   syncError: string | null;
   isCloudReady: boolean;
 }
@@ -91,6 +93,8 @@ export function createHabitStoreSnapshot(data: InitialHabitStoreData): HabitStor
     isInitialSyncDone: !loadError,
     isSyncing: false,
     isHistoryLoaded: false,
+    isLoadingHistory: false,
+    historyError: null,
     syncError: loadError,
     isCloudReady: data.isConfigured,
   };
@@ -106,6 +110,8 @@ let globalLastAccountActiveAt: string | null = null;
 let globalLogsWatermark: string | null = null;
 let globalWindowStartDate: string | null = null;
 let globalIsHistoryLoaded = false;
+let globalIsLoadingHistory = false;
+let globalHistoryError: string | null = null;
 let globalIsCloudReady = true;
 let globalIsSyncing = false;
 let globalSyncError: string | null = null;
@@ -233,6 +239,8 @@ const INITIAL_STATE: HabitStoreState = {
   isInitialSyncDone: false,
   isSyncing: false,
   isHistoryLoaded: false,
+  isLoadingHistory: false,
+  historyError: null,
   syncError: null,
   isCloudReady: true,
 };
@@ -323,6 +331,8 @@ function updateStoreSnapshot() {
     storeSnapshot.isInitialSyncDone === isInitialSyncDone &&
     storeSnapshot.isSyncing === globalIsSyncing &&
     storeSnapshot.isHistoryLoaded === globalIsHistoryLoaded &&
+    storeSnapshot.isLoadingHistory === globalIsLoadingHistory &&
+    storeSnapshot.historyError === globalHistoryError &&
     storeSnapshot.syncError === globalSyncError &&
     storeSnapshot.isCloudReady === globalIsCloudReady
   ) {
@@ -342,6 +352,8 @@ function updateStoreSnapshot() {
     isInitialSyncDone,
     isSyncing: globalIsSyncing,
     isHistoryLoaded: globalIsHistoryLoaded,
+    isLoadingHistory: globalIsLoadingHistory,
+    historyError: globalHistoryError,
     syncError: globalSyncError,
     isCloudReady: globalIsCloudReady,
   };
@@ -871,6 +883,8 @@ export function clearLocalUserData() {
   globalIsCloudReady = true;
   globalIsSyncing = false;
   globalIsHistoryLoaded = false;
+  globalIsLoadingHistory = false;
+  globalHistoryError = null;
   globalLogsWatermark = null;
   globalWindowStartDate = null;
   globalSyncError = null;
@@ -981,6 +995,8 @@ export function hydrateHabitStore(data: InitialHabitStoreData): void {
   globalLogsWatermark = loadError ? null : normalizeValidWatermark(data.syncedAt);
   globalWindowStartDate = loadError ? null : (data.windowStartDate ?? null);
   globalIsHistoryLoaded = false;
+  globalIsLoadingHistory = false;
+  globalHistoryError = null;
   globalIsCloudReady = data.isConfigured;
   globalIsSyncing = false;
   globalSyncError = loadError;
@@ -1002,6 +1018,8 @@ export function hydrateHabitStore(data: InitialHabitStoreData): void {
     isInitialSyncDone,
     isSyncing: false,
     isHistoryLoaded: globalIsHistoryLoaded,
+    isLoadingHistory: globalIsLoadingHistory,
+    historyError: globalHistoryError,
     syncError: globalSyncError,
     isCloudReady: globalIsCloudReady,
   };
@@ -1106,6 +1124,26 @@ export function reconcileHydratedLocalData(userId: string): boolean {
       }
     }
 
+    if (globalIsCloudReady && globalWindowStartDate) {
+      let cachedHistoryLoaded = false;
+      try {
+        cachedHistoryLoaded = localStorage.getItem(getHistoryLoadedStorageKey(userId)) === 'true';
+      } catch {}
+      if (cachedHistoryLoaded) {
+        const activeHabitIds = new Set(mergedHabits.map((h) => h.id));
+        for (const [key, log] of Object.entries(localData.logs)) {
+          if (
+            activeHabitIds.has(log.habit_id) &&
+            log.date < globalWindowStartDate &&
+            !(key in mergedLogs)
+          ) {
+            mergedLogs[key] = log;
+          }
+        }
+        globalIsHistoryLoaded = true;
+      }
+    }
+
     globalHabits = mergedHabits;
     globalLogs = mergedLogs;
     globalDayNotes = mergedNotes;
@@ -1163,6 +1201,11 @@ export function reconcileHydratedLocalData(userId: string): boolean {
 let activeSyncPromise: Promise<void> | null = null;
 let activeHistoryPromise: Promise<void> | null = null;
 
+const HISTORY_LOAD_ERROR_MESSAGE =
+  "Couldn't load older habit history. Showing the last 60 days for now.";
+const HISTORY_UNCONFIGURED_ERROR_MESSAGE =
+  'Cloud history is currently unavailable. Showing the last 60 days for now.';
+
 async function executeHistoricalLogLoad(): Promise<void> {
   const user = globalCurrentUser;
   if (!isUnlocked() || !user || !globalIsCloudReady) return;
@@ -1171,16 +1214,23 @@ async function executeHistoricalLogLoad(): Promise<void> {
 
   const generation = sessionGeneration;
   activeHistoryPromise = (async () => {
+    globalIsLoadingHistory = true;
+    globalHistoryError = null;
+    updateStoreSnapshot();
     try {
       const res = await getHistoricalHabitLogsAction(user.id, globalWindowStartDate ?? undefined);
       if (generation !== sessionGeneration || !isUnlocked()) return;
+      if (!res.isConfigured) {
+        globalHistoryError = HISTORY_UNCONFIGURED_ERROR_MESSAGE;
+        return;
+      }
       if (!res.success) {
         if (isAuthError(res.error)) {
           globalSyncError = res.error ?? 'Unauthorized: Valid session required.';
         }
+        globalHistoryError = HISTORY_LOAD_ERROR_MESSAGE;
         return;
       }
-      if (!res.isConfigured) return;
 
       const activeHabitIds = new Set(globalHabits.map((h) => h.id));
       const incomingLogs = res.logs || {};
@@ -1197,6 +1247,7 @@ async function executeHistoricalLogLoad(): Promise<void> {
         }
       }
 
+      globalHistoryError = null;
       globalIsHistoryLoaded = true;
       try {
         localStorage.setItem(getHistoryLoadedStorageKey(user.id), 'true');
@@ -1208,9 +1259,15 @@ async function executeHistoricalLogLoad(): Promise<void> {
         schedulePersistLocalData(globalHabits, globalLogs, user.id);
         broadcastLogDelta(deltaLogs);
       }
-      updateStoreSnapshot();
     } catch {
-      // Leave globalIsHistoryLoaded false so subsequent attempts can retry
+      if (generation === sessionGeneration && isUnlocked()) {
+        globalHistoryError = HISTORY_LOAD_ERROR_MESSAGE;
+      }
+    } finally {
+      if (generation === sessionGeneration) {
+        globalIsLoadingHistory = false;
+        updateStoreSnapshot();
+      }
     }
   })().finally(() => {
     if (generation === sessionGeneration) activeHistoryPromise = null;
@@ -1908,6 +1965,8 @@ export function useHabitStore(initialSnapshot?: HabitStoreState) {
     isInitialSyncDone: store.isInitialSyncDone,
     isSyncing: store.isSyncing,
     isHistoryLoaded: store.isHistoryLoaded,
+    isLoadingHistory: store.isLoadingHistory,
+    historyError: store.historyError,
     syncError: store.syncError,
     isCloudReady: store.isCloudReady,
     ...actions,
