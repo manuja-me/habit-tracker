@@ -9,6 +9,7 @@ const {
   isValidUuid,
   isValidEmail,
   parseConfiguredAppOrigin,
+  validateEmail,
   validatePassword,
   validateDisplayName,
   sanitizeRedirectPath,
@@ -171,6 +172,31 @@ test('isValidEmail accepts valid emails and rejects malformed or oversized input
   assert.equal(isValidEmail(''), false);
   assert.equal(isValidEmail(null), false);
   assert.equal(isValidEmail(undefined), false);
+});
+
+test('validateEmail trims, lowercases, accepts valid addresses, and rejects invalid inputs', () => {
+  assert.deepEqual(validateEmail('alice@example.com'), {
+    valid: true,
+    email: 'alice@example.com',
+  });
+  assert.deepEqual(validateEmail('  Alice.Smith+Tag@Sub.Example.CO.UK  '), {
+    valid: true,
+    email: 'alice.smith+tag@sub.example.co.uk',
+  });
+
+  const expectedError = {
+    valid: false,
+    error: 'Please enter a valid email address.',
+  };
+  assert.deepEqual(validateEmail(''), expectedError);
+  assert.deepEqual(validateEmail('   '), expectedError);
+  assert.deepEqual(validateEmail('alice.example.com'), expectedError);
+  assert.deepEqual(validateEmail('alice @example.com'), expectedError);
+  assert.deepEqual(validateEmail('alice@domain'), expectedError);
+  assert.deepEqual(validateEmail('alice@domain.c'), expectedError);
+  assert.deepEqual(validateEmail(`${'a'.repeat(244)}@example.com`), expectedError);
+  assert.deepEqual(validateEmail(/** @type {any} */ (null)), expectedError);
+  assert.deepEqual(validateEmail(/** @type {any} */ (undefined)), expectedError);
 });
 
 test('validatePassword enforces length bounds (8..128)', () => {

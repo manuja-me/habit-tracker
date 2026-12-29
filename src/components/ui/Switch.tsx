@@ -47,7 +47,7 @@ export function Switch({
         }`}
       >
         <span
-          className={`inline-block h-4 w-4 rounded-full bg-[var(--bg-card)] shadow-sm transition-transform ${
+          className={`inline-block h-4 w-4 rounded-full bg-(--bg-card) shadow-sm transition-transform ${
             checked ? 'translate-x-5' : 'translate-x-1'
           }`}
         />

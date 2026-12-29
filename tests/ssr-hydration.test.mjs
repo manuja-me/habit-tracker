@@ -95,7 +95,7 @@ registerHooks({
   resolve(specifier, context, nextResolve) {
     if (specifier === 'react') {
       return {
-        url: 'data:text/javascript,export const useEffect = () => {}, useCallback = fn => fn, useSyncExternalStore = (_, snapshot) => snapshot();',
+        url: 'data:text/javascript,export const useEffect = () => {}, useCallback = fn => fn, useSyncExternalStore = (subscribe, snapshot, serverSnapshot) => globalThis.__ssrTestHooks.useSyncExternalStore ? globalThis.__ssrTestHooks.useSyncExternalStore(subscribe, snapshot, serverSnapshot) : snapshot();',
         shortCircuit: true,
       };
     }
@@ -142,6 +142,7 @@ const {
 const { loadInitialHabitData, INITIAL_LOAD_ERROR_MESSAGE } =
   await import('../src/lib/server/habit-data.ts');
 const { getTodayDateString } = await import('../src/lib/utils/date.ts');
+const { useIsHydrated } = await import('../src/lib/hooks/useIsHydrated.ts');
 const { proxy } = await import('../src/proxy.ts');
 const { NextRequest } = await import('next/server');
 
@@ -1128,5 +1129,36 @@ test('loadInitialHabitData reuses fetchActiveHabitLogs keyset pagination and pre
   } finally {
     console.error = origConsoleError;
     mockServerSupabase = null;
+  }
+});
+
+test('useIsHydrated returns true for client snapshots and false for server snapshots', () => {
+  const hookSource = readFileSync(
+    new URL('../src/lib/hooks/useIsHydrated.ts', import.meta.url),
+    'utf8'
+  );
+  assert.ok(
+    hookSource.startsWith("'use client';"),
+    'src/lib/hooks/useIsHydrated.ts must start with the use client directive'
+  );
+
+  try {
+    let unsubscribeResult;
+    globalThis.__ssrTestHooks.useSyncExternalStore = (subscribe, getSnapshot) => {
+      unsubscribeResult = subscribe(() => {});
+      return getSnapshot();
+    };
+    assert.equal(useIsHydrated(), true, 'client snapshot must return true');
+    assert.equal(typeof unsubscribeResult, 'function', 'subscribe must return an unsubscribe fn');
+    unsubscribeResult();
+
+    globalThis.__ssrTestHooks.useSyncExternalStore = (
+      _subscribe,
+      _getSnapshot,
+      getServerSnapshot
+    ) => getServerSnapshot();
+    assert.equal(useIsHydrated(), false, 'server snapshot must return false');
+  } finally {
+    globalThis.__ssrTestHooks.useSyncExternalStore = undefined;
   }
 });
