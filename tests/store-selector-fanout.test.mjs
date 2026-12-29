@@ -483,6 +483,7 @@ test('four-scenario fan-out drops from 23/30 unnecessary notifications (baseline
           lastAccountActiveAt: state.lastAccountActiveAt,
           isInitialSyncDone: state.isInitialSyncDone,
           isHistoryLoaded: state.isHistoryLoaded,
+          syncError: state.syncError,
         }),
         shallowEqual,
         afterInitialSnapshot
