@@ -11,6 +11,7 @@ import {
 } from '../lib/types';
 import { AVAILABLE_ICONS } from '../lib/utils/icons';
 import { DEFAULT_HABIT_COLOR, HABIT_CATEGORIES } from '../lib/utils/categories';
+import { getTimedUnitKind, isTimedHabit } from '../lib/utils/session-timer';
 import { HABIT_TIME_OF_DAY_OPTIONS, normalizeHabitTimeOfDay } from '../lib/utils/time-of-day';
 import {
   Archive,
@@ -20,6 +21,7 @@ import {
   PlusCircle,
   ShieldAlert,
   ShieldOff,
+  Timer,
 } from 'lucide-react';
 import { ModalShell } from './ui/ModalShell';
 import { Select } from './ui/Select';
@@ -156,6 +158,9 @@ function HabitModalDialog({
   const [type, setType] = useState<HabitType>(editingHabit?.type || 'boolean');
   const [targetValue, setTargetValue] = useState<string>(String(editingHabit?.target_value ?? 1));
   const [targetUnit, setTargetUnit] = useState(editingHabit?.target_unit || '');
+  const [lastNonTimeUnit, setLastNonTimeUnit] = useState<string>(() =>
+    getTimedUnitKind(editingHabit?.target_unit) ? '' : editingHabit?.target_unit || ''
+  );
   const [frequency, setFrequency] = useState<HabitFrequency>(
     defaultNat === 'dont' && editingHabit?.frequency === 'weekly'
       ? 'daily'
@@ -788,11 +793,102 @@ function HabitModalDialog({
                         id="habit-target-unit"
                         type="text"
                         value={targetUnit}
-                        onChange={(e) => setTargetUnit(e.target.value)}
-                        placeholder={nature === 'dont' ? 'cups, drinks' : 'pages, ml, reps'}
+                        onChange={(e) => {
+                          const nextUnit = e.target.value;
+                          setTargetUnit(nextUnit);
+                          if (!getTimedUnitKind(nextUnit)) {
+                            setLastNonTimeUnit(nextUnit);
+                          }
+                        }}
+                        placeholder={
+                          nature === 'dont' ? 'min, cups, drinks' : 'min, hr, pages, reps'
+                        }
                         className="input-editorial"
                       />
                     </div>
+
+                    {/* Optional Inline Session Timer Toggle */}
+                    {(() => {
+                      const timerUnitKind = getTimedUnitKind(targetUnit);
+                      const isTimerEnabled = isTimedHabit({
+                        type: 'number',
+                        target_unit: targetUnit,
+                      });
+                      return (
+                        <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-3 border-t border-subtle pt-3">
+                          <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                            <Timer
+                              className={`mt-0.5 h-4 w-4 shrink-0 ${
+                                isTimerEnabled ? 'text-accent' : 'text-muted'
+                              }`}
+                              aria-hidden="true"
+                            />
+                            <div className="min-w-0">
+                              <div className="text-xs font-medium text-main">
+                                Inline session timer
+                              </div>
+                              <p className="text-xs text-sub">
+                                {isTimerEnabled
+                                  ? 'Enabled automatically for minute and hour units.'
+                                  : 'Enable to time sessions directly from today’s row.'}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5">
+                            {isTimerEnabled && (
+                              <div
+                                role="group"
+                                aria-label="Timer unit"
+                                className="inline-flex items-center rounded-[8px] border border-control bg-input p-0.5"
+                              >
+                                {(['min', 'hr'] as const).map((unitOption) => {
+                                  const active =
+                                    (unitOption === 'min' && timerUnitKind === 'minutes') ||
+                                    (unitOption === 'hr' && timerUnitKind === 'hours');
+                                  return (
+                                    <button
+                                      key={unitOption}
+                                      type="button"
+                                      aria-pressed={active}
+                                      onClick={() => setTargetUnit(unitOption)}
+                                      className={`min-h-[36px] min-w-[40px] rounded-[6px] px-2 font-mono text-xs font-medium transition-colors ${
+                                        active
+                                          ? 'bg-accent-soft text-accent'
+                                          : 'text-sub hover:text-main'
+                                      }`}
+                                    >
+                                      {unitOption}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={isTimerEnabled}
+                              aria-label="Inline session timer"
+                              onClick={() => {
+                                if (isTimerEnabled) {
+                                  setTargetUnit(lastNonTimeUnit);
+                                } else {
+                                  setTargetUnit('min');
+                                }
+                              }}
+                              className={`min-h-[44px] rounded-[8px] border px-3 text-xs font-medium transition-colors touch-manipulation ${
+                                isTimerEnabled
+                                  ? 'border-accent bg-accent-soft text-accent'
+                                  : 'border-control bg-input text-sub hover:border-strong hover:text-main'
+                              }`}
+                            >
+                              {isTimerEnabled ? 'On' : 'Off'}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
                 ) : null}
               </div>

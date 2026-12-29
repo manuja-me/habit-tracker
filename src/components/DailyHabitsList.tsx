@@ -23,6 +23,7 @@ import {
   type HabitCategoryFilter,
   type HabitStatusFilter,
 } from '../lib/utils/habit-filters';
+import type { TimerSessionMap } from '../lib/utils/session-timer';
 import {
   getHabitSection,
   moveHabitToTargetInSection,
@@ -152,6 +153,15 @@ interface DailyHabitsListProps {
   onRestoreHabit?: (habitId: string) => void;
   onOpenImportModal?: () => void;
   onQuickAddHabit?: (data: HabitFormData) => void;
+  timerSessions?: TimerSessionMap;
+  openTimerHabitId?: string | null;
+  onStartTimer?: (habit: Habit) => void;
+  onPauseTimer?: (habitId: string) => void;
+  onResumeTimer?: (habit: Habit) => void;
+  onResetTimer?: (habitId: string) => void;
+  onCommitTimer?: (habitId: string) => void;
+  onToggleTimerPopover?: (habitId: string) => void;
+  onCloseTimerPopover?: (habitId?: string) => void;
 }
 
 const STATUS_FILTER_OPTIONS: readonly { id: HabitStatusFilter; label: string }[] = [
@@ -208,6 +218,15 @@ export function DailyHabitsList({
   onRestoreHabit,
   onOpenImportModal,
   onQuickAddHabit,
+  timerSessions,
+  openTimerHabitId = null,
+  onStartTimer,
+  onPauseTimer,
+  onResumeTimer,
+  onResetTimer,
+  onCommitTimer,
+  onToggleTimerPopover,
+  onCloseTimerPopover,
 }: DailyHabitsListProps) {
   const dragSessionRef = useRef<DragSession | null>(null);
   const suppressNextMenuOpenRef = useRef(false);
@@ -768,6 +787,15 @@ export function DailyHabitsList({
             onReorderPointerMove={handleReorderPointerMove}
             onReorderPointerUp={handleReorderPointerUp}
             onReorderPointerCancel={handleReorderPointerCancel}
+            timerSession={timerSessions?.[habit.id] ?? null}
+            isTimerPopoverOpen={openTimerHabitId === habit.id}
+            onStartTimer={onStartTimer}
+            onPauseTimer={onPauseTimer}
+            onResumeTimer={onResumeTimer}
+            onResetTimer={onResetTimer}
+            onCommitTimer={onCommitTimer}
+            onToggleTimerPopover={onToggleTimerPopover}
+            onCloseTimerPopover={onCloseTimerPopover}
           />
         );
       })}

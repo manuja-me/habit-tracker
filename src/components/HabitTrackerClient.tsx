@@ -52,6 +52,7 @@ import {
   writeMilestoneNotificationsEnabled,
 } from '../lib/utils/milestone-feedback';
 import { useGamificationFeedback } from '../lib/hooks/useGamificationFeedback';
+import { useHabitSessionTimer } from '../lib/hooks/useHabitSessionTimer';
 
 import { Header } from './Header';
 import { TodayHeader } from './TodayHeader';
@@ -450,13 +451,31 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     return () => window.clearTimeout(timer);
   }, [isUnlocked, isInitialSyncDone, isHistoryLoaded, habits]);
 
+  const {
+    timerSessions,
+    openTimerHabitId,
+    startTimer,
+    pauseTimer,
+    resumeTimer,
+    resetTimer,
+    commitTimer,
+    toggleTimerPopover,
+    closeTimerPopover,
+    clearAllTimers,
+  } = useHabitSessionTimer({
+    habits,
+    logs,
+    userId: currentUser?.id,
+    onCommitLog: toggleHabit,
+  });
   const handleSessionExpired = useCallback(() => {
+    clearAllTimers();
     clearLocalUserData();
     setCurrentUser(null);
     setIsUnlocked(false);
     setIsVaultReady(false);
     router.replace('/login');
-  }, [router]);
+  }, [clearAllTimers, router]);
 
   // Redirect if another tab signs out via native cross-tab messaging
   useEffect(() => {
@@ -475,6 +494,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
 
   const handleSignOut = useCallback(async () => {
     await signOutAction();
+    clearAllTimers();
     broadcastSignOut();
     clearLocalUserData();
     setCurrentUser(null);
@@ -483,7 +503,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     setIsVaultReady(false);
     router.replace('/login');
     router.refresh();
-  }, [router]);
+  }, [clearAllTimers, router]);
 
   const handleProfileUpdated = useCallback((updated: AppUser) => {
     setCurrentUser({
@@ -956,6 +976,15 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
                     archivedHabits={archivedHabits}
                     onOpenImportModal={handleOpenImportModalInline}
                     onQuickAddHabit={handleSaveHabit}
+                    timerSessions={timerSessions}
+                    openTimerHabitId={openTimerHabitId}
+                    onStartTimer={startTimer}
+                    onPauseTimer={pauseTimer}
+                    onResumeTimer={resumeTimer}
+                    onResetTimer={resetTimer}
+                    onCommitTimer={commitTimer}
+                    onToggleTimerPopover={toggleTimerPopover}
+                    onCloseTimerPopover={closeTimerPopover}
                   />
                 </div>
 
