@@ -1202,26 +1202,157 @@ function applyHabitLogMutations(
   broadcastLogDelta(deltaLogs);
 }
 
-export function useHabitStore(initialSnapshot?: HabitStoreState) {
-  const store = useSyncExternalStore(
-    subscribe,
-    getSnapshot,
-    initialSnapshot ? () => initialSnapshot : getServerSnapshot
+export function shallowEqual<T>(a: T, b: T): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== 'object' || a === null || typeof b !== 'object' || b === null) {
+    return false;
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
+      return false;
+    }
+    for (let i = 0; i < a.length; i++) {
+      if (!Object.is(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  const keysA = Object.keys(a as Record<string, unknown>);
+  const keysB = Object.keys(b as Record<string, unknown>);
+  if (keysA.length !== keysB.length) return false;
+  for (let i = 0; i < keysA.length; i++) {
+    const key = keysA[i];
+    if (
+      !Object.prototype.hasOwnProperty.call(b, key) ||
+      !Object.is((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key])
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function syncWithCloud(isBackground = false): Promise<void> {
+  return executeCloudSync(isBackground);
+}
+
+export function loadHistoricalLogs(): Promise<void> {
+  return executeHistoricalLogLoad();
+}
+
+interface SelectorCache<T> {
+  getClient: (
+    state: HabitStoreState,
+    selector: (state: HabitStoreState) => T,
+    isEqual: (a: T, b: T) => boolean
+  ) => T;
+  getServer: (
+    state: HabitStoreState,
+    selector: (state: HabitStoreState) => T,
+    isEqual: (a: T, b: T) => boolean
+  ) => T;
+}
+
+function createSelectorCache<T>(): SelectorCache<T> {
+  let hasClient = false;
+  let lastClientState: HabitStoreState | undefined;
+  let lastClientSelector: ((state: HabitStoreState) => T) | undefined;
+  let lastClientIsEqual: ((a: T, b: T) => boolean) | undefined;
+  let lastClientSelection: T;
+
+  let hasServer = false;
+  let lastServerState: HabitStoreState | undefined;
+  let lastServerSelector: ((state: HabitStoreState) => T) | undefined;
+  let lastServerIsEqual: ((a: T, b: T) => boolean) | undefined;
+  let lastServerSelection: T;
+
+  return {
+    getClient(state, selector, isEqual) {
+      if (
+        hasClient &&
+        lastClientState === state &&
+        lastClientSelector === selector &&
+        lastClientIsEqual === isEqual
+      ) {
+        return lastClientSelection;
+      }
+      const nextSelection = selector(state);
+      if (hasClient && isEqual(lastClientSelection, nextSelection)) {
+        lastClientState = state;
+        lastClientSelector = selector;
+        lastClientIsEqual = isEqual;
+        return lastClientSelection;
+      }
+      hasClient = true;
+      lastClientState = state;
+      lastClientSelector = selector;
+      lastClientIsEqual = isEqual;
+      lastClientSelection = nextSelection;
+      return nextSelection;
+    },
+    getServer(state, selector, isEqual) {
+      if (
+        hasServer &&
+        lastServerState === state &&
+        lastServerSelector === selector &&
+        lastServerIsEqual === isEqual
+      ) {
+        return lastServerSelection;
+      }
+      const nextSelection = selector(state);
+      if (hasServer && isEqual(lastServerSelection, nextSelection)) {
+        lastServerState = state;
+        lastServerSelector = selector;
+        lastServerIsEqual = isEqual;
+        return lastServerSelection;
+      }
+      hasServer = true;
+      lastServerState = state;
+      lastServerSelector = selector;
+      lastServerIsEqual = isEqual;
+      lastServerSelection = nextSelection;
+      return nextSelection;
+    },
+  };
+}
+
+const selectorCacheMap = new WeakMap<object, SelectorCache<unknown>>();
+
+export function useHabitStoreSelector<T>(
+  selector: (state: HabitStoreState) => T,
+  isEqual: (a: T, b: T) => boolean = Object.is,
+  initialSnapshot?: HabitStoreState
+): T {
+  const cacheKey = useCallback(() => {}, []);
+  const getCache = useCallback((): SelectorCache<T> => {
+    let cache = selectorCacheMap.get(cacheKey) as SelectorCache<T> | undefined;
+    if (!cache) {
+      cache = createSelectorCache<T>();
+      selectorCacheMap.set(cacheKey, cache as SelectorCache<unknown>);
+    }
+    return cache;
+  }, [cacheKey]);
+
+  const getSelectedSnapshot = useCallback(
+    () => getCache().getClient(getSnapshot(), selector, isEqual),
+    [getCache, selector, isEqual]
   );
+
+  const getSelectedServerSnapshot = useCallback(
+    () => getCache().getServer(initialSnapshot ?? getServerSnapshot(), selector, isEqual),
+    [getCache, initialSnapshot, selector, isEqual]
+  );
+
+  const selected = useSyncExternalStore(subscribe, getSelectedSnapshot, getSelectedServerSnapshot);
 
   useEffect(() => {
     initGlobalSyncCoordinator();
   }, []);
 
-  const syncWithCloud = useCallback((isBackground = false) => {
-    return executeCloudSync(isBackground);
-  }, []);
+  return selected;
+}
 
-  const loadHistoricalLogs = useCallback(() => {
-    return executeHistoricalLogLoad();
-  }, []);
-
-  const sessionId = store.currentUser?.id;
+export function useHabitStoreActions(sessionIdOverride?: string) {
+  const sessionId = sessionIdOverride ?? storeSnapshot.currentUser?.id;
   const generation = sessionGeneration;
   const hasSession = useCallback(
     () => generation === sessionGeneration && Boolean(sessionId) && isUnlocked(),
@@ -1358,64 +1489,94 @@ export function useHabitStore(initialSnapshot?: HabitStoreState) {
     [hasSession, sessionId]
   );
 
-  const applyImportedData = (payload: {
-    habits: Habit[];
-    logs: HabitLog[];
-    dayNotes?: Record<string, string>;
-    duplicateMode: 'skip' | 'overwrite';
-  }) => {
-    if (!hasSession()) {
-      return {
-        habitsCreated: 0,
-        habitsUpdated: 0,
-        logsImported: 0,
-        logsSkipped: 0,
-        dayNotesImported: 0,
-      };
-    }
-
-    const habitMap = new Map(globalHabits.map((h) => [h.id, h]));
-    let habitsCreated = 0;
-    let habitsUpdated = 0;
-    for (const habit of payload.habits) {
-      if (habitMap.has(habit.id)) {
-        habitsUpdated++;
-      } else {
-        habitsCreated++;
+  const applyImportedData = useCallback(
+    (payload: {
+      habits: Habit[];
+      logs: HabitLog[];
+      dayNotes?: Record<string, string>;
+      duplicateMode: 'skip' | 'overwrite';
+    }) => {
+      if (!hasSession()) {
+        return {
+          habitsCreated: 0,
+          habitsUpdated: 0,
+          logsImported: 0,
+          logsSkipped: 0,
+          dayNotesImported: 0,
+        };
       }
-      habitMap.set(habit.id, habit);
-    }
-    globalHabits = [...habitMap.values()];
 
-    const nextLogs = { ...globalLogs };
-    let logsImported = 0;
-    let logsSkipped = 0;
-    for (const log of payload.logs) {
-      const key = `${log.habit_id}_${log.date}`;
-      if (nextLogs[key] && payload.duplicateMode === 'skip') {
-        logsSkipped++;
-        continue;
-      }
-      nextLogs[key] = log;
-      logsImported++;
-    }
-    globalLogs = nextLogs;
-
-    let dayNotesImported = 0;
-    if (payload.dayNotes && Object.keys(payload.dayNotes).length > 0) {
-      const nextNotes = { ...globalDayNotes };
-      for (const [dateStr, content] of Object.entries(payload.dayNotes)) {
-        if (content.trim() && !isPlannerNoteExpired(dateStr)) {
-          nextNotes[dateStr] = content;
-          dayNotesImported++;
+      const habitMap = new Map(globalHabits.map((h) => [h.id, h]));
+      let habitsCreated = 0;
+      let habitsUpdated = 0;
+      for (const habit of payload.habits) {
+        if (habitMap.has(habit.id)) {
+          habitsUpdated++;
+        } else {
+          habitsCreated++;
         }
+        habitMap.set(habit.id, habit);
       }
-      globalDayNotes = persistDayNotes(nextNotes, sessionId);
-    }
+      globalHabits = [...habitMap.values()];
 
-    persistHabitsAndLogs();
-    return { habitsCreated, habitsUpdated, logsImported, logsSkipped, dayNotesImported };
+      const nextLogs = { ...globalLogs };
+      let logsImported = 0;
+      let logsSkipped = 0;
+      for (const log of payload.logs) {
+        const key = `${log.habit_id}_${log.date}`;
+        if (nextLogs[key] && payload.duplicateMode === 'skip') {
+          logsSkipped++;
+          continue;
+        }
+        nextLogs[key] = log;
+        logsImported++;
+      }
+      globalLogs = nextLogs;
+
+      let dayNotesImported = 0;
+      if (payload.dayNotes && Object.keys(payload.dayNotes).length > 0) {
+        const nextNotes = { ...globalDayNotes };
+        for (const [dateStr, content] of Object.entries(payload.dayNotes)) {
+          if (content.trim() && !isPlannerNoteExpired(dateStr)) {
+            nextNotes[dateStr] = content;
+            dayNotesImported++;
+          }
+        }
+        globalDayNotes = persistDayNotes(nextNotes, sessionId);
+      }
+
+      persistHabitsAndLogs();
+      return { habitsCreated, habitsUpdated, logsImported, logsSkipped, dayNotesImported };
+    },
+    [hasSession, persistHabitsAndLogs, sessionId]
+  );
+
+  return {
+    toggleHabit,
+    saveHabitLogsBatch,
+    addHabit,
+    updateHabit,
+    archiveHabit,
+    restoreHabit,
+    deleteHabit,
+    reorderHabits,
+    saveDayNote,
+    applyImportedData,
   };
+}
+
+export function useHabitStore(initialSnapshot?: HabitStoreState) {
+  const store = useSyncExternalStore(
+    subscribe,
+    getSnapshot,
+    initialSnapshot ? () => initialSnapshot : getServerSnapshot
+  );
+
+  useEffect(() => {
+    initGlobalSyncCoordinator();
+  }, []);
+
+  const actions = useHabitStoreActions(store.currentUser?.id);
 
   return {
     habits: store.activeHabits,
@@ -1432,18 +1593,9 @@ export function useHabitStore(initialSnapshot?: HabitStoreState) {
     isLoadingHistory: store.isLoadingHistory,
     syncError: store.syncError,
     isCloudReady: store.isCloudReady,
-    toggleHabit,
-    saveHabitLogsBatch,
-    addHabit,
-    updateHabit,
-    archiveHabit,
-    restoreHabit,
-    deleteHabit,
-    reorderHabits,
+    ...actions,
     syncWithCloud,
     loadHistoricalLogs,
-    saveDayNote,
-    applyImportedData,
     setCurrentUser,
   };
 }

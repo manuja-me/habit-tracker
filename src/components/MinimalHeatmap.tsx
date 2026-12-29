@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Flame, LucideIcon } from 'lucide-react';
-import { useHabitStore } from '../lib/store';
+import { loadHistoricalLogs } from '../lib/store';
 import { Habit, HabitLog, HabitStats, HeatmapDay } from '../lib/types';
 import { getHabitIcon } from '../lib/utils/icons';
 import {
@@ -265,11 +265,9 @@ const HabitHeatmapRow = React.memo(function HabitHeatmapRow({
 });
 
 export function MinimalHeatmap({ habits, logs, statsMap }: MinimalHeatmapProps) {
-  const { loadHistoricalLogs } = useHabitStore();
-
   useEffect(() => {
     void loadHistoricalLogs();
-  }, [loadHistoricalLogs]);
+  }, []);
 
   const activeHabits = useMemo(() => habits.filter((h) => !h.archived), [habits]);
 

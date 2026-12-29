@@ -12,7 +12,7 @@ import {
   Check,
   AlertCircle,
 } from 'lucide-react';
-import { useHabitStore } from '../lib/store';
+import { useHabitStoreSelector, shallowEqual, syncWithCloud } from '../lib/store';
 import { formatDisplayDate, getTodayDateString, formatDate, parseDate } from '../lib/utils/date';
 import { addDays, subDays } from 'date-fns';
 import { Progress } from './ui/progress';
@@ -62,7 +62,13 @@ export function Header({
   progressPercent,
   user,
 }: HeaderProps) {
-  const { isSyncing, syncError, syncWithCloud } = useHabitStore();
+  const { isSyncing, syncError } = useHabitStoreSelector(
+    (state) => ({
+      isSyncing: state.isSyncing,
+      syncError: state.syncError,
+    }),
+    shallowEqual
+  );
   const { theme, toggleTheme } = useTheme();
   const isHydrated = useIsHydrated();
   const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
