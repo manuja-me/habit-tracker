@@ -127,6 +127,130 @@ export function isDaySuccessful(
   return Boolean(log?.completed);
 }
 
+export type HabitDayState = 'not_due' | 'skipped' | 'quota_satisfied' | 'completed' | 'pending';
+
+export type StreakFormatStyle = 'short' | 'long';
+
+/**
+ * Classifies a habit on a given date into one canonical day state.
+ * Precedence:
+ * 1. not_due (archived, before creation, or not scheduled on this weekday)
+ * 2. skipped (explicitly marked skipped on a valid date)
+ * 3. completed (successful completion / clean day)
+ * 4. quota_satisfied (uncompleted off-day whose weekly quota is already met)
+ * 5. pending (still due and incomplete)
+ */
+export function evaluateHabitDayState(
+  habit: Habit,
+  dateStr: string,
+  logs: Record<string, HabitLog>,
+  todayStr: string = getTodayDateString(),
+  createdDateStr?: string,
+  dayOfWeekOverride?: number
+): HabitDayState {
+  const createdStr = createdDateStr || getHabitCreatedDateString(habit, todayStr);
+
+  if (!isHabitDueOnDate(habit, dateStr, createdStr, dayOfWeekOverride)) {
+    return 'not_due';
+  }
+
+  if (isDaySkipped(habit, dateStr, logs, todayStr, createdStr)) {
+    return 'skipped';
+  }
+
+  if (isDaySuccessful(habit, dateStr, logs, todayStr, createdStr)) {
+    return 'completed';
+  }
+
+  if (isWeeklyHabitSatisfiedForWeek(habit, dateStr, logs, todayStr, createdStr)) {
+    return 'quota_satisfied';
+  }
+
+  return 'pending';
+}
+
+/**
+ * Formats a habit's streak with the unit matching its frequency
+ * ('w' / 'week(s)' for weekly quota habits, 'd' / 'day(s)' otherwise).
+ */
+export function formatHabitStreak(
+  habit: Pick<Habit, 'frequency' | 'nature'>,
+  streak: number,
+  style: StreakFormatStyle = 'short'
+): string {
+  const isWeekly = isWeeklyQuotaHabit(habit);
+  if (style === 'short') {
+    return `${streak}${isWeekly ? 'w' : 'd'}`;
+  }
+  const unit = isWeekly ? (streak === 1 ? 'week' : 'weeks') : streak === 1 ? 'day' : 'days';
+  return `${streak} ${unit}`;
+}
+
+/**
+ * Converts a habit's raw streak value into calendar days for cross-habit
+ * day-denominated aggregations (bestStreak, activeStreak, achievements, ranking).
+ * Weekly quota habit streaks are stored in weeks and converted via weeks * 7.
+ */
+export function normalizeStreakToDays(
+  habit: Pick<Habit, 'frequency' | 'nature'>,
+  streak: number
+): number {
+  const safeStreak = Math.max(0, streak);
+  return isWeeklyQuotaHabit(habit) ? safeStreak * 7 : safeStreak;
+}
+
+export interface DayOfWeekPerformance {
+  day: string;
+  rate: number;
+  dueCount: number;
+  doneCount: number;
+  isToday: boolean;
+}
+
+/**
+ * Aggregates completion rate by weekday over the trailing 90 days using the shared day-state evaluator.
+ * Excludes not_due, skipped, and quota_satisfied off-days from day totals.
+ */
+export function calculateDayOfWeekPerformance(
+  habits: Habit[],
+  logs: Record<string, HabitLog>,
+  referenceDate: Date = new Date()
+): DayOfWeekPerformance[] {
+  const dayCounts = [0, 0, 0, 0, 0, 0, 0];
+  const dayTotals = [0, 0, 0, 0, 0, 0, 0];
+  const todayStr = format(referenceDate, 'yyyy-MM-dd');
+  const todayIdx = referenceDate.getDay();
+  const activeHabits = habits.filter((h) => !h.archived);
+  const createdMap = new Map(
+    activeHabits.map((h) => [h.id, getHabitCreatedDateString(h, todayStr)])
+  );
+
+  for (let i = 0; i < 90; i++) {
+    const d = subDays(referenceDate, i);
+    const dStr = format(d, 'yyyy-MM-dd');
+    const dayIdx = d.getDay();
+
+    for (const h of activeHabits) {
+      const state = evaluateHabitDayState(h, dStr, logs, todayStr, createdMap.get(h.id), dayIdx);
+      if (state === 'completed') {
+        dayTotals[dayIdx]++;
+        dayCounts[dayIdx]++;
+      } else if (state === 'pending') {
+        dayTotals[dayIdx]++;
+      }
+    }
+  }
+
+  const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  return dayNames.map((name, idx) => ({
+    day: name,
+    rate: dayTotals[idx] > 0 ? Math.round((dayCounts[idx] / dayTotals[idx]) * 100) : 0,
+    dueCount: dayTotals[idx],
+    doneCount: dayCounts[idx],
+    isToday: idx === todayIdx,
+  }));
+}
+
 function calculateWeeklyHabitStats(
   habit: Habit,
   logs: Record<string, HabitLog>,
@@ -405,20 +529,27 @@ export function generateHeatmapData(
   for (let idx = 0; idx < window.length; idx++) {
     const { date: dateStr, dayOfWeek, displayDate } = window[idx];
 
-    const dueHabits = activeHabits.filter(
-      (h) =>
-        isHabitDueOnDate(h, dateStr, createdMap.get(h.id), dayOfWeek) &&
-        !isDaySkipped(h, dateStr, logs, todayStr, createdMap.get(h.id))
-    );
-    const totalDue = dueHabits.length;
-
+    let totalDue = 0;
+    let skippedCount = 0;
     const completedHabits: string[] = [];
-    if (totalDue > 0) {
-      dueHabits.forEach((h) => {
-        if (isDaySuccessful(h, dateStr, logs, todayStr, createdMap.get(h.id))) {
-          completedHabits.push(h.title);
-        }
-      });
+
+    for (const h of activeHabits) {
+      const state = evaluateHabitDayState(
+        h,
+        dateStr,
+        logs,
+        todayStr,
+        createdMap.get(h.id),
+        dayOfWeek
+      );
+      if (state === 'completed') {
+        totalDue++;
+        completedHabits.push(h.title);
+      } else if (state === 'pending') {
+        totalDue++;
+      } else if (state === 'skipped') {
+        skippedCount++;
+      }
     }
 
     const count = completedHabits.length;
@@ -437,6 +568,7 @@ export function generateHeatmapData(
       displayDate,
       count,
       total: totalDue,
+      skippedCount,
       level,
       completedHabits,
     };

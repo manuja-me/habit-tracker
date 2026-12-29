@@ -1,18 +1,22 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { format, getDay, subDays } from 'date-fns';
 import { Award, Check, Flame, Lock } from 'lucide-react';
 import { useHabitStore } from '../lib/store';
 import { Habit, HabitLog, HabitStats } from '../lib/types';
-import { getTodayDateString, isHabitDueOnDate, isWeeklyQuotaHabit } from '../lib/utils/date';
+import { getTodayDateString } from '../lib/utils/date';
 import {
   AchievementCategory,
   calculateGamificationProfile,
   GamificationProfile,
 } from '../lib/utils/gamification';
 import { getHabitIcon } from '../lib/utils/icons';
-import { calculateHabitStats, isDaySkipped, isDaySuccessful } from '../lib/utils/streaks';
+import {
+  calculateDayOfWeekPerformance,
+  calculateHabitStats,
+  formatHabitStreak,
+  normalizeStreakToDays,
+} from '../lib/utils/streaks';
 import { Progress } from './ui/progress';
 
 interface AnalyticsViewProps {
@@ -89,7 +93,11 @@ export function AnalyticsView({
     () =>
       statsList
         .filter((item) => item.stats.currentStreak > 0)
-        .sort((a, b) => b.stats.currentStreak - a.stats.currentStreak),
+        .sort(
+          (a, b) =>
+            normalizeStreakToDays(b.habit, b.stats.currentStreak) -
+            normalizeStreakToDays(a.habit, a.stats.currentStreak)
+        ),
     [statsList]
   );
 
@@ -116,36 +124,10 @@ export function AnalyticsView({
     };
   }, [statsList]);
 
-  const dayOfWeekPerformance = useMemo(() => {
-    const dayCounts = [0, 0, 0, 0, 0, 0, 0];
-    const dayTotals = [0, 0, 0, 0, 0, 0, 0];
-    const today = new Date();
-    const todayIdx = getDay(today);
-
-    for (let i = 0; i < 90; i++) {
-      const d = subDays(today, i);
-      const dStr = format(d, 'yyyy-MM-dd');
-      const dayIdx = getDay(d);
-
-      activeHabits.forEach((h) => {
-        if (isHabitDueOnDate(h, dStr) && !isDaySkipped(h, dStr, logs, todayStr)) {
-          dayTotals[dayIdx]++;
-          if (isDaySuccessful(h, dStr, logs, todayStr)) {
-            dayCounts[dayIdx]++;
-          }
-        }
-      });
-    }
-
-    const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-    return dayNames.map((name, idx) => ({
-      day: name,
-      rate: dayTotals[idx] > 0 ? Math.round((dayCounts[idx] / dayTotals[idx]) * 100) : 0,
-      dueCount: dayTotals[idx],
-      doneCount: dayCounts[idx],
-      isToday: idx === todayIdx,
-    }));
-  }, [activeHabits, logs, todayStr]);
+  const dayOfWeekPerformance = useMemo(
+    () => calculateDayOfWeekPerformance(activeHabits, logs),
+    [activeHabits, logs]
+  );
 
   const categoryCounts = useMemo(() => {
     const counts: Record<string, number> = { all: profile.achievements.length };
@@ -310,9 +292,6 @@ export function AnalyticsView({
             <ul className="divide-y divide-subtle">
               {activeStreaks.map(({ habit, stats }) => {
                 const IconComp = getHabitIcon(habit.icon);
-                const isWeekly = isWeeklyQuotaHabit(habit);
-                const unitSingular = isWeekly ? 'week' : 'day';
-                const unitPlural = isWeekly ? 'weeks' : 'days';
                 return (
                   <li key={habit.id} className="py-3.5 flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2.5 min-w-0">
@@ -329,18 +308,14 @@ export function AnalyticsView({
                       <div className="min-w-0">
                         <div className="text-sm font-medium text-main truncate">{habit.title}</div>
                         <div className="text-xs text-muted font-mono tabular-nums">
-                          Best: {stats.longestStreak}{' '}
-                          {stats.longestStreak === 1 ? unitSingular : unitPlural}
+                          Best: {formatHabitStreak(habit, stats.longestStreak, 'long')}
                         </div>
                       </div>
                     </div>
 
                     <div className="inline-flex items-center gap-1.5 text-sm font-mono tabular-nums font-medium text-accent shrink-0">
                       <Flame className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>
-                        {stats.currentStreak}{' '}
-                        {stats.currentStreak === 1 ? unitSingular : unitPlural}
-                      </span>
+                      <span>{formatHabitStreak(habit, stats.currentStreak, 'long')}</span>
                     </div>
                   </li>
                 );

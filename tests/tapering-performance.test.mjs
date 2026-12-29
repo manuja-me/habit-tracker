@@ -576,9 +576,10 @@ test('DailyHabitsList: moving focusedIndex triggers zero tapering scans and only
   const rows0 = collectRowElements(tree0);
   assert.equal(rows0.length, 20);
 
-  // Verify MinimalHabitItem never receives allLogs or allHabits
+  // Verify MinimalHabitItem receives allLogs (for weekly quota progress) without allHabits
+  // and quit habits still receive precomputed weaningStatus
   for (const row of rows0) {
-    assert.equal('allLogs' in row.props, false, 'MinimalHabitItem must not receive allLogs');
+    assert.equal(row.props.allLogs, logsProxy, 'MinimalHabitItem must receive allLogs');
     assert.equal('allHabits' in row.props, false, 'MinimalHabitItem must not receive allHabits');
     if (row.props.habit.nature === 'dont') {
       assert.ok(row.props.weaningStatus, 'Quit habit row must receive precomputed weaningStatus');

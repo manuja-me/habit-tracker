@@ -227,6 +227,7 @@ export function DailyHabitsList({
               key={habit.id}
               habit={habit}
               log={logs[`${habit.id}_${selectedDate}`]}
+              allLogs={logs}
               stats={statsMap[habit.id] || EMPTY_STATS}
               weaningStatus={weaningStatusMap[habit.id]}
               replacementHabit={replacementHabit}

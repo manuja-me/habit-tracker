@@ -1,7 +1,7 @@
 import { subDays, format, parseISO, differenceInCalendarDays } from 'date-fns';
 import type { Habit, HabitLog, HabitStats } from '../types';
-import { getTodayDateString, getHabitCreatedDateString, isHabitDueOnDate } from './date';
-import { isDaySuccessful, calculateHabitStats } from './streaks';
+import { getTodayDateString, getHabitCreatedDateString } from './date';
+import { calculateHabitStats, evaluateHabitDayState, normalizeStreakToDays } from './streaks';
 
 /* ==========================================================================
    1. PRESTIGE TIERS & LEVEL FORMULA
@@ -607,8 +607,14 @@ export function calculateGamificationProfile(
   }));
 
   const activeStatsList = statsList.filter((s) => !s.habit.archived);
-  const bestStreak = Math.max(0, ...statsList.map((s) => s.stats.longestStreak));
-  const activeStreak = Math.max(0, ...activeStatsList.map((s) => s.stats.currentStreak));
+  const bestStreak = Math.max(
+    0,
+    ...statsList.map((s) => normalizeStreakToDays(s.habit, s.stats.longestStreak))
+  );
+  const activeStreak = Math.max(
+    0,
+    ...activeStatsList.map((s) => normalizeStreakToDays(s.habit, s.stats.currentStreak))
+  );
   const totalCompletions = Object.values(logs).filter((l) => l.completed).length;
 
   const avg30DayRate =
@@ -621,7 +627,10 @@ export function calculateGamificationProfile(
 
   // Best clean streak on quit/addiction habits
   const dontStats = statsList.filter((s) => s.habit.nature === 'dont');
-  const bestCleanStreak = Math.max(0, ...dontStats.map((s) => s.stats.longestStreak));
+  const bestCleanStreak = Math.max(
+    0,
+    ...dontStats.map((s) => normalizeStreakToDays(s.habit, s.stats.longestStreak))
+  );
 
   // Distinct categories among active habits
   const categoriesSet = new Set<string>();
@@ -669,9 +678,13 @@ export function calculateGamificationProfile(
     const dayOfWeek = currentDay.getDay();
     const isToday = dStr === todayStr;
 
-    const dueToday = habits.filter((h) =>
-      isHabitDueOnDate(h, dStr, createdMap.get(h.id), dayOfWeek)
-    );
+    const dueToday: Array<{ habit: Habit; state: 'completed' | 'pending' }> = [];
+    for (const h of habits) {
+      const state = evaluateHabitDayState(h, dStr, logs, todayStr, createdMap.get(h.id), dayOfWeek);
+      if (state === 'completed' || state === 'pending') {
+        dueToday.push({ habit: h, state });
+      }
+    }
     if (dueToday.length === 0) continue;
 
     let dayCompletedCount = 0;
@@ -680,9 +693,8 @@ export function calculateGamificationProfile(
     // Active combo multiplier for this day based on active streak: starts at 1.0x, +0.1x per 7 days, max 2.0x
     const dayMultiplier = Math.min(2.0, 1.0 + Math.floor(runningDailyStreak / 7) * 0.1);
 
-    dueToday.forEach((h) => {
-      const isSuccess = isDaySuccessful(h, dStr, logs, todayStr, createdMap.get(h.id));
-      if (isSuccess) {
+    dueToday.forEach(({ habit: h, state }) => {
+      if (state === 'completed') {
         dayCompletedCount++;
         if (h.nature === 'dont') {
           dayXp += 20 * dayMultiplier;
