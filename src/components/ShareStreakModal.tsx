@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { Check, Copy, Download } from 'lucide-react';
-import { Habit, HabitLog } from '../lib/types';
+import { Habit, HabitLog, HabitStats } from '../lib/types';
 import { calculateHabitStats, formatHabitStreak, isDaySuccessful } from '../lib/utils/streaks';
 import { formatDisplayDate, formatShortDate, getTodayDateString } from '../lib/utils/date';
 import { calculateGamificationProfile, GamificationProfile } from '../lib/utils/gamification';
@@ -14,6 +14,7 @@ interface ShareStreakModalProps {
   habits: Habit[];
   logs: Record<string, HabitLog>;
   profile?: GamificationProfile;
+  statsMap?: Record<string, HabitStats>;
 }
 
 export function ShareStreakModal(props: ShareStreakModalProps) {
@@ -27,6 +28,7 @@ function ShareStreakModalDialog({
   habits,
   logs,
   profile: propProfile,
+  statsMap,
 }: ShareStreakModalProps) {
   const [copied, setCopied] = useState(false);
   const [downloaded, setDownloaded] = useState(false);
@@ -36,14 +38,18 @@ function ShareStreakModalDialog({
   const todayStr = getTodayDateString();
 
   const profile = useMemo(() => {
-    return propProfile || calculateGamificationProfile(habits, logs, todayStr);
-  }, [propProfile, habits, logs, todayStr]);
+    return propProfile || calculateGamificationProfile(habits, logs, todayStr, statsMap);
+  }, [propProfile, habits, logs, todayStr, statsMap]);
 
-  const activeHabits = habits.filter((h) => !h.archived);
-  const statsList = activeHabits.map((h) => ({
-    habit: h,
-    stats: calculateHabitStats(h, logs),
-  }));
+  const activeHabits = useMemo(() => habits.filter((h) => !h.archived), [habits]);
+  const statsList = useMemo(
+    () =>
+      activeHabits.map((h) => ({
+        habit: h,
+        stats: statsMap?.[h.id] ?? calculateHabitStats(h, logs),
+      })),
+    [activeHabits, logs, statsMap]
+  );
 
   const bestStreak = profile.stats.bestStreak;
   const activeStreak = profile.stats.activeStreak;

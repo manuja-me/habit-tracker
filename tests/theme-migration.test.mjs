@@ -9,7 +9,7 @@ function runThemeInit({ storage = {}, prefersDark = false } = {}) {
   const attrs = new Map();
   const sandbox = {
     localStorage: {
-      getItem: (key) => (Object.prototype.hasOwnProperty.call(storage, key) ? storage[key] : null),
+      getItem: (key) => (Object.hasOwn(storage, key) ? storage[key] : null),
     },
     window: {
       matchMedia: (query) => ({
@@ -115,5 +115,20 @@ test('globals.css contains only canonical theme and accent selectors', () => {
 
   for (const selector of requiredSelectors) {
     assert.equal(css.includes(selector), true, `Missing canonical selector: ${selector}`);
+  }
+});
+
+test('globals.css excludes removed unused CSS tokens and utility selectors', () => {
+  const css = readFileSync(new URL('../src/app/globals.css', import.meta.url), 'utf8');
+
+  const removedTokensAndSelectors = [
+    '--border-hover',
+    '--heatmap-empty',
+    '.border-hover:hover',
+    '.text-muted-custom',
+  ];
+
+  for (const entry of removedTokensAndSelectors) {
+    assert.equal(css.includes(entry), false, `Unexpected unused CSS entry found: ${entry}`);
   }
 });

@@ -6,7 +6,15 @@ import {
   differenceInCalendarDays,
   startOfWeek,
 } from 'date-fns';
-import type { Habit, HabitLog, HabitStats, HeatmapCalendarDay, HeatmapDay } from '../types';
+import type {
+  Habit,
+  HabitLog,
+  HabitStats,
+  HeatmapCalendarDay,
+  HeatmapDay,
+  StatsCalendarDay,
+  StatsCalendarWindow,
+} from '../types';
 import {
   getTodayDateString,
   getHabitCreatedDateString,
@@ -251,12 +259,61 @@ export function calculateDayOfWeekPerformance(
   }));
 }
 
+/**
+ * Builds a reusable calendar table of ISO date strings, day-of-week indices,
+ * and Monday-to-Sunday weeks so multiple habit stats calculations share one pass of date math.
+ */
+export function buildStatsCalendarWindow(
+  daysCount: number = 366,
+  referenceDate: Date = new Date()
+): StatsCalendarWindow {
+  const safeDaysCount = Math.max(1, daysCount);
+  const days: StatsCalendarDay[] = new Array(safeDaysCount);
+  for (let i = 0; i < safeDaysCount; i++) {
+    const date = subDays(referenceDate, i);
+    days[i] = {
+      date: format(date, 'yyyy-MM-dd'),
+      dayOfWeek: date.getDay(),
+    };
+  }
+
+  const daysSinceMonday = (referenceDate.getDay() + 6) % 7;
+  const weeksCount = Math.ceil(safeDaysCount / 7) + 2;
+  const weeks: string[][] = new Array(weeksCount);
+  for (let weekOffset = 0; weekOffset < weeksCount; weekOffset++) {
+    const weekDays: string[] = new Array(7);
+    const weekStartOffset = daysSinceMonday + weekOffset * 7;
+    for (let d = 0; d < 7; d++) {
+      const offset = weekStartOffset - d;
+      if (offset >= 0 && offset < safeDaysCount) {
+        weekDays[d] = days[offset].date;
+      } else {
+        weekDays[d] = format(
+          offset > 0 ? subDays(referenceDate, offset) : addDays(referenceDate, -offset),
+          'yyyy-MM-dd'
+        );
+      }
+    }
+    weeks[weekOffset] = weekDays;
+  }
+
+  return {
+    todayStr: days[0].date,
+    referenceDate,
+    days,
+    weeks,
+    currentWeekStartStr: weeks[0][0],
+  };
+}
+
 function calculateWeeklyHabitStats(
   habit: Habit,
   logs: Record<string, HabitLog>,
-  now: Date
+  now: Date,
+  calendarWindow?: StatsCalendarWindow
 ): HabitStats {
-  const todayStr = format(now, 'yyyy-MM-dd');
+  const effectiveNow = calendarWindow?.referenceDate ?? now;
+  const todayStr = calendarWindow?.todayStr ?? format(effectiveNow, 'yyyy-MM-dd');
   const createdDateStr = getHabitCreatedDateString(habit, todayStr);
   const todayLog = logs[`${habit.id}_${todayStr}`];
   const isCompletedToday = isDaySuccessful(habit, todayStr, logs, todayStr, createdDateStr);
@@ -279,20 +336,27 @@ function calculateWeeklyHabitStats(
   try {
     daysSinceCreation = Math.min(
       365,
-      Math.max(0, differenceInCalendarDays(now, parseISO(createdDateStr)))
+      Math.max(0, differenceInCalendarDays(effectiveNow, parseISO(createdDateStr)))
     );
   } catch {
     daysSinceCreation = 0;
   }
 
-  const earliestLookbackStr = format(subDays(now, daysSinceCreation), 'yyyy-MM-dd');
+  const earliestLookbackStr =
+    calendarWindow && daysSinceCreation < calendarWindow.days.length
+      ? calendarWindow.days[daysSinceCreation].date
+      : format(subDays(effectiveNow, daysSinceCreation), 'yyyy-MM-dd');
   const effectiveCreatedStr =
     createdDateStr > earliestLookbackStr ? createdDateStr : earliestLookbackStr;
 
-  const currentWeekStart = startOfWeek(now, { weekStartsOn: 1 });
   const earliestWeekStart = startOfWeek(parseISO(effectiveCreatedStr), { weekStartsOn: 1 });
+  const earliestWeekStartStr = format(earliestWeekStart, 'yyyy-MM-dd');
+  let fallbackCurrentWeekStart: Date | null = null;
 
-  const window30StartStr = format(subDays(now, 29), 'yyyy-MM-dd');
+  const window30StartStr =
+    calendarWindow && 29 < calendarWindow.days.length
+      ? calendarWindow.days[29].date
+      : format(subDays(effectiveNow, 29), 'yyyy-MM-dd');
   const effective30StartStr = createdDateStr > window30StartStr ? createdDateStr : window30StartStr;
 
   const weekMetFlags: boolean[] = [];
@@ -301,8 +365,19 @@ function calculateWeeklyHabitStats(
   let expectedIn30 = 0;
 
   for (let weekOffset = 0; ; weekOffset++) {
-    const weekStart = subDays(currentWeekStart, weekOffset * 7);
-    if (weekStart < earliestWeekStart) break;
+    let weekDays: string[] | null = null;
+    let fallbackWeekStart: Date | null = null;
+
+    if (calendarWindow && weekOffset < calendarWindow.weeks.length) {
+      weekDays = calendarWindow.weeks[weekOffset];
+      if (weekDays[0] < earliestWeekStartStr) break;
+    } else {
+      if (!fallbackCurrentWeekStart) {
+        fallbackCurrentWeekStart = startOfWeek(effectiveNow, { weekStartsOn: 1 });
+      }
+      fallbackWeekStart = subDays(fallbackCurrentWeekStart, weekOffset * 7);
+      if (fallbackWeekStart < earliestWeekStart) break;
+    }
 
     let weekCompletions = 0;
     let weekActiveDays = 0;
@@ -310,7 +385,7 @@ function calculateWeeklyHabitStats(
     let completedDaysIn30 = 0;
 
     for (let d = 0; d < 7; d++) {
-      const dStr = format(addDays(weekStart, d), 'yyyy-MM-dd');
+      const dStr = weekDays ? weekDays[d] : format(addDays(fallbackWeekStart!, d), 'yyyy-MM-dd');
       if (dStr > todayStr) continue;
 
       const skipped = isDaySkipped(habit, dStr, logs, todayStr, createdDateStr);
@@ -394,23 +469,37 @@ function calculateWeeklyHabitStats(
 export function calculateHabitStats(
   habit: Habit,
   logs: Record<string, HabitLog>,
-  now: Date = new Date()
+  now: Date = new Date(),
+  calendarWindow?: StatsCalendarWindow
 ): HabitStats {
   if (isWeeklyQuotaHabit(habit)) {
-    return calculateWeeklyHabitStats(habit, logs, now);
+    return calculateWeeklyHabitStats(habit, logs, now, calendarWindow);
   }
 
-  const todayStr = format(now, 'yyyy-MM-dd');
+  const effectiveNow = calendarWindow?.referenceDate ?? now;
+  const todayStr = calendarWindow?.todayStr ?? format(effectiveNow, 'yyyy-MM-dd');
   const createdDateStr = getHabitCreatedDateString(habit, todayStr);
   const todayLog = logs[`${habit.id}_${todayStr}`];
   const isCompletedToday = isDaySuccessful(habit, todayStr, logs, todayStr, createdDateStr);
   const todayValue = todayLog?.value ?? 0;
 
+  // Archived non-weekly habits are never due (isHabitDueOnDate returns false on every day).
+  if (habit.archived) {
+    return {
+      currentStreak: 0,
+      longestStreak: 0,
+      totalCompletions: 0,
+      completionRate30Days: isCompletedToday ? 100 : 0,
+      isCompletedToday,
+      todayValue,
+    };
+  }
+
   let daysSinceCreation = 0;
   try {
     daysSinceCreation = Math.min(
       365,
-      Math.max(0, differenceInCalendarDays(now, parseISO(createdDateStr)))
+      Math.max(0, differenceInCalendarDays(effectiveNow, parseISO(createdDateStr)))
     );
   } catch {
     daysSinceCreation = 0;
@@ -426,11 +515,20 @@ export function calculateHabitStats(
   let completedDaysCount30 = 0;
 
   for (let i = 0; i <= maxDays; i++) {
-    const date = subDays(now, i);
-    const dStr = format(date, 'yyyy-MM-dd');
+    let dStr: string;
+    let dayOfWeek: number;
+    if (calendarWindow && i < calendarWindow.days.length) {
+      const entry = calendarWindow.days[i];
+      dStr = entry.date;
+      dayOfWeek = entry.dayOfWeek;
+    } else {
+      const date = subDays(effectiveNow, i);
+      dStr = format(date, 'yyyy-MM-dd');
+      dayOfWeek = date.getDay();
+    }
     if (dStr < createdDateStr) break;
 
-    if (!isHabitDueOnDate(habit, dStr, createdDateStr, date.getDay())) {
+    if (!isHabitDueOnDate(habit, dStr, createdDateStr, dayOfWeek)) {
       continue;
     }
 
@@ -480,6 +578,101 @@ export function calculateHabitStats(
     completionRate30Days,
     isCompletedToday,
     todayValue,
+  };
+}
+
+interface HabitStatsCacheEntry {
+  habit: Habit;
+  logVersion: number;
+  stats: HabitStats;
+}
+
+export interface HabitStatsCache {
+  getStatsMap(
+    habits: Habit[],
+    logs: Record<string, HabitLog>,
+    habitLogVersions: Record<string, number>,
+    todayStr?: string,
+    now?: Date
+  ): Record<string, HabitStats>;
+  clear(): void;
+}
+
+/**
+ * Creates a per-habit stats cache keyed by habit object reference, per-habit log revision,
+ * and calendar day (`todayStr`). Recomputes only habits whose cache key changed and shares
+ * one lazily-built StatsCalendarWindow across all recomputed habits for the day.
+ */
+export function createHabitStatsCache(
+  computeStats: typeof calculateHabitStats = calculateHabitStats
+): HabitStatsCache {
+  let cachedTodayStr: string | null = null;
+  let cachedCalendarWindow: StatsCalendarWindow | null = null;
+  let entries = new Map<string, HabitStatsCacheEntry>();
+  let previousMap: Record<string, HabitStats> | null = null;
+
+  return {
+    getStatsMap(
+      habits: Habit[],
+      logs: Record<string, HabitLog>,
+      habitLogVersions: Record<string, number>,
+      todayStr?: string,
+      now?: Date
+    ): Record<string, HabitStats> {
+      const effectiveNow = now ?? (todayStr ? parseISO(todayStr) : new Date());
+      const effectiveTodayStr = todayStr ?? format(effectiveNow, 'yyyy-MM-dd');
+
+      if (cachedTodayStr !== effectiveTodayStr) {
+        entries.clear();
+        cachedTodayStr = effectiveTodayStr;
+        cachedCalendarWindow = null;
+        previousMap = null;
+      }
+
+      const nextEntries = new Map<string, HabitStatsCacheEntry>();
+      const nextMap: Record<string, HabitStats> = {};
+      let changed = previousMap === null || entries.size !== habits.length;
+
+      for (let i = 0; i < habits.length; i++) {
+        const habit = habits[i];
+        const logVersion = habitLogVersions[habit.id] ?? 0;
+        const cached = entries.get(habit.id);
+
+        if (cached && cached.habit === habit && cached.logVersion === logVersion) {
+          nextEntries.set(habit.id, cached);
+          nextMap[habit.id] = cached.stats;
+          continue;
+        }
+
+        changed = true;
+        const needsCalendarWindow = !habit.archived || isWeeklyQuotaHabit(habit);
+        if (needsCalendarWindow && !cachedCalendarWindow) {
+          cachedCalendarWindow = buildStatsCalendarWindow(366, effectiveNow);
+        }
+
+        const stats = computeStats(
+          habit,
+          logs,
+          effectiveNow,
+          needsCalendarWindow ? cachedCalendarWindow! : undefined
+        );
+        nextEntries.set(habit.id, { habit, logVersion, stats });
+        nextMap[habit.id] = stats;
+      }
+
+      entries = nextEntries;
+      if (!changed && previousMap) {
+        return previousMap;
+      }
+      previousMap = nextMap;
+      return nextMap;
+    },
+    clear() {
+      entries.clear();
+      cachedTodayStr = null;
+      cachedCalendarWindow = null;
+      previousMap = null;
+    },
   };
 }
 
