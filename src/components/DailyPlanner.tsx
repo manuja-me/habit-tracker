@@ -269,28 +269,21 @@ export function DailyPlanner({
   className = '',
   initialSnapshot,
 }: DailyPlannerProps) {
-  const { dayNotes, currentUser, saveDayNote, syncWithCloud, isSyncing, syncError, isCloudReady } =
-    useHabitStore(initialSnapshot);
+  const {
+    dayNotes,
+    currentUser,
+    saveDayNote,
+    syncWithCloud,
+    isSyncing,
+    syncError,
+    isCloudReady,
+    isOnline,
+  } = useHabitStore(initialSnapshot);
   const isHydrated = useIsHydrated();
   const todayStr = isHydrated ? getTodayDateString() : selectedDate || getTodayDateString();
   const [prevSelectedDate, setPrevSelectedDate] = useState(selectedDate);
   const [anchorDate, setAnchorDate] = useState<string>(selectedDate || todayStr);
   const [pendingDates, setPendingDates] = useState<Record<string, boolean>>({});
-  const [isOnline, setIsOnline] = useState<boolean>(true);
-
-  useEffect(() => {
-    const syncOnlineStatus = () => setIsOnline(navigator.onLine);
-    const timer = window.setTimeout(syncOnlineStatus, 0);
-    const handleOnline = () => setIsOnline(true);
-    const handleOffline = () => setIsOnline(false);
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
-    };
-  }, []);
 
   if (selectedDate !== prevSelectedDate) {
     setPrevSelectedDate(selectedDate);

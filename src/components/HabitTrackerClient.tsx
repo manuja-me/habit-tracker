@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { Award, X } from 'lucide-react';
 import {
   useHabitStore,
+  clearAppShellCache,
   clearLocalUserData,
   createHabitStoreSnapshot,
   hydrateHabitStore,
@@ -351,6 +352,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     } = supabase.auth.onAuthStateChange((event) => {
       if (event === 'SIGNED_OUT') {
         clearLocalUserData();
+        void clearAppShellCache();
         setCurrentUser(null);
         setIsUnlocked(false);
         setIsVaultReady(false);
@@ -364,6 +366,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
 
   const handleSessionExpired = useCallback(() => {
     clearLocalUserData();
+    void clearAppShellCache();
     setCurrentUser(null);
     setIsUnlocked(false);
     setIsVaultReady(false);
@@ -373,6 +376,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
   const handleSignOut = useCallback(async () => {
     await signOutAction();
     clearLocalUserData();
+    await clearAppShellCache();
     setCurrentUser(null);
     setActiveTab('today');
     setIsUnlocked(false);

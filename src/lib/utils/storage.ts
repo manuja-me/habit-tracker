@@ -7,8 +7,11 @@ export const LOGS_WATERMARK_STORAGE_KEY = 'zenith_logs_watermark_v1';
 export const HISTORY_LOADED_STORAGE_KEY = 'zenith_history_loaded_v1';
 export const DAY_NOTES_STORAGE_KEY = 'zenith_day_notes_v1';
 export const DAY_NOTES_META_STORAGE_KEY = 'zenith_day_notes_meta_v1';
+export const QUARANTINED_WRITES_STORAGE_KEY = 'zenith_quarantined_writes_v1';
 export const INITIALIZED_KEY = 'zenith_initialized_v1';
 export const LAST_USER_KEY = 'zenith_last_user_id';
+export const APP_SHELL_CACHE_NAME = 'zenith-shell-v1';
+export const APP_SHELL_CACHE_PATH = '/';
 
 export function generateId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -48,6 +51,36 @@ export function getDayNotesStorageKey(userId?: string): string {
 
 export function getDayNotesMetaStorageKey(userId?: string): string {
   return userId ? `zenith_day_notes_meta_${userId}` : DAY_NOTES_META_STORAGE_KEY;
+}
+
+export function getQuarantinedWritesStorageKey(userId?: string): string {
+  return userId ? `zenith_quarantined_writes_${userId}` : QUARANTINED_WRITES_STORAGE_KEY;
+}
+
+export async function clearAppShellCache(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  try {
+    if (
+      typeof navigator !== 'undefined' &&
+      'serviceWorker' in navigator &&
+      navigator.serviceWorker?.controller
+    ) {
+      navigator.serviceWorker.controller.postMessage({ type: 'CLEAR_APP_SHELL' });
+    }
+  } catch {}
+  try {
+    if ('caches' in window && window.caches) {
+      if (typeof window.caches.open === 'function') {
+        const cache = await window.caches.open(APP_SHELL_CACHE_NAME);
+        if (cache && typeof cache.delete === 'function') {
+          await cache.delete(APP_SHELL_CACHE_PATH).catch(() => {});
+        }
+      }
+      if (typeof window.caches.delete === 'function') {
+        await window.caches.delete(APP_SHELL_CACHE_NAME).catch(() => {});
+      }
+    }
+  } catch {}
 }
 
 export function pruneExpiredDayNotes(

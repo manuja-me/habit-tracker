@@ -3,31 +3,52 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 
-test('service worker uses zenith-cache-v3, never caches HTML or auth routes, caches static assets, and purges old caches', async () => {
+test('service worker caches authenticated root app shell network-first, excludes auth routes and redirects, caches static assets, and purges caches on activate and sign-out message', async () => {
   const handlers = {};
   const deleted = [];
   const added = [];
-  const stored = new Map();
+  const cachesByName = new Map([
+    ['zenith-cache-v3', new Map()],
+    ['zenith-shell-v1', new Map()],
+  ]);
   const origin = 'https://tracker.example';
-  const cacheObj = {
-    addAll: async (reqs) => {
-      added.push(...reqs);
-    },
-    put: async (req, res) => {
-      stored.set(req.url, res);
-    },
+
+  const getStore = (name) => {
+    if (!cachesByName.has(name)) cachesByName.set(name, new Map());
+    return cachesByName.get(name);
   };
+
   const caches = {
     open: async (name) => {
-      assert.equal(name, 'zenith-cache-v3');
-      return cacheObj;
+      const store = getStore(name);
+      return {
+        addAll: async (reqs) => {
+          added.push(...reqs);
+        },
+        put: async (req, res) => {
+          const key = typeof req === 'string' ? new URL(req, origin).href : req.url;
+          store.set(key, res);
+        },
+      };
     },
     match: async (req, opts) => {
-      assert.equal(opts?.cacheName, 'zenith-cache-v3');
-      return stored.get(req.url);
+      const key = typeof req === 'string' ? new URL(req, origin).href : req.url;
+      const store = cachesByName.get(opts?.cacheName);
+      return store?.get(key);
     },
-    keys: async () => ['zenith-cache-v1', 'zenith-cache-v2', 'zenith-cache-v3', 'other-app'],
-    delete: (key) => deleted.push(key),
+    keys: async () => [
+      'zenith-cache-v1',
+      'zenith-cache-v2',
+      'zenith-cache-v3',
+      'zenith-shell-v0',
+      'zenith-shell-v1',
+      'other-app',
+    ],
+    delete: async (key) => {
+      deleted.push(key);
+      cachesByName.delete(key);
+      return true;
+    },
   };
 
   class MockRequest {
@@ -37,6 +58,18 @@ test('service worker uses zenith-cache-v3, never caches HTML or auth routes, cac
       this.cache = init?.cache;
     }
   }
+
+  let nextFetchBehavior = async (req) => ({
+    ok: true,
+    status: 200,
+    redirected: req.url.endsWith('/redirected.js'),
+    type: 'basic',
+    headers: new Headers({ 'content-type': 'text/html; charset=utf-8' }),
+    body: `html:${req.url}`,
+    clone() {
+      return { ...this };
+    },
+  });
 
   runInNewContext(readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8'), {
     self: {
@@ -50,13 +83,7 @@ test('service worker uses zenith-cache-v3, never caches HTML or auth routes, cac
     URL,
     Request: MockRequest,
     caches,
-    fetch: async (req) => ({
-      ok: true,
-      redirected: req.url.endsWith('/redirected.js'),
-      clone() {
-        return { ...this };
-      },
-    }),
+    fetch: (req) => nextFetchBehavior(req),
   });
 
   function intercept(path, mode = 'cors', method = 'GET', reqOrigin = origin) {
@@ -72,9 +99,8 @@ test('service worker uses zenith-cache-v3, never caches HTML or auth routes, cac
     return { responded, result };
   }
 
-  // Never cache HTML or auth routes
+  // Never cache auth routes (navigate or cors) or non-navigate root requests
   for (const path of [
-    '/',
     '/login',
     '/register',
     '/forgot-password',
@@ -89,24 +115,109 @@ test('service worker uses zenith-cache-v3, never caches HTML or auth routes, cac
     );
     assert.equal(intercept(path, 'cors').responded, false, `${path} cors must bypass SW cache`);
   }
+  assert.equal(intercept('/', 'cors').responded, false);
   assert.equal(intercept('/', 'cors', 'POST').responded, false);
   assert.equal(intercept('/?_rsc=abcd', 'cors').responded, false);
+  assert.equal(intercept('/?code=pkce-code', 'navigate').responded, false);
   assert.equal(
     intercept('/_next/static/chunk.js', 'cors', 'GET', 'https://other.example').responded,
     false
   );
 
-  // Cache static assets and public icons
+  // Redirected root navigation (e.g. 307 to /login) must NOT be cached
+  nextFetchBehavior = async () => ({
+    ok: true,
+    status: 200,
+    redirected: true,
+    type: 'basic',
+    headers: new Headers({ 'content-type': 'text/html' }),
+    clone() {
+      return { ...this };
+    },
+  });
+  const redirectedNav = intercept('/', 'navigate');
+  assert.equal(redirectedNav.responded, true);
+  await redirectedNav.result;
+  assert.equal(cachesByName.get('zenith-shell-v1').size, 0);
+
+  // 500 error root navigation must NOT be cached
+  nextFetchBehavior = async () => ({
+    ok: false,
+    status: 500,
+    redirected: false,
+    type: 'basic',
+    headers: new Headers({ 'content-type': 'text/html' }),
+    clone() {
+      return { ...this };
+    },
+  });
+  const errorNav = intercept('/', 'navigate');
+  assert.equal(errorNav.responded, true);
+  await errorNav.result;
+  assert.equal(cachesByName.get('zenith-shell-v1').size, 0);
+
+  // Authenticated 200 HTML navigation to / caches the app shell in zenith-shell-v1
+  nextFetchBehavior = async (req) => ({
+    ok: true,
+    status: 200,
+    redirected: false,
+    type: 'basic',
+    headers: new Headers({ 'content-type': 'text/html; charset=utf-8' }),
+    body: `shell:${req.url}`,
+    clone() {
+      return { ...this };
+    },
+  });
+  const okNav = intercept('/', 'navigate');
+  assert.equal(okNav.responded, true);
+  const okRes = await okNav.result;
+  assert.equal(okRes.status, 200);
+  assert.equal(cachesByName.get('zenith-shell-v1').has(`${origin}/`), true);
+
+  // Offline navigation to / or /?tab=week falls back to cached shell
+  nextFetchBehavior = async () => {
+    throw new TypeError('Failed to fetch');
+  };
+  const offlineNav = intercept('/?tab=week', 'navigate');
+  assert.equal(offlineNav.responded, true);
+  const offlineRes = await offlineNav.result;
+  assert.equal(offlineRes.body, `shell:${origin}/`);
+
+  // CLEAR_APP_SHELL message purges zenith-shell-v1
+  let clearPromise;
+  handlers.message({
+    data: { type: 'CLEAR_APP_SHELL' },
+    waitUntil(p) {
+      clearPromise = p;
+    },
+  });
+  await clearPromise;
+  assert.equal(deleted.includes('zenith-shell-v1'), true);
+  assert.equal(cachesByName.has('zenith-shell-v1'), false);
+
+  // Cache static assets and public icons in zenith-cache-v3
+  nextFetchBehavior = async (req) => ({
+    ok: true,
+    status: 200,
+    redirected: req.url.endsWith('/redirected.js'),
+    type: 'basic',
+    clone() {
+      return { ...this };
+    },
+  });
   const staticHit = intercept('/_next/static/app.js', 'cors');
   assert.equal(staticHit.responded, true);
   assert.equal((await staticHit.result).ok, true);
-  assert.equal(stored.has(`${origin}/_next/static/app.js`), true);
+  assert.equal(cachesByName.get('zenith-cache-v3').has(`${origin}/_next/static/app.js`), true);
 
-  // Skip caching redirected responses
+  // Skip caching redirected static responses
   const redirectedHit = intercept('/_next/static/redirected.js', 'cors');
   assert.equal(redirectedHit.responded, true);
   await redirectedHit.result;
-  assert.equal(stored.has(`${origin}/_next/static/redirected.js`), false);
+  assert.equal(
+    cachesByName.get('zenith-cache-v3').has(`${origin}/_next/static/redirected.js`),
+    false
+  );
 
   // Install precaches public assets without credentials
   let installPromise;
@@ -122,7 +233,8 @@ test('service worker uses zenith-cache-v3, never caches HTML or auth routes, cac
     assert.equal(req.cache, 'reload');
   }
 
-  // Activate removes only older zenith-cache-* versions
+  // Activate removes only older zenith-cache-* and zenith-shell-* versions
+  deleted.length = 0;
   let activatePromise;
   handlers.activate({
     waitUntil(v) {
@@ -130,5 +242,5 @@ test('service worker uses zenith-cache-v3, never caches HTML or auth routes, cac
     },
   });
   await activatePromise;
-  assert.deepEqual(deleted, ['zenith-cache-v1', 'zenith-cache-v2']);
+  assert.deepEqual(deleted, ['zenith-cache-v1', 'zenith-cache-v2', 'zenith-shell-v0']);
 });

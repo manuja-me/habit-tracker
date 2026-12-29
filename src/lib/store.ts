@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useCallback, useSyncExternalStore } from 'react';
-import type { Habit, HabitLog, HabitLogStatus } from './types';
+import type { ActionErrorKind, Habit, HabitLog, HabitLogStatus } from './types';
 import {
   getHabitsAndLogsAction,
   getHistoricalHabitLogsAction,
@@ -22,6 +22,8 @@ import {
   getHistoryLoadedStorageKey,
   getDayNotesStorageKey,
   getDayNotesMetaStorageKey,
+  getQuarantinedWritesStorageKey,
+  clearAppShellCache,
   persistLocalData,
   schedulePersistLocalData,
   flushScheduledPersistLocalData,
@@ -32,7 +34,17 @@ import {
 } from './utils/storage';
 import { getHabitCreatedDateString, getTodayDateString, isPlannerNoteExpired } from './utils/date';
 
-export { generateId };
+export { generateId, clearAppShellCache };
+export type { ActionErrorKind };
+
+export interface QuarantinedWrite {
+  key: string;
+  kind: 'log' | 'habit' | 'note' | 'order';
+  label: string;
+  error: string;
+  failedAt: string;
+  userId: string;
+}
 
 export interface StoreUser {
   id: string;
@@ -67,12 +79,18 @@ export interface HabitStoreState {
   isHistoryLoaded: boolean;
   isLoadingHistory: boolean;
   syncError: string | null;
+  syncErrorKind: ActionErrorKind | null;
   isCloudReady: boolean;
+  isOnline: boolean;
+  pendingWriteCount: number;
+  quarantinedWrites: QuarantinedWrite[];
 }
 
 const INITIAL_HABITS: Habit[] = [];
 const INITIAL_ACTIVE_HABITS: Habit[] = [];
 const INITIAL_ARCHIVED_HABITS: Habit[] = [];
+const EMPTY_QUARANTINED_WRITES: QuarantinedWrite[] = [];
+const MAX_QUARANTINED_WRITES = 25;
 
 export function createHabitStoreSnapshot(data: InitialHabitStoreData): HabitStoreState {
   return {
@@ -89,7 +107,11 @@ export function createHabitStoreSnapshot(data: InitialHabitStoreData): HabitStor
     isHistoryLoaded: false,
     isLoadingHistory: false,
     syncError: null,
+    syncErrorKind: null,
     isCloudReady: data.isConfigured,
+    isOnline: true,
+    pendingWriteCount: 0,
+    quarantinedWrites: EMPTY_QUARANTINED_WRITES,
   };
 }
 
@@ -106,6 +128,10 @@ let globalIsLoadingHistory = false;
 let globalIsCloudReady = true;
 let globalIsSyncing = false;
 let globalSyncError: string | null = null;
+let globalSyncErrorKind: ActionErrorKind | null = null;
+let globalIsOnline = true;
+let globalPendingWriteCount = 0;
+let globalQuarantinedWrites: QuarantinedWrite[] = EMPTY_QUARANTINED_WRITES;
 let isStorageLoaded = false;
 let isInitialSyncDone = false;
 let sessionGeneration = 0;
@@ -230,7 +256,11 @@ const INITIAL_STATE: HabitStoreState = {
   isHistoryLoaded: false,
   isLoadingHistory: false,
   syncError: null,
+  syncErrorKind: null,
   isCloudReady: true,
+  isOnline: true,
+  pendingWriteCount: 0,
+  quarantinedWrites: EMPTY_QUARANTINED_WRITES,
 };
 
 let storeSnapshot: HabitStoreState = INITIAL_STATE;
@@ -288,7 +318,11 @@ function updateStoreSnapshot() {
     storeSnapshot.isHistoryLoaded === globalIsHistoryLoaded &&
     storeSnapshot.isLoadingHistory === globalIsLoadingHistory &&
     storeSnapshot.syncError === globalSyncError &&
-    storeSnapshot.isCloudReady === globalIsCloudReady
+    storeSnapshot.syncErrorKind === globalSyncErrorKind &&
+    storeSnapshot.isCloudReady === globalIsCloudReady &&
+    storeSnapshot.isOnline === globalIsOnline &&
+    storeSnapshot.pendingWriteCount === globalPendingWriteCount &&
+    storeSnapshot.quarantinedWrites === globalQuarantinedWrites
   ) {
     return;
   }
@@ -307,14 +341,24 @@ function updateStoreSnapshot() {
     isHistoryLoaded: globalIsHistoryLoaded,
     isLoadingHistory: globalIsLoadingHistory,
     syncError: globalSyncError,
+    syncErrorKind: globalSyncErrorKind,
     isCloudReady: globalIsCloudReady,
+    isOnline: globalIsOnline,
+    pendingWriteCount: globalPendingWriteCount,
+    quarantinedWrites: globalQuarantinedWrites,
   };
   for (const listener of listeners) {
     listener();
   }
 }
 
-type CloudWrite = () => Promise<{ success: boolean; error?: string }>;
+interface CloudWriteResult {
+  success: boolean;
+  error?: string;
+  errorKind?: ActionErrorKind;
+  retryable?: boolean;
+}
+type CloudWrite = () => Promise<CloudWriteResult>;
 interface PendingWriteEntry {
   run: CloudWrite;
   log?: HabitLog;
@@ -326,6 +370,164 @@ const pendingReorderedHabitIds = new Set<string>();
 let activeWritePromise: Promise<boolean> | null = null;
 let lastLocalMutationTime = 0;
 let localRevision = 0;
+
+const PERMANENT_ERROR_MESSAGES = new Set([
+  'Habit not found.',
+  'Replacement habit not found.',
+  'The signed-in account changed. Please sign in again.',
+  'Invalid authenticated user ID.',
+  'Habit title is required.',
+  'A habit cannot replace itself.',
+  'Weekly frequency is only supported for build habits.',
+  'Weekly target must be an integer between 1 and 7.',
+]);
+
+const PERMANENT_ERROR_PATTERN =
+  /row-level security|permission denied|violates foreign key|violates check constraint|violates not-null constraint/i;
+
+export function classifySyncError(result: {
+  error?: string;
+  errorKind?: ActionErrorKind;
+  retryable?: boolean;
+}): ActionErrorKind {
+  if (
+    result.errorKind === 'auth' ||
+    result.errorKind === 'permanent' ||
+    result.errorKind === 'retryable'
+  ) {
+    return result.errorKind;
+  }
+  const message = typeof result.error === 'string' ? result.error.trim() : '';
+  if (message === 'Unauthorized: Valid session required.' || message.startsWith('Unauthorized:')) {
+    return 'auth';
+  }
+  if (result.retryable === false) {
+    return 'permanent';
+  }
+  if (
+    PERMANENT_ERROR_MESSAGES.has(message) ||
+    message.startsWith('Invalid ') ||
+    PERMANENT_ERROR_PATTERN.test(message)
+  ) {
+    return 'permanent';
+  }
+  return 'retryable';
+}
+
+function describePendingKey(key: string): { kind: QuarantinedWrite['kind']; label: string } {
+  if (key.startsWith('log:')) {
+    const logKey = key.slice(4);
+    const sepIdx = logKey.lastIndexOf('_');
+    const habitId = sepIdx > 0 ? logKey.slice(0, sepIdx) : '';
+    const dateStr = sepIdx > 0 ? logKey.slice(sepIdx + 1) : '';
+    const habit = globalHabits.find((h) => h.id === habitId);
+    const label = habit
+      ? `${habit.title}${dateStr ? ` (${dateStr})` : ''}`
+      : `Habit check-in${dateStr ? ` (${dateStr})` : ''}`;
+    return { kind: 'log', label };
+  }
+  if (key.startsWith('habit:')) {
+    const habitId = key.slice(6);
+    const habit = globalHabits.find((h) => h.id === habitId);
+    return { kind: 'habit', label: habit ? `Habit: ${habit.title}` : 'Deleted habit' };
+  }
+  if (key.startsWith('note:')) {
+    const dateStr = key.slice(5);
+    return { kind: 'note', label: `Planner note (${dateStr})` };
+  }
+  return { kind: 'order', label: 'Habit order' };
+}
+
+function loadQuarantinedWrites(userId: string): QuarantinedWrite[] {
+  if (typeof window === 'undefined' || !userId) return EMPTY_QUARANTINED_WRITES;
+  try {
+    const raw = localStorage.getItem(getQuarantinedWritesStorageKey(userId));
+    if (!raw) return EMPTY_QUARANTINED_WRITES;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return EMPTY_QUARANTINED_WRITES;
+    const valid = parsed.filter(
+      (item): item is QuarantinedWrite =>
+        Boolean(item) &&
+        typeof item.key === 'string' &&
+        typeof item.label === 'string' &&
+        typeof item.error === 'string' &&
+        typeof item.failedAt === 'string' &&
+        item.userId === userId
+    );
+    if (valid.length === 0) return EMPTY_QUARANTINED_WRITES;
+    return valid.slice(-MAX_QUARANTINED_WRITES);
+  } catch {
+    return EMPTY_QUARANTINED_WRITES;
+  }
+}
+
+function persistQuarantinedWrites(userId: string, writes: QuarantinedWrite[]) {
+  if (typeof window === 'undefined' || !userId) return;
+  try {
+    const storageKey = getQuarantinedWritesStorageKey(userId);
+    if (writes.length === 0) {
+      localStorage.removeItem(storageKey);
+    } else {
+      localStorage.setItem(storageKey, JSON.stringify(writes.slice(-MAX_QUARANTINED_WRITES)));
+    }
+  } catch {}
+}
+
+function quarantinePendingWrite(key: string, userId: string, error: string) {
+  pendingWrites.delete(key);
+  if (key === 'order') pendingReorderedHabitIds.clear();
+  removePendingKey(userId, key);
+
+  const { kind, label } = describePendingKey(key);
+  const nextEntry: QuarantinedWrite = {
+    key,
+    kind,
+    label,
+    error,
+    failedAt: new Date().toISOString(),
+    userId,
+  };
+  const filtered = globalQuarantinedWrites.filter((item) => item.key !== key);
+  const bounded = [...filtered, nextEntry].slice(-MAX_QUARANTINED_WRITES);
+  globalQuarantinedWrites = bounded;
+  persistQuarantinedWrites(userId, bounded);
+}
+
+function buildPendingWriteEntry(key: string, userId: string): PendingWriteEntry | null {
+  if (key.startsWith('log:')) {
+    const logKey = key.slice(4);
+    const log = globalLogs[logKey];
+    if (!log) return null;
+    return {
+      run: () => saveHabitLogAction(log, userId),
+      log,
+      userId,
+    };
+  }
+  if (key.startsWith('habit:')) {
+    const habitId = key.slice(6);
+    const habit = globalHabits.find((h) => h.id === habitId);
+    if (habit) {
+      return { run: () => saveHabitAction(habit, userId), userId };
+    }
+    return { run: () => deleteHabitAction(habitId, userId), userId };
+  }
+  if (key.startsWith('note:')) {
+    const dateStr = key.slice(5);
+    const content = globalDayNotes[dateStr] || '';
+    return {
+      run: () => saveDayNoteAction(dateStr, content, userId),
+      userId,
+    };
+  }
+  if (key === 'order') {
+    return {
+      run: () => reorderHabitsAction(globalHabits, userId),
+      userId,
+    };
+  }
+  return null;
+}
 
 function isUnlocked() {
   return typeof window !== 'undefined' && !!globalCurrentUser;
@@ -364,37 +566,13 @@ function rehydratePendingWrites(userId: string) {
     const keys: string[] = JSON.parse(raw);
     for (const key of keys) {
       if (pendingWrites.has(key)) continue;
-      if (key.startsWith('log:')) {
-        const logKey = key.slice(4);
-        const log = globalLogs[logKey];
-        if (log) {
-          pendingWrites.set(key, {
-            run: () => saveHabitLogAction(log, userId),
-            log,
-            userId,
-          });
-        }
-      } else if (key.startsWith('habit:')) {
-        const habitId = key.slice(6);
-        const habit = globalHabits.find((h) => h.id === habitId);
-        if (habit) {
-          pendingWrites.set(key, { run: () => saveHabitAction(habit, userId), userId });
-        } else {
-          pendingWrites.set(key, { run: () => deleteHabitAction(habitId, userId), userId });
-        }
-      } else if (key.startsWith('note:')) {
-        const dateStr = key.slice(5);
-        const content = globalDayNotes[dateStr] || '';
-        pendingWrites.set(key, {
-          run: () => saveDayNoteAction(dateStr, content, userId),
-          userId,
-        });
-      } else if (key === 'order') {
-        pendingWrites.set('order', {
-          run: () => reorderHabitsAction(globalHabits, userId),
-          userId,
-        });
+      const entry = buildPendingWriteEntry(key, userId);
+      if (entry) {
+        pendingWrites.set(key, entry);
       }
+    }
+    if (pendingWrites.size > 0) {
+      globalPendingWriteCount = pendingWrites.size;
     }
   } catch {}
 }
@@ -415,12 +593,27 @@ async function runWithConcurrency(tasks: Array<() => Promise<void>>, limit: numb
 function flushPendingWrites() {
   if (activeWritePromise) return activeWritePromise;
   if (!pendingWrites.size) return Promise.resolve(true);
+  if (!globalIsOnline) {
+    globalPendingWriteCount = pendingWrites.size;
+    updateStoreSnapshot();
+    return Promise.resolve(false);
+  }
 
   const generation = sessionGeneration;
   activeWritePromise = (async () => {
     let failure = '';
+    let failureKind: ActionErrorKind | null = null;
+    const recordFailure = (message: string, kind: ActionErrorKind) => {
+      if (kind === 'auth') {
+        failure = message;
+        failureKind = 'auth';
+      } else if (failureKind !== 'auth') {
+        failure = message;
+        failureKind = kind;
+      }
+    };
     const attempted = new Set<PendingWriteEntry>();
-    while (generation === sessionGeneration && isUnlocked()) {
+    while (generation === sessionGeneration && isUnlocked() && globalIsOnline) {
       const unattempted = [...pendingWrites.entries()].filter(([, entry]) => !attempted.has(entry));
       if (!unattempted.length) break;
 
@@ -452,33 +645,89 @@ function flushPendingWrites() {
         const batchUserId = readyLogEntries[0][1].userId ?? globalCurrentUser?.id;
 
         tasks.push(async () => {
-          let result: { success: boolean; error?: string };
+          let result: CloudWriteResult;
           try {
             result = await saveHabitLogsBatchAction(batchLogs, batchUserId);
           } catch {
-            result = { success: false, error: 'Could not save changes. Sync to retry.' };
+            result = {
+              success: false,
+              error: 'Could not save changes. Sync to retry.',
+              errorKind: 'retryable',
+              retryable: true,
+            };
           }
           if (generation !== sessionGeneration) return;
-          for (const [key, entry] of readyLogEntries) {
-            if (pendingWrites.get(key) !== entry) continue;
-            if (result.success) {
+          if (result.success) {
+            for (const [key, entry] of readyLogEntries) {
+              if (pendingWrites.get(key) !== entry) continue;
               pendingWrites.delete(key);
               if (globalCurrentUser) removePendingKey(globalCurrentUser.id, key);
-            } else {
-              failure = result.error || 'Could not save changes. Sync to retry.';
             }
+            return;
           }
+
+          const errorKind = classifySyncError(result);
+          const errorMessage = result.error || 'Could not save changes. Sync to retry.';
+
+          if (errorKind === 'permanent') {
+            if (readyLogEntries.length === 1) {
+              const [key, entry] = readyLogEntries[0];
+              if (pendingWrites.get(key) === entry && globalCurrentUser) {
+                quarantinePendingWrite(key, globalCurrentUser.id, errorMessage);
+              }
+              return;
+            }
+
+            // Isolate which log(s) in the batch are permanently rejected so valid logs still sync
+            for (const [key, entry] of readyLogEntries) {
+              if (generation !== sessionGeneration) return;
+              if (pendingWrites.get(key) !== entry) continue;
+              let itemResult: CloudWriteResult;
+              try {
+                itemResult = await entry.run();
+              } catch {
+                itemResult = {
+                  success: false,
+                  error: 'Could not save changes. Sync to retry.',
+                  errorKind: 'retryable',
+                  retryable: true,
+                };
+              }
+              if (generation !== sessionGeneration) return;
+              if (pendingWrites.get(key) !== entry) continue;
+              if (itemResult.success) {
+                pendingWrites.delete(key);
+                if (globalCurrentUser) removePendingKey(globalCurrentUser.id, key);
+              } else {
+                const itemKind = classifySyncError(itemResult);
+                const itemMsg = itemResult.error || 'Could not save changes. Sync to retry.';
+                if (itemKind === 'permanent' && globalCurrentUser) {
+                  quarantinePendingWrite(key, globalCurrentUser.id, itemMsg);
+                } else {
+                  recordFailure(itemMsg, itemKind);
+                }
+              }
+            }
+            return;
+          }
+
+          recordFailure(errorMessage, errorKind);
         });
       }
 
       for (const [key, entry] of independentEntries) {
         attempted.add(entry);
         tasks.push(async () => {
-          let result: { success: boolean; error?: string };
+          let result: CloudWriteResult;
           try {
             result = await entry.run();
           } catch {
-            result = { success: false, error: 'Could not save changes. Sync to retry.' };
+            result = {
+              success: false,
+              error: 'Could not save changes. Sync to retry.',
+              errorKind: 'retryable',
+              retryable: true,
+            };
           }
           if (generation !== sessionGeneration) return;
           if (pendingWrites.get(key) !== entry) return;
@@ -487,7 +736,13 @@ function flushPendingWrites() {
             if (key === 'order') pendingReorderedHabitIds.clear();
             if (globalCurrentUser) removePendingKey(globalCurrentUser.id, key);
           } else {
-            failure = result.error || 'Could not save changes. Sync to retry.';
+            const errorKind = classifySyncError(result);
+            const errorMessage = result.error || 'Could not save changes. Sync to retry.';
+            if (errorKind === 'permanent' && globalCurrentUser) {
+              quarantinePendingWrite(key, globalCurrentUser.id, errorMessage);
+            } else {
+              recordFailure(errorMessage, errorKind);
+            }
           }
         });
       }
@@ -496,7 +751,9 @@ function flushPendingWrites() {
       await runWithConcurrency(tasks, MAX_CONCURRENT_WRITES);
     }
     if (generation !== sessionGeneration) return false;
+    globalPendingWriteCount = pendingWrites.size;
     globalSyncError = failure || null;
+    globalSyncErrorKind = failure ? (failureKind ?? 'retryable') : null;
     updateStoreSnapshot();
     return pendingWrites.size === 0;
   })().finally(() => {
@@ -518,6 +775,10 @@ function queueCloudWrite(
     userId: meta?.userId ?? globalCurrentUser?.id,
   });
   if (globalCurrentUser) recordPendingKey(globalCurrentUser.id, key);
+  if (!globalIsOnline) {
+    globalPendingWriteCount = pendingWrites.size;
+    return;
+  }
   queueMicrotask(() => {
     void flushPendingWrites();
   });
@@ -665,6 +926,9 @@ export function clearLocalUserData() {
   globalLogsWatermark = null;
   globalWindowStartDate = null;
   globalSyncError = null;
+  globalSyncErrorKind = null;
+  globalPendingWriteCount = 0;
+  globalQuarantinedWrites = EMPTY_QUARANTINED_WRITES;
   globalHabits = [];
   globalLogs = {};
   globalDayNotes = {};
@@ -676,6 +940,9 @@ export function clearLocalUserData() {
   isStorageLoaded = false;
   isInitialSyncDone = false;
   if (typeof window !== 'undefined') {
+    if (prevUserId) {
+      void clearAppShellCache();
+    }
     try {
       localStorage.removeItem(LAST_USER_KEY);
       if (shouldPurgeVaultCache && prevUserId) {
@@ -686,6 +953,7 @@ export function clearLocalUserData() {
           getHistoryLoadedStorageKey(prevUserId),
           getDayNotesStorageKey(prevUserId),
           getDayNotesMetaStorageKey(prevUserId),
+          getQuarantinedWritesStorageKey(prevUserId),
           `zenith_projects_v1_${prevUserId}`,
           `zenith_last_visit_at_${prevUserId}`,
           `zenith_last_ack_absence_at_${prevUserId}`,
@@ -737,6 +1005,7 @@ export function loadLocalDataFromStorage(userId?: string): {
     globalIsHistoryLoaded = false;
   }
   isStorageLoaded = true;
+  globalQuarantinedWrites = loadQuarantinedWrites(uid);
   rehydratePendingWrites(uid);
   updateStoreSnapshot();
   return { habits, logs, dayNotes };
@@ -755,6 +1024,8 @@ export function hydrateHabitStore(data: InitialHabitStoreData): void {
     activeHistoryPromise = null;
     activeWritePromise = null;
     pendingWrites.clear();
+    globalPendingWriteCount = 0;
+    globalQuarantinedWrites = EMPTY_QUARANTINED_WRITES;
   }
   globalCurrentUser = data.user;
   globalHabits = data.habits;
@@ -768,6 +1039,7 @@ export function hydrateHabitStore(data: InitialHabitStoreData): void {
   globalIsCloudReady = data.isConfigured;
   globalIsSyncing = false;
   globalSyncError = null;
+  globalSyncErrorKind = null;
   isStorageLoaded = true;
   isInitialSyncDone = true;
   lastSuccessfulSyncTime = Date.now();
@@ -785,7 +1057,11 @@ export function hydrateHabitStore(data: InitialHabitStoreData): void {
     isHistoryLoaded: globalIsHistoryLoaded,
     isLoadingHistory: globalIsLoadingHistory,
     syncError: null,
+    syncErrorKind: null,
     isCloudReady: globalIsCloudReady,
+    isOnline: globalIsOnline,
+    pendingWriteCount: globalPendingWriteCount,
+    quarantinedWrites: globalQuarantinedWrites,
   };
 }
 
@@ -801,6 +1077,12 @@ export function reconcileHydratedLocalData(userId: string): boolean {
     return false;
   }
 
+  globalQuarantinedWrites = loadQuarantinedWrites(userId);
+  const navigatorOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  if (navigatorOffline) {
+    globalIsOnline = false;
+  }
+
   let pendingKeys: string[] = [];
   try {
     const raw = localStorage.getItem(`zenith_pending_keys_${userId}`);
@@ -812,6 +1094,21 @@ export function reconcileHydratedLocalData(userId: string): boolean {
     }
   } catch {
     pendingKeys = [];
+  }
+
+  if (navigatorOffline) {
+    try {
+      if (localStorage.getItem(getHabitsStorageKey(userId)) !== null) {
+        const localData = loadLocalData(userId);
+        globalHabits = localData.habits;
+        globalLogs = localData.logs;
+        globalDayNotes = localData.dayNotes;
+      }
+    } catch {}
+    rehydratePendingWrites(userId);
+    globalPendingWriteCount = pendingWrites.size;
+    updateStoreSnapshot();
+    return pendingKeys.length > 0;
   }
 
   if (pendingKeys.length > 0) {
@@ -899,6 +1196,9 @@ export function reconcileHydratedLocalData(userId: string): boolean {
       globalDayNotes = persistDayNotes(globalDayNotes, userId);
     }
   } catch {}
+  if (globalQuarantinedWrites.length > 0) {
+    updateStoreSnapshot();
+  }
   return false;
 }
 
@@ -963,6 +1263,7 @@ async function executeHistoricalLogLoad(): Promise<void> {
 async function executeCloudSync(isBackground = false): Promise<void> {
   const user = globalCurrentUser;
   if (!isUnlocked() || !user) return;
+  if (!globalIsOnline) return;
   if (activeSyncPromise) return activeSyncPromise;
   if (isBackground && Date.now() - lastLocalMutationTime < 3500) return;
 
@@ -992,15 +1293,18 @@ async function executeCloudSync(isBackground = false): Promise<void> {
       }
       if (!res.success) {
         globalSyncError = res.error || 'Sync failed';
+        globalSyncErrorKind = classifySyncError(res);
         return;
       }
       if (res.user?.id !== user.id) {
         globalSyncError = 'The signed-in account changed. Please sign in again.';
+        globalSyncErrorKind = 'permanent';
         return;
       }
 
       globalIsCloudReady = res.isConfigured;
       globalSyncError = null;
+      globalSyncErrorKind = null;
       globalLastAccountActiveAt = res.lastActiveAt ?? null;
       if (!isSameStoreUser(globalCurrentUser, res.user)) {
         globalCurrentUser = res.user;
@@ -1059,7 +1363,9 @@ async function executeCloudSync(isBackground = false): Promise<void> {
       }
     } catch (err: unknown) {
       if (generation !== sessionGeneration) return;
-      globalSyncError = err instanceof Error ? err.message : 'Sync failed';
+      const message = err instanceof Error ? err.message : 'Sync failed';
+      globalSyncError = message;
+      globalSyncErrorKind = classifySyncError({ error: message });
     } finally {
       if (generation === sessionGeneration) {
         isStorageLoaded = true;
@@ -1078,26 +1384,64 @@ let hasStartedSyncLoop = false;
 let lastSuccessfulSyncTime = 0;
 let lastUserInteractionTime = Date.now();
 
-function initGlobalSyncCoordinator() {
+export function initGlobalSyncCoordinator() {
   if (typeof window === 'undefined' || hasStartedSyncLoop) return;
   hasStartedSyncLoop = true;
   ensurePersistenceLifecycleListeners();
+
+  if (typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean') {
+    if (globalIsOnline !== navigator.onLine) {
+      globalIsOnline = navigator.onLine;
+      if (!globalIsOnline) {
+        globalPendingWriteCount = pendingWrites.size;
+      }
+      updateStoreSnapshot();
+    }
+  }
+
+  const handleOnline = () => {
+    globalIsOnline = true;
+    updateStoreSnapshot();
+    const user = globalCurrentUser;
+    if (!isUnlocked() || !user) return;
+    rehydratePendingWrites(user.id);
+    void (async () => {
+      const flushed = await flushPendingWrites();
+      if (flushed) {
+        await executeCloudSync(false);
+      }
+    })();
+  };
+
+  const handleOffline = () => {
+    globalIsOnline = false;
+    globalPendingWriteCount = pendingWrites.size;
+    updateStoreSnapshot();
+  };
+
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+  }
 
   const recordInteraction = () => {
     const wasIdle = Date.now() - lastUserInteractionTime > 5 * 60 * 1000;
     lastUserInteractionTime = Date.now();
 
-    if (wasIdle && Date.now() - lastSuccessfulSyncTime > 20000) {
+    if (wasIdle && globalIsOnline && Date.now() - lastSuccessfulSyncTime > 20000) {
       void executeCloudSync(true);
     }
   };
 
-  window.addEventListener('mousemove', recordInteraction, { passive: true });
-  window.addEventListener('keydown', recordInteraction, { passive: true });
-  window.addEventListener('touchstart', recordInteraction, { passive: true });
-  window.addEventListener('click', recordInteraction, { passive: true });
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('mousemove', recordInteraction, { passive: true });
+    window.addEventListener('keydown', recordInteraction, { passive: true });
+    window.addEventListener('touchstart', recordInteraction, { passive: true });
+    window.addEventListener('click', recordInteraction, { passive: true });
+  }
 
-  setInterval(() => {
+  const syncInterval = setInterval(() => {
+    if (!globalIsOnline) return;
     if (typeof document === 'undefined') return;
     if (document.visibilityState !== 'visible') return;
     if (Date.now() - lastUserInteractionTime > 5 * 60 * 1000) return;
@@ -1105,9 +1449,13 @@ function initGlobalSyncCoordinator() {
 
     void executeCloudSync(true);
   }, 60000);
+  if (typeof syncInterval === 'object' && syncInterval !== null && 'unref' in syncInterval) {
+    (syncInterval as { unref?: () => void }).unref?.();
+  }
 
   const handleFocusOrVisibility = () => {
     recordInteraction();
+    if (!globalIsOnline) return;
     if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
       if (Date.now() - lastLocalMutationTime < 3500) return;
       if (Date.now() - lastSuccessfulSyncTime < 20000) return;
@@ -1115,8 +1463,12 @@ function initGlobalSyncCoordinator() {
     }
   };
 
-  window.addEventListener('focus', handleFocusOrVisibility);
-  document.addEventListener('visibilitychange', handleFocusOrVisibility);
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('focus', handleFocusOrVisibility);
+  }
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', handleFocusOrVisibility);
+  }
 }
 
 function subscribe(listener: () => void) {
@@ -1417,6 +1769,50 @@ export function useHabitStore(initialSnapshot?: HabitStoreState) {
     return { habitsCreated, habitsUpdated, logsImported, logsSkipped, dayNotesImported };
   };
 
+  const discardQuarantinedWrite = useCallback(
+    (key: string) => {
+      if (!hasSession() || !sessionId) return;
+      const next = globalQuarantinedWrites.filter((item) => item.key !== key);
+      globalQuarantinedWrites = next.length > 0 ? next : EMPTY_QUARANTINED_WRITES;
+      persistQuarantinedWrites(sessionId, globalQuarantinedWrites);
+      updateStoreSnapshot();
+    },
+    [hasSession, sessionId]
+  );
+
+  const discardAllQuarantinedWrites = useCallback(() => {
+    if (!hasSession() || !sessionId) return;
+    if (globalQuarantinedWrites.length === 0) return;
+    globalQuarantinedWrites = EMPTY_QUARANTINED_WRITES;
+    persistQuarantinedWrites(sessionId, globalQuarantinedWrites);
+    updateStoreSnapshot();
+  }, [hasSession, sessionId]);
+
+  const retryQuarantinedWrite = useCallback(
+    async (key: string) => {
+      if (!hasSession() || !sessionId) return;
+      const next = globalQuarantinedWrites.filter((item) => item.key !== key);
+      globalQuarantinedWrites = next.length > 0 ? next : EMPTY_QUARANTINED_WRITES;
+      persistQuarantinedWrites(sessionId, globalQuarantinedWrites);
+
+      const entry = buildPendingWriteEntry(key, sessionId);
+      if (entry) {
+        pendingWrites.set(key, entry);
+        recordPendingKey(sessionId, key);
+        globalPendingWriteCount = pendingWrites.size;
+      }
+      updateStoreSnapshot();
+
+      if (entry && globalIsOnline) {
+        const flushed = await flushPendingWrites();
+        if (flushed) {
+          await executeCloudSync(false);
+        }
+      }
+    },
+    [hasSession, sessionId]
+  );
+
   return {
     habits: store.activeHabits,
     archivedHabits: store.archivedHabits,
@@ -1431,7 +1827,11 @@ export function useHabitStore(initialSnapshot?: HabitStoreState) {
     isHistoryLoaded: store.isHistoryLoaded,
     isLoadingHistory: store.isLoadingHistory,
     syncError: store.syncError,
+    syncErrorKind: store.syncErrorKind,
     isCloudReady: store.isCloudReady,
+    isOnline: store.isOnline,
+    pendingWriteCount: store.pendingWriteCount,
+    quarantinedWrites: store.quarantinedWrites,
     toggleHabit,
     saveHabitLogsBatch,
     addHabit,
@@ -1445,5 +1845,8 @@ export function useHabitStore(initialSnapshot?: HabitStoreState) {
     saveDayNote,
     applyImportedData,
     setCurrentUser,
+    retryQuarantinedWrite,
+    discardQuarantinedWrite,
+    discardAllQuarantinedWrites,
   };
 }
