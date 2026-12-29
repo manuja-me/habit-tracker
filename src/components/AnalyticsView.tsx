@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { format, getDay, subDays } from 'date-fns';
 import { Award, Check, Flame, Lock } from 'lucide-react';
-import { useHabitStore } from '../lib/store';
+import { loadHistoricalLogs } from '../lib/store';
 import { Habit, HabitLog, HabitStats } from '../lib/types';
 import { getTodayDateString, isHabitDueOnDate, isWeeklyQuotaHabit } from '../lib/utils/date';
 import {
@@ -59,12 +59,11 @@ export function AnalyticsView({
   profile: propProfile,
   statsMap,
 }: AnalyticsViewProps) {
-  const { loadHistoricalLogs } = useHabitStore();
   const [milestoneFilter, setMilestoneFilter] = useState<'all' | AchievementCategory>('all');
 
   useEffect(() => {
     void loadHistoricalLogs();
-  }, [loadHistoricalLogs]);
+  }, []);
 
   const todayStr = getTodayDateString();
   const profile = useMemo(
@@ -474,7 +473,7 @@ export function AnalyticsView({
                 className={`min-h-[36px] px-3 rounded-[8px] text-xs font-medium whitespace-nowrap transition-colors border touch-manipulation ${
                   active
                     ? 'bg-accent text-[var(--accent-fg)] border-[var(--accent)]'
-                    : 'bg-input text-sub border-main hover:border-strong hover:text-main'
+                    : 'bg-input text-sub border-control hover:border-strong hover:text-main'
                 }`}
               >
                 {CATEGORY_LABELS[cat]}{' '}
