@@ -127,6 +127,7 @@ const {
   reconcileHydratedLocalData,
   initGlobalSyncCoordinator,
   classifySyncError,
+  flushPendingLocalPersistence,
 } = await import('../src/lib/store.ts');
 const { getTodayDateString } = await import('../src/lib/utils/date.ts');
 
@@ -236,6 +237,7 @@ test('offline mutations queue locally and automatically flush + sync on window o
   assert.equal(noteCalls, 0, 'must not call cloud note write while offline');
   assert.equal(useHabitStore().pendingWriteCount, 2);
   assert.equal(useHabitStore().syncError, null, 'offline mode should not surface a syncError');
+  flushPendingLocalPersistence();
   const pendingKeys = JSON.parse(storage.get(`zenith_pending_keys_${USER.id}`));
   assert.equal(pendingKeys.length, 2);
 
@@ -243,6 +245,7 @@ test('offline mutations queue locally and automatically flush + sync on window o
   mockNavigatorOnline = true;
   globalThis.dispatchWindowEvent('online');
   await settleAsync();
+  flushPendingLocalPersistence();
 
   assert.equal(useHabitStore().isOnline, true);
   assert.equal(batchLogCalls, 1, 'online event must auto-flush queued habit logs');
@@ -312,6 +315,7 @@ test('permanent rejections are quarantined without blocking valid writes, execut
   assert.equal(batchLogCalls, 1);
   assert.equal(singleLogCalls, 2, 'permanent batch failure must isolate individual logs');
   assert.equal(useHabitStore().pendingWriteCount, 0, 'quarantined write must leave pendingWrites');
+  flushPendingLocalPersistence();
   assert.equal(storage.has(`zenith_pending_keys_${USER.id}`), false);
   assert.equal(useHabitStore().quarantinedWrites.length, 1);
   assert.equal(useHabitStore().quarantinedWrites[0].key, `log:${HABIT_DELETED_REMOTE.id}_${today}`);
@@ -378,6 +382,7 @@ test('auth session expiry preserves pending writes without quarantining and flag
   assert.equal(useHabitStore().syncErrorKind, 'auth');
   assert.equal(useHabitStore().quarantinedWrites.length, 0, 'auth expiry must not quarantine');
   assert.equal(useHabitStore().pendingWriteCount, 1, 'auth expiry must retain pending write');
+  flushPendingLocalPersistence();
   assert.deepEqual(JSON.parse(storage.get(`zenith_pending_keys_${USER.id}`)), [`note:${today}`]);
 });
 

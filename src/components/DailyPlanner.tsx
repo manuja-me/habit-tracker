@@ -3,7 +3,13 @@
 import React, { useState, useEffect, useRef, useSyncExternalStore } from 'react';
 import { format, parseISO, addDays, subDays } from 'date-fns';
 import { ChevronLeft, ChevronRight, Pencil, RefreshCw } from 'lucide-react';
-import { useHabitStore, type HabitStoreState } from '../lib/store';
+import {
+  useHabitStoreSelector,
+  useHabitStoreActions,
+  shallowEqual,
+  syncWithCloud,
+  type HabitStoreState,
+} from '../lib/store';
 import { getTodayDateString, isPlannerNoteExpired } from '../lib/utils/date';
 import { hasLinks, parseTextWithLinks } from '../lib/utils/linkify';
 
@@ -263,22 +269,26 @@ interface DailyPlannerProps {
   initialSnapshot?: HabitStoreState;
 }
 
-export function DailyPlanner({
+export const DailyPlanner = React.memo(function DailyPlanner({
   selectedDate,
   onSelectDate,
   className = '',
   initialSnapshot,
 }: DailyPlannerProps) {
-  const {
-    dayNotes,
-    currentUser,
-    saveDayNote,
-    syncWithCloud,
-    isSyncing,
-    syncError,
-    isCloudReady,
-    isOnline,
-  } = useHabitStore(initialSnapshot);
+  const { dayNotes, currentUser, isSyncing, syncError, isCloudReady, isOnline } =
+    useHabitStoreSelector(
+      (state) => ({
+        dayNotes: state.dayNotes,
+        currentUser: state.currentUser,
+        isSyncing: state.isSyncing,
+        syncError: state.syncError,
+        isCloudReady: state.isCloudReady,
+        isOnline: state.isOnline,
+      }),
+      shallowEqual,
+      initialSnapshot
+    );
+  const { saveDayNote } = useHabitStoreActions();
   const isHydrated = useIsHydrated();
   const todayStr = isHydrated ? getTodayDateString() : selectedDate || getTodayDateString();
   const [prevSelectedDate, setPrevSelectedDate] = useState(selectedDate);
@@ -428,4 +438,4 @@ export function DailyPlanner({
       </div>
     </section>
   );
-}
+});
