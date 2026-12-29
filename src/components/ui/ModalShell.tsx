@@ -23,6 +23,7 @@ export interface ModalShellProps {
   children: React.ReactNode;
   footer?: React.ReactNode;
   className?: string;
+  bodyClassName?: string;
   focusTransitionKey?: string | number | boolean;
 }
 
@@ -49,6 +50,7 @@ export function ModalShell({
   children,
   footer,
   className = '',
+  bodyClassName = 'px-5 pt-4 pb-6',
   focusTransitionKey,
 }: ModalShellProps) {
   const modalId = useId();
@@ -216,7 +218,7 @@ export function ModalShell({
               role={isBodyScrollable ? 'region' : undefined}
               aria-labelledby={isBodyScrollable ? titleId : undefined}
               tabIndex={isBodyScrollable ? 0 : undefined}
-              className="flex-1 overflow-y-auto px-5 pt-4 pb-6 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--accent)"
+              className={`flex-1 overflow-y-auto ${bodyClassName} focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--accent)`}
             >
               {children}
             </div>

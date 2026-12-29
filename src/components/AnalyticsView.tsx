@@ -1,23 +1,22 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { format, getDay, subDays } from 'date-fns';
-import { Award, Check, ChevronRight, Flame, Lock } from 'lucide-react';
+import { Award, Check, ChevronRight, Flame, Lock, Share2 } from 'lucide-react';
 import { loadHistoricalLogs, shallowEqual, useHabitStoreSelector } from '../lib/store';
 import { Habit, HabitLog, HabitStats } from '../lib/types';
-import {
-  getTodayDateString,
-  hasHabitsOlderThanRecentWindow,
-  isHabitDueOnDate,
-  isWeeklyQuotaHabit,
-} from '../lib/utils/date';
+import { getTodayDateString, hasHabitsOlderThanRecentWindow } from '../lib/utils/date';
 import {
   AchievementCategory,
   calculateGamificationProfile,
   GamificationProfile,
 } from '../lib/utils/gamification';
 import { getHabitIcon } from '../lib/utils/icons';
-import { calculateHabitStats, isDaySkipped, isDaySuccessful } from '../lib/utils/streaks';
+import {
+  calculateDayOfWeekPerformance,
+  calculateHabitStats,
+  formatHabitStreak,
+  normalizeStreakToDays,
+} from '../lib/utils/streaks';
 import { HistoryLoadErrorBanner } from './HistoryLoadErrorBanner';
 import { Progress } from './ui/progress';
 import { EmptyHabitsState } from './EmptyHabitsState';
@@ -27,6 +26,7 @@ interface AnalyticsViewProps {
   logs: Record<string, HabitLog>;
   profile?: GamificationProfile;
   statsMap?: Record<string, HabitStats>;
+  onOpenShareModal?: () => void;
   onOpenAddModal?: (nature?: 'do' | 'dont') => void;
   onOpenImportModal?: () => void;
   onInspectHabit?: (habit: Habit) => void;
@@ -68,6 +68,7 @@ export function AnalyticsView({
   logs,
   profile: propProfile,
   statsMap,
+  onOpenShareModal,
   onOpenAddModal,
   onOpenImportModal,
   onInspectHabit,
@@ -119,7 +120,11 @@ export function AnalyticsView({
     () =>
       statsList
         .filter((item) => item.stats.currentStreak > 0)
-        .sort((a, b) => b.stats.currentStreak - a.stats.currentStreak),
+        .sort(
+          (a, b) =>
+            normalizeStreakToDays(b.habit, b.stats.currentStreak) -
+            normalizeStreakToDays(a.habit, a.stats.currentStreak)
+        ),
     [statsList]
   );
 
@@ -146,36 +151,10 @@ export function AnalyticsView({
     };
   }, [statsList]);
 
-  const dayOfWeekPerformance = useMemo(() => {
-    const dayCounts = [0, 0, 0, 0, 0, 0, 0];
-    const dayTotals = [0, 0, 0, 0, 0, 0, 0];
-    const today = new Date();
-    const todayIdx = getDay(today);
-
-    for (let i = 0; i < 90; i++) {
-      const d = subDays(today, i);
-      const dStr = format(d, 'yyyy-MM-dd');
-      const dayIdx = getDay(d);
-
-      activeHabits.forEach((h) => {
-        if (isHabitDueOnDate(h, dStr) && !isDaySkipped(h, dStr, logs, todayStr)) {
-          dayTotals[dayIdx]++;
-          if (isDaySuccessful(h, dStr, logs, todayStr)) {
-            dayCounts[dayIdx]++;
-          }
-        }
-      });
-    }
-
-    const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-    return dayNames.map((name, idx) => ({
-      day: name,
-      rate: dayTotals[idx] > 0 ? Math.round((dayCounts[idx] / dayTotals[idx]) * 100) : 0,
-      dueCount: dayTotals[idx],
-      doneCount: dayCounts[idx],
-      isToday: idx === todayIdx,
-    }));
-  }, [activeHabits, logs, todayStr]);
+  const dayOfWeekPerformance = useMemo(
+    () => calculateDayOfWeekPerformance(activeHabits, logs),
+    [activeHabits, logs]
+  );
 
   const categoryCounts = useMemo(() => {
     const counts: Record<string, number> = { all: profile.achievements.length };
@@ -232,9 +211,21 @@ export function AnalyticsView({
                 : `Computed from ${activeHabits.length} active ${activeHabits.length === 1 ? 'habit' : 'habits'} over your recorded history.`}
             </p>
           </div>
-          <span className="text-xs font-mono tabular-nums text-muted">
-            Level {profile.level} {profile.tier.name}
-          </span>
+          <div className="flex flex-wrap items-center gap-3 self-start sm:self-auto">
+            <span className="text-xs font-mono tabular-nums text-muted">
+              Level {profile.level} {profile.tier.name}
+            </span>
+            {onOpenShareModal ? (
+              <button
+                type="button"
+                onClick={onOpenShareModal}
+                className="btn-secondary min-h-[44px] shrink-0"
+              >
+                <Share2 className="h-4 w-4" aria-hidden="true" />
+                <span>Share summary</span>
+              </button>
+            ) : null}
+          </div>
         </div>
 
         {historyError && (
@@ -413,9 +404,6 @@ export function AnalyticsView({
             <ul className="divide-y divide-subtle">
               {activeStreaks.map(({ habit, stats }) => {
                 const IconComp = getHabitIcon(habit.icon);
-                const isWeekly = isWeeklyQuotaHabit(habit);
-                const unitSingular = isWeekly ? 'week' : 'day';
-                const unitPlural = isWeekly ? 'weeks' : 'days';
                 const rowContent = (
                   <>
                     <div className="flex items-center gap-2.5 min-w-0">
@@ -432,18 +420,14 @@ export function AnalyticsView({
                       <div className="min-w-0 text-left">
                         <div className="text-sm font-medium text-main truncate">{habit.title}</div>
                         <div className="text-xs text-muted font-mono tabular-nums">
-                          Best: {stats.longestStreak}{' '}
-                          {stats.longestStreak === 1 ? unitSingular : unitPlural}
+                          Best: {formatHabitStreak(habit, stats.longestStreak, 'long')}
                         </div>
                       </div>
                     </div>
 
                     <div className="inline-flex items-center gap-1.5 text-sm font-mono tabular-nums font-medium text-accent shrink-0">
                       <Flame className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>
-                        {stats.currentStreak}{' '}
-                        {stats.currentStreak === 1 ? unitSingular : unitPlural}
-                      </span>
+                      <span>{formatHabitStreak(habit, stats.currentStreak, 'long')}</span>
                       {onInspectHabit && (
                         <ChevronRight className="w-3.5 h-3.5 text-muted" aria-hidden="true" />
                       )}

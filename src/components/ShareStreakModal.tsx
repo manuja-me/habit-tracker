@@ -3,13 +3,8 @@
 import { useMemo, useState } from 'react';
 import { Check, Copy, Download, PlusCircle, ShieldOff } from 'lucide-react';
 import { Habit, HabitLog, HabitStats } from '../lib/types';
-import { calculateHabitStats, isDaySuccessful } from '../lib/utils/streaks';
-import {
-  formatDisplayDate,
-  formatShortDate,
-  getTodayDateString,
-  isWeeklyQuotaHabit,
-} from '../lib/utils/date';
+import { calculateHabitStats, formatHabitStreak, isDaySuccessful } from '../lib/utils/streaks';
+import { formatDisplayDate, formatShortDate, getTodayDateString } from '../lib/utils/date';
 import { calculateGamificationProfile, GamificationProfile } from '../lib/utils/gamification';
 import { ModalShell } from './ui/ModalShell';
 
@@ -67,7 +62,7 @@ function ShareStreakModalDialog({
       `Zenith habit ledger (${formatDisplayDate(todayStr)})`,
       `Level ${profile.level} ${profile.tier.name} (${profile.totalXp.toLocaleString()} XP)`,
       `Discipline score: ${profile.discipline.totalScore}/1,000 (Grade ${profile.discipline.grade})`,
-      `Active streak: ${activeStreak} days | Best streak: ${bestStreak} days`,
+      `Active streak: ${activeStreak} ${activeStreak === 1 ? 'day' : 'days'} | Best streak: ${bestStreak} ${bestStreak === 1 ? 'day' : 'days'}`,
       `30-day rate: ${avg30DayRate}% | Today: ${completedToday}/${activeHabits.length} completed`,
     ];
 
@@ -75,9 +70,8 @@ function ShareStreakModalDialog({
       lines.push('');
       activeHabits.slice(0, 5).forEach((h) => {
         const s = statsList.find((x) => x.habit.id === h.id)?.stats;
-        const unit = isWeeklyQuotaHabit(h) ? 'w' : 'd';
         lines.push(
-          `- ${h.title}: ${s?.currentStreak || 0}${unit} streak (${s?.completionRate30Days || 0}%)`
+          `- ${h.title}: ${formatHabitStreak(h, s?.currentStreak || 0, 'short')} streak (${s?.completionRate30Days || 0}%)`
         );
       });
     }
@@ -149,8 +143,8 @@ function ShareStreakModalDialog({
       const metrics = [
         {
           label: 'Active streak',
-          value: `${activeStreak} days`,
-          sub: `Best ${bestStreak} days`,
+          value: `${activeStreak} ${activeStreak === 1 ? 'day' : 'days'}`,
+          sub: `Best ${bestStreak} ${bestStreak === 1 ? 'day' : 'days'}`,
           color: accent,
         },
         {
@@ -271,7 +265,7 @@ function ShareStreakModalDialog({
           ctx.font = '500 16px monospace';
           ctx.textAlign = 'right';
           ctx.fillText(
-            `${s?.currentStreak || 0}${isWeeklyQuotaHabit(h) ? 'w' : 'd'} streak`,
+            `${formatHabitStreak(h, s?.currentStreak || 0, 'short')} streak`,
             980,
             y + 25
           );
@@ -418,8 +412,8 @@ function ShareStreakModalDialog({
                       </span>
                     </span>
                     <span className="shrink-0 font-mono text-xs text-positive tabular-nums">
-                      {s?.currentStreak || 0}
-                      {isWeeklyQuotaHabit(h) ? 'w' : 'd'} ({s?.completionRate30Days || 0}%)
+                      {formatHabitStreak(h, s?.currentStreak || 0, 'short')} (
+                      {s?.completionRate30Days || 0}%)
                     </span>
                   </li>
                 );
