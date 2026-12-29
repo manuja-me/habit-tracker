@@ -28,17 +28,18 @@
 | `--bg-card`          | `#FAF8F4`                                             | Elevated ledger sheet and dialogs                           |
 | `--bg-subtle`        | `#EAE5DB`                                             | Secondary fills, tracks, hover wash                         |
 | `--bg-input`         | `#FFFFFF`                                             | Form input surface                                          |
-| `--border-main`      | `#CFC7B8`                                             | Primary hairline rule                                       |
+| `--border-main`      | `#CFC7B8`                                             | Decorative card frame and primary hairline rule             |
+| `--border-control`   | `#7C7468`                                             | Interactive control & track border (3.67:1 to 4.61:1)       |
 | `--border-subtle`    | `#E2DCD0`                                             | Inner row divider                                           |
-| `--border-strong`    | `#7C7468`                                             | Focus/hover border (4.12:1 on main, 4.35:1 on card)         |
+| `--border-strong`    | `#5A534A`                                             | Hover/active control border (6.04:1 to 7.58:1)              |
 | `--text-main`        | `#1C1917`                                             | Primary ink (15.64:1 on main, 16.49:1 on card)              |
 | `--text-sub`         | `#4A453F`                                             | Secondary ink (8.48:1 on main, 8.94:1 on card)              |
 | `--text-muted`       | `#5A534A`                                             | Metadata and placeholders (6.78:1 on main, 7.14:1 on card)  |
-| `--accent`           | `#A83B24`                                             | Terracotta active marker (5.66:1 on main, 5.97:1 on card)   |
-| `--accent-hover`     | `#8B2E1B`                                             | Hover fill (7.91:1 with `--accent-fg`)                      |
-| `--accent-fg`        | `#FAF8F4`                                             | Text on accent fill (5.97:1 on `--accent`)                  |
-| `--accent-soft`      | `rgba(168,59,36,0.10)`                                | Soft active tint                                            |
-| `--accent-border`    | `rgba(168,59,36,0.38)`                                | Soft active border                                          |
+| `--accent`           | `#9C341E`                                             | Terracotta active marker (6.52:1 on main, 6.88:1 on card)   |
+| `--accent-hover`     | `#802815`                                             | Hover fill (9.00:1 with `--accent-fg`)                      |
+| `--accent-fg`        | `#FAF8F4`                                             | Text on accent fill (6.88:1 on `--accent`)                  |
+| `--accent-soft`      | `rgba(156,52,30,0.10)`                                | Soft active tint                                            |
+| `--accent-border`    | `rgba(156,52,30,0.38)`                                | Soft active border                                          |
 | `--positive`         | `#2A5C43`                                             | Botanical green completion (6.93:1 on main, 7.30:1 on card) |
 | `--positive-fg`      | `#FAF8F4`                                             | Text on positive fill (7.30:1)                              |
 | `--destructive`      | `#9E2A2B`                                             | Destructive actions (6.66:1 on main, 7.02:1 on card)        |
@@ -53,21 +54,22 @@
 | `--bg-card`          | `#1F1D1A`                                             | Elevated sheet and dialogs                                  |
 | `--bg-subtle`        | `#2A2723`                                             | Secondary fills, tracks, hover wash                         |
 | `--bg-input`         | `#12110F`                                             | Form input surface                                          |
-| `--border-main`      | `#3A352E`                                             | Primary hairline rule                                       |
+| `--border-main`      | `#3A352E`                                             | Decorative card frame and primary hairline rule             |
+| `--border-control`   | `#7A7266`                                             | Interactive control & track border (3.13:1 to 3.98:1)       |
 | `--border-subtle`    | `#2B2722`                                             | Inner row divider                                           |
-| `--border-strong`    | `#7A7266`                                             | Focus/hover border (3.85:1 on main, 3.54:1 on card)         |
+| `--border-strong`    | `#948B7D`                                             | Hover/active control border (4.42:1 to 5.62:1)              |
 | `--text-main`        | `#F3EFE6`                                             | Primary ink (15.90:1 on main, 14.65:1 on card)              |
 | `--text-sub`         | `#CBC4B8`                                             | Secondary ink (10.54:1 on main, 9.71:1 on card)             |
 | `--text-muted`       | `#ABA396`                                             | Metadata and placeholders (7.31:1 on main, 6.73:1 on card)  |
-| `--accent`           | `#E07456`                                             | Terracotta active marker (5.91:1 on main, 5.45:1 on card)   |
-| `--accent-hover`     | `#EA8B70`                                             | Hover fill (7.32:1 with `--accent-fg`)                      |
-| `--accent-fg`        | `#161513`                                             | Text on accent fill (5.91:1 on `--accent`)                  |
-| `--accent-soft`      | `rgba(224,116,86,0.14)`                               | Soft active tint                                            |
-| `--accent-border`    | `rgba(224,116,86,0.42)`                               | Soft active border                                          |
+| `--accent`           | `#ED886A`                                             | Terracotta active marker (7.49:1 on main, 6.90:1 on card)   |
+| `--accent-hover`     | `#F49E84`                                             | Hover fill (9.12:1 with `--accent-fg`)                      |
+| `--accent-fg`        | `#161513`                                             | Text on accent fill (7.49:1 on `--accent`)                  |
+| `--accent-soft`      | `rgba(237,136,106,0.14)`                              | Soft active tint                                            |
+| `--accent-border`    | `rgba(237,136,106,0.42)`                              | Soft active border                                          |
 | `--positive`         | `#6BB88F`                                             | Botanical green completion (7.71:1 on main, 7.11:1 on card) |
 | `--positive-fg`      | `#161513`                                             | Text on positive fill (7.71:1)                              |
-| `--destructive`      | `#EC7878`                                             | Destructive actions (6.54:1 on main, 6.02:1 on card)        |
-| `--destructive-fg`   | `#161513`                                             | Text on destructive fill (6.54:1)                           |
+| `--destructive`      | `#F28585`                                             | Destructive actions (7.61:1 on main, 7.01:1 on card)        |
+| `--destructive-fg`   | `#161513`                                             | Text on destructive fill (7.61:1)                           |
 | `--heatmap-0` to `4` | `#2A2723`, `#244032`, `#35634B`, `#4D8F6C`, `#6BB88F` | Consistency ramp                                            |
 
 ## Optional User Accents (`data-accent`)
@@ -76,11 +78,11 @@ All accent swatches pass WCAG AA (>= 4.5:1) against `--bg-main`, `--bg-card`, `-
 
 | Accent                 | Legacy Alias    | Light Hex (Hover)     | Dark Hex (Hover)      | Light Ratio (main/card/subtle/fg) | Dark Ratio (main/card/subtle/fg) |
 | ---------------------- | --------------- | --------------------- | --------------------- | --------------------------------- | -------------------------------- |
-| `terracotta` (default) | `orange`        | `#A83B24` (`#8B2E1B`) | `#E07456` (`#EA8B70`) | 5.66 / 5.97 / 5.04 / 5.97         | 5.91 / 5.45 / 4.81 / 5.91        |
+| `terracotta` (default) | `orange`        | `#9C341E` (`#802815`) | `#ED886A` (`#F49E84`) | 6.52 / 6.88 / 5.81 / 6.88         | 7.49 / 6.90 / 6.10 / 7.49        |
 | `forest`               | `green`, `aqua` | `#2A5C43` (`#1F4633`) | `#6BB88F` (`#82C6A1`) | 6.93 / 7.30 / 6.17 / 7.30         | 7.71 / 7.11 / 6.28 / 7.71        |
-| `ochre`                | `yellow`        | `#8A5A10` (`#6F470B`) | `#D8A84E` (`#E2BA6A`) | 5.29 / 5.58 / 4.71 / 5.58         | 8.37 / 7.71 / 6.82 / 8.37        |
+| `ochre`                | `yellow`        | `#7D500C` (`#633E08`) | `#D8A84E` (`#E2BA6A`) | 6.22 / 6.56 / 5.54 / 6.56         | 8.37 / 7.71 / 6.82 / 8.37        |
 | `slate`                | `blue`          | `#2F566B` (`#224050`) | `#7AA9C2` (`#92BBD1`) | 7.05 / 7.43 / 6.28 / 7.43         | 7.20 / 6.63 / 5.86 / 7.20        |
-| `plum`                 | none            | `#6E3B5B` (`#572C47`) | `#C98CB0` (`#D7A3C2`) | 7.70 / 8.12 / 6.86 / 8.12         | 6.83 / 6.29 / 5.56 / 6.83        |
+| `plum`                 | none            | `#6E3B5B` (`#572C47`) | `#D194B8` (`#DFAAC9`) | 7.70 / 8.12 / 6.86 / 8.12         | 7.46 / 6.87 / 6.07 / 7.46        |
 
 ## Typography
 
@@ -98,7 +100,8 @@ All accent swatches pass WCAG AA (>= 4.5:1) against `--bg-main`, `--bg-card`, `-
 - `--radius-sm: 4px`: compact badges, heatmap cells, tiny chips.
 - `--radius-md: 8px`: buttons, inputs, segmented controls, close buttons.
 - `--radius-lg: 12px`: dialogs, mobile bottom sheets, primary sheets.
-- Flat elevation on page surfaces: hairline rules (`--border-main`, `--border-subtle`) separate sections instead of stacked drop shadows.
+- Flat elevation on page surfaces: hairline rules (`--border-main`, `--border-subtle`) separate decorative cards, dialogs, and list rows instead of stacked drop shadows.
+- Two-token border convention: use `--border-control` (`border-control`, `.btn-secondary`, `.input-editorial`, `.btn-icon`, `Progress`) for interactive control boundaries and unfilled tracks (>= 3:1 WCAG SC 1.4.11) with `--border-strong` on hover; reserve `--border-main` for decorative containers and dividers.
 - Only dialogs (`ModalShell`) carry `--shadow-dialog`.
 
 ## Key Components
