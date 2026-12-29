@@ -37,6 +37,7 @@ import { DailyHabitsList } from './DailyHabitsList';
 import type { HabitFormData } from './HabitModal';
 import { LoadingScreen } from './LoadingScreen';
 import { AppFooter } from './AppFooter';
+import { ErrorBoundary } from './ErrorBoundary';
 import {
   checkInactivity,
   recordCurrentVisit,
@@ -586,90 +587,104 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
           aria-labelledby={getViewTabId(activeTab)}
           tabIndex={0}
         >
-          {activeTab === 'today' && (
-            <div className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6">
-              <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 xl:gap-8 items-start">
-                {/* Left Column: Habits Section with Drag & Drop */}
-                <DailyHabitsList
-                  habits={habits}
-                  displayedDailyHabits={displayedDailyHabits}
-                  doHabits={doHabits}
-                  dontHabits={dontHabits}
-                  filterCategory={filterCategory}
-                  onSelectFilterCategory={setFilterCategory}
-                  logs={logs}
-                  statsMap={statsMap}
-                  selectedDate={selectedDate}
-                  safeFocusedIndex={safeFocusedIndex}
-                  focusRequestId={focusRequestId}
-                  onFocusIndex={setFocusedIndex}
-                  onToggleHabit={toggleHabit}
-                  onEditHabit={handleEditHabit}
-                  onArchiveHabit={archiveHabit}
-                  onDeleteHabit={deleteHabit}
-                  onReorderHabits={reorderHabits}
-                  onOpenAddModal={handleOpenAddModal}
-                />
+          <ErrorBoundary
+            key={activeTab}
+            title="This view couldn't load"
+            description="Something unexpected happened while loading this tab. Your habits are safe — try again or return to Today."
+            onReturn={activeTab !== 'today' ? () => setActiveTab('today') : undefined}
+            returnLabel="Back to Today"
+          >
+            {activeTab === 'today' && (
+              <div className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6">
+                <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 xl:gap-8 items-start">
+                  {/* Left Column: Habits Section with Drag & Drop */}
+                  <DailyHabitsList
+                    habits={habits}
+                    displayedDailyHabits={displayedDailyHabits}
+                    doHabits={doHabits}
+                    dontHabits={dontHabits}
+                    filterCategory={filterCategory}
+                    onSelectFilterCategory={setFilterCategory}
+                    logs={logs}
+                    statsMap={statsMap}
+                    selectedDate={selectedDate}
+                    safeFocusedIndex={safeFocusedIndex}
+                    focusRequestId={focusRequestId}
+                    onFocusIndex={setFocusedIndex}
+                    onToggleHabit={toggleHabit}
+                    onEditHabit={handleEditHabit}
+                    onArchiveHabit={archiveHabit}
+                    onDeleteHabit={deleteHabit}
+                    onReorderHabits={reorderHabits}
+                    onOpenAddModal={handleOpenAddModal}
+                  />
 
-                {/* Right Column: Desktop Daily Planner Sidebar separated by hairline */}
-                <aside
-                  aria-label="Daily planner"
-                  className="hidden xl:block xl:col-span-5 sticky top-4 max-h-[calc(100dvh-2rem)] overflow-y-auto border-l border-subtle pl-6 pr-1"
-                >
-                  {isDesktopViewport && (
-                    <DailyPlanner
-                      selectedDate={selectedDate}
-                      onSelectDate={setSelectedDate}
-                      initialSnapshot={initialSnapshot}
-                    />
-                  )}
-                </aside>
+                  {/* Right Column: Desktop Daily Planner Sidebar separated by hairline */}
+                  <aside
+                    aria-label="Daily planner"
+                    className="hidden xl:block xl:col-span-5 sticky top-4 max-h-[calc(100dvh-2rem)] overflow-y-auto border-l border-subtle pl-6 pr-1"
+                  >
+                    <ErrorBoundary
+                      variant="compact"
+                      title="Daily planner unavailable"
+                      description="The planner sidebar couldn't load. Your habits are unaffected."
+                    >
+                      {isDesktopViewport && (
+                        <DailyPlanner
+                          selectedDate={selectedDate}
+                          onSelectDate={setSelectedDate}
+                          initialSnapshot={initialSnapshot}
+                        />
+                      )}
+                    </ErrorBoundary>
+                  </aside>
+                </div>
               </div>
-            </div>
-          )}
+            )}
 
-          {activeTab === 'planner' && (
-            <div className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6">
-              <div className="pt-2 border-t border-subtle md:border-t-0 md:pt-0">
-                <DailyPlanner
-                  selectedDate={selectedDate}
-                  onSelectDate={setSelectedDate}
-                  initialSnapshot={initialSnapshot}
-                />
+            {activeTab === 'planner' && (
+              <div className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6">
+                <div className="pt-2 border-t border-subtle md:border-t-0 md:pt-0">
+                  <DailyPlanner
+                    selectedDate={selectedDate}
+                    onSelectDate={setSelectedDate}
+                    initialSnapshot={initialSnapshot}
+                  />
+                </div>
               </div>
-            </div>
-          )}
+            )}
 
-          {activeTab === 'projects' && currentUser && (
-            <ProjectsView
-              key={currentUser.id}
-              userId={currentUser.id}
-              onSessionExpired={handleSessionExpired}
-            />
-          )}
+            {activeTab === 'projects' && currentUser && (
+              <ProjectsView
+                key={currentUser.id}
+                userId={currentUser.id}
+                onSessionExpired={handleSessionExpired}
+              />
+            )}
 
-          {activeTab === 'week' && (
-            <WeeklyGrid
-              habits={habits}
-              logs={logs}
-              selectedDate={selectedDate}
-              onSelectDate={setSelectedDate}
-              onToggle={toggleHabit}
-            />
-          )}
+            {activeTab === 'week' && (
+              <WeeklyGrid
+                habits={habits}
+                logs={logs}
+                selectedDate={selectedDate}
+                onSelectDate={setSelectedDate}
+                onToggle={toggleHabit}
+              />
+            )}
 
-          {activeTab === 'heatmap' && (
-            <MinimalHeatmap habits={habits} logs={logs} statsMap={statsMap} />
-          )}
+            {activeTab === 'heatmap' && (
+              <MinimalHeatmap habits={habits} logs={logs} statsMap={statsMap} />
+            )}
 
-          {activeTab === 'analytics' && (
-            <AnalyticsView
-              habits={habits}
-              logs={logs}
-              profile={gamificationProfile}
-              statsMap={statsMap}
-            />
-          )}
+            {activeTab === 'analytics' && (
+              <AnalyticsView
+                habits={habits}
+                logs={logs}
+                profile={gamificationProfile}
+                statsMap={statsMap}
+              />
+            )}
+          </ErrorBoundary>
         </div>
       </main>
 
@@ -679,80 +694,143 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
       </div>
 
       {/* Main Single Settings Modal */}
-      {isSettingsModalOpen && (
-        <SettingsModal
-          isOpen={isSettingsModalOpen}
-          onClose={() => setIsSettingsModalOpen(false)}
-          onOpenShortcutsModal={() => setIsShortcutsModalOpen(true)}
-          enableSingleKeyShortcuts={enableSingleKeyShortcuts}
-          onToggleSingleKeyShortcuts={handleToggleSingleKeyShortcuts}
-          onOpenShareModal={() => setIsShareModalOpen(true)}
-          onOpenNotificationModal={() => setIsNotificationModalOpen(true)}
-          onOpenImportModal={() => setIsImportModalOpen(true)}
-          onTriggerAbsenceCheck={handleTriggerAudit}
-          onSignOut={handleSignOut}
-          onProfileUpdated={handleProfileUpdated}
-        />
-      )}
+      <ErrorBoundary
+        key={`settings-${isSettingsModalOpen}`}
+        variant="modal"
+        title="Settings couldn't open"
+        description="Something interrupted the settings dialog. Try again or close to continue tracking."
+        returnLabel="Close"
+        onReturn={() => setIsSettingsModalOpen(false)}
+      >
+        {isSettingsModalOpen && (
+          <SettingsModal
+            isOpen={isSettingsModalOpen}
+            onClose={() => setIsSettingsModalOpen(false)}
+            onOpenShortcutsModal={() => setIsShortcutsModalOpen(true)}
+            enableSingleKeyShortcuts={enableSingleKeyShortcuts}
+            onToggleSingleKeyShortcuts={handleToggleSingleKeyShortcuts}
+            onOpenShareModal={() => setIsShareModalOpen(true)}
+            onOpenNotificationModal={() => setIsNotificationModalOpen(true)}
+            onOpenImportModal={() => setIsImportModalOpen(true)}
+            onTriggerAbsenceCheck={handleTriggerAudit}
+            onSignOut={handleSignOut}
+            onProfileUpdated={handleProfileUpdated}
+          />
+        )}
+      </ErrorBoundary>
 
       {/* Import Habit Data Modal */}
-      {isImportModalOpen && (
-        <ImportDataModal isOpen={isImportModalOpen} onClose={() => setIsImportModalOpen(false)} />
-      )}
+      <ErrorBoundary
+        key={`import-${isImportModalOpen}`}
+        variant="modal"
+        title="Import dialog couldn't open"
+        description="Something interrupted the import dialog. Try again or close to continue."
+        returnLabel="Close"
+        onReturn={() => setIsImportModalOpen(false)}
+      >
+        {isImportModalOpen && (
+          <ImportDataModal isOpen={isImportModalOpen} onClose={() => setIsImportModalOpen(false)} />
+        )}
+      </ErrorBoundary>
 
       {/* Habit Create / Edit Modal */}
-      {isHabitModalOpen && (
-        <HabitModal
-          isOpen={isHabitModalOpen}
-          onClose={() => setIsHabitModalOpen(false)}
-          onSave={handleSaveHabit}
-          onArchive={archiveHabit}
-          editingHabit={editingHabit}
-          initialNature={modalInitialNature}
-          availableHabits={habits}
-        />
-      )}
+      <ErrorBoundary
+        key={`habit-${isHabitModalOpen}`}
+        variant="modal"
+        title="Habit editor couldn't open"
+        description="Something interrupted the habit dialog. Try again or close to continue."
+        returnLabel="Close"
+        onReturn={() => setIsHabitModalOpen(false)}
+      >
+        {isHabitModalOpen && (
+          <HabitModal
+            isOpen={isHabitModalOpen}
+            onClose={() => setIsHabitModalOpen(false)}
+            onSave={handleSaveHabit}
+            onArchive={archiveHabit}
+            editingHabit={editingHabit}
+            initialNature={modalInitialNature}
+            availableHabits={habits}
+          />
+        )}
+      </ErrorBoundary>
 
       {/* Keyboard Shortcuts Modal */}
-      {isShortcutsModalOpen && (
-        <ShortcutsModal
-          isOpen={isShortcutsModalOpen}
-          onClose={() => setIsShortcutsModalOpen(false)}
-          enableSingleKeyShortcuts={enableSingleKeyShortcuts}
-        />
-      )}
+      <ErrorBoundary
+        key={`shortcuts-${isShortcutsModalOpen}`}
+        variant="modal"
+        title="Shortcuts dialog couldn't open"
+        description="Something interrupted the shortcuts guide. Try again or close to continue."
+        returnLabel="Close"
+        onReturn={() => setIsShortcutsModalOpen(false)}
+      >
+        {isShortcutsModalOpen && (
+          <ShortcutsModal
+            isOpen={isShortcutsModalOpen}
+            onClose={() => setIsShortcutsModalOpen(false)}
+            enableSingleKeyShortcuts={enableSingleKeyShortcuts}
+          />
+        )}
+      </ErrorBoundary>
 
       {/* Share Streak & Stats Modal */}
-      {isShareModalOpen && (
-        <ShareStreakModal
-          isOpen={isShareModalOpen}
-          onClose={() => setIsShareModalOpen(false)}
-          habits={habits}
-          logs={logs}
-          profile={gamificationProfile}
-        />
-      )}
+      <ErrorBoundary
+        key={`share-${isShareModalOpen}`}
+        variant="modal"
+        title="Share dialog couldn't open"
+        description="Something interrupted the share view. Try again or close to continue."
+        returnLabel="Close"
+        onReturn={() => setIsShareModalOpen(false)}
+      >
+        {isShareModalOpen && (
+          <ShareStreakModal
+            isOpen={isShareModalOpen}
+            onClose={() => setIsShareModalOpen(false)}
+            habits={habits}
+            logs={logs}
+            profile={gamificationProfile}
+          />
+        )}
+      </ErrorBoundary>
 
       {/* Daily Reminder Notification Modal */}
-      {isNotificationModalOpen && (
-        <NotificationModal
-          isOpen={isNotificationModalOpen}
-          onClose={() => setIsNotificationModalOpen(false)}
-        />
-      )}
+      <ErrorBoundary
+        key={`notifications-${isNotificationModalOpen}`}
+        variant="modal"
+        title="Reminders dialog couldn't open"
+        description="Something interrupted the reminders dialog. Try again or close to continue."
+        returnLabel="Close"
+        onReturn={() => setIsNotificationModalOpen(false)}
+      >
+        {isNotificationModalOpen && (
+          <NotificationModal
+            isOpen={isNotificationModalOpen}
+            onClose={() => setIsNotificationModalOpen(false)}
+          />
+        )}
+      </ErrorBoundary>
 
       {/* 24-Hour Absence Audit Modal */}
-      {isAbsenceModalOpen && absenceInfo && currentUser?.id && (
-        <AbsenceCatchUpModal
-          isOpen={isAbsenceModalOpen}
-          userId={currentUser.id}
-          absence={absenceInfo}
-          habits={habits}
-          logs={logs}
-          onClose={() => setIsAbsenceModalOpen(false)}
-          onSaveLogs={handleSaveAbsenceLogs}
-        />
-      )}
+      <ErrorBoundary
+        key={`absence-${isAbsenceModalOpen}`}
+        variant="modal"
+        title="Catch-up dialog couldn't open"
+        description="Something interrupted the absence catch-up dialog. Try again or close to continue."
+        returnLabel="Close"
+        onReturn={() => setIsAbsenceModalOpen(false)}
+      >
+        {isAbsenceModalOpen && absenceInfo && currentUser?.id && (
+          <AbsenceCatchUpModal
+            isOpen={isAbsenceModalOpen}
+            userId={currentUser.id}
+            absence={absenceInfo}
+            habits={habits}
+            logs={logs}
+            onClose={() => setIsAbsenceModalOpen(false)}
+            onSaveLogs={handleSaveAbsenceLogs}
+          />
+        )}
+      </ErrorBoundary>
 
       {/* Level Up Editorial Toast */}
       {showLevelUpToast && levelUpToast && (

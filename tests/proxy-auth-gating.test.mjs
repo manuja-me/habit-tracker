@@ -184,3 +184,16 @@ test('GET /?code=pkce forwards to /auth/callback without calling getUser()', asy
     assert.equal(location.searchParams.get('code'), 'pkce-123');
   });
 });
+
+test('GET /offline.html is allowed without authentication or getUser() so SW precaching succeeds', async () => {
+  await withSupabaseEnv(async () => {
+    getUserCallCount = 0;
+    const req = new NextRequest('https://zenith.example/offline.html');
+    const res = await proxy(req);
+
+    assert.equal(getUserCallCount, 0, '/offline.html must not invoke supabase.auth.getUser()');
+    assert.equal(res.status, 200, '/offline.html must return HTTP 200');
+    assert.ok(res.headers.get('Content-Security-Policy'), '/offline.html must include CSP header');
+    assert.equal(res.headers.get('X-Content-Type-Options'), 'nosniff');
+  });
+});
