@@ -611,14 +611,14 @@ export async function saveHabitLogAction(
 export async function saveHabitLogsBatchAction(
   logs: HabitLog[],
   expectedUserId?: string
-): Promise<{ success: boolean; error?: string }> {
+): Promise<{ success: boolean; error?: string; missingHabitIds?: string[] }> {
   try {
     const { supabase, user } = await requireExpectedAccount(expectedUserId);
     if (!Array.isArray(logs) || logs.length > 500) {
       return { success: false, error: 'Invalid habit logs payload.' };
     }
     if (logs.length === 0) {
-      return { success: true };
+      return { success: true, missingHabitIds: [] };
     }
 
     const dedupedByKey = new Map<string, HabitLog>();
@@ -640,18 +640,20 @@ export async function saveHabitLogsBatchAction(
     if (parentError) throw parentError;
 
     const ownedHabitIds = new Set((ownedHabits ?? []).map((h: { id: string }) => h.id));
-    if (uniqueHabitIds.some((id) => !ownedHabitIds.has(id))) {
-      return { success: false, error: 'Habit not found.' };
+    const missingHabitIds = uniqueHabitIds.filter((id) => !ownedHabitIds.has(id));
+    const validLogs = dedupedLogs.filter((log) => ownedHabitIds.has(log.habit_id));
+
+    if (validLogs.length > 0) {
+      const nowIso = new Date().toISOString();
+      const rows = validLogs.map((log) => buildHabitLogUpsertRow(log, user.id, nowIso));
+
+      const { error } = await supabase
+        .from('habit_logs')
+        .upsert(rows, { onConflict: 'habit_id,date' });
+      if (error) throw error;
     }
 
-    const nowIso = new Date().toISOString();
-    const rows = dedupedLogs.map((log) => buildHabitLogUpsertRow(log, user.id, nowIso));
-
-    const { error } = await supabase
-      .from('habit_logs')
-      .upsert(rows, { onConflict: 'habit_id,date' });
-    if (error) throw error;
-    return { success: true };
+    return { success: true, missingHabitIds };
   } catch (err: unknown) {
     return { success: false, error: getErrorMessage(err, 'Failed to save habit logs') };
   }

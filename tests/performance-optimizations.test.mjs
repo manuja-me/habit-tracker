@@ -623,7 +623,7 @@ test('saveHabitLogsBatchAction validates ownership in one .in() query and bulk u
   assert.equal(mock.calls[2].op, 'upsert');
   assert.equal(mock.calls[2].payload.length, 3);
 
-  // Rejects unowned habit
+  // Partitions owned and unowned habits, upserting only owned logs and returning missingHabitIds
   const unownedMock = createMockSupabase({
     query(state) {
       if (state.table === 'habits' && state.op === 'select') {
@@ -633,7 +633,7 @@ test('saveHabitLogsBatchAction validates ownership in one .in() query and bulk u
     },
   });
   harness.supabaseClient = unownedMock;
-  const rejected = await saveHabitLogsBatchAction(
+  const partial = await saveHabitLogsBatchAction(
     [
       {
         id: 'a',
@@ -656,13 +656,12 @@ test('saveHabitLogsBatchAction validates ownership in one .in() query and bulk u
     ],
     USER_ID
   );
-  assert.equal(rejected.success, false);
-  assert.equal(rejected.error, 'Habit not found.');
-  assert.equal(
-    unownedMock.calls.filter((c) => c.table === 'habit_logs').length,
-    0,
-    'Unowned habit must abort before habit_logs upsert'
-  );
+  assert.equal(partial.success, true);
+  assert.deepEqual(partial.missingHabitIds, [HABIT_2]);
+  const logUpserts = unownedMock.calls.filter((c) => c.table === 'habit_logs');
+  assert.equal(logUpserts.length, 1, 'Owned habit logs must still be upserted');
+  assert.equal(logUpserts[0].payload.length, 1);
+  assert.equal(logUpserts[0].payload[0].habit_id, HABIT_1);
 });
 
 test('store batches absence logs into 3 total hops and sends only changed habits on reorder', async () => {
