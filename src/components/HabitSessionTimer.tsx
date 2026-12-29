@@ -84,7 +84,7 @@ export function HabitSessionTimerPill({
       }
       className={`min-h-[44px] sm:min-h-[36px] px-3 rounded-[8px] inline-flex items-center justify-center gap-1.5 transition-colors touch-manipulation shrink-0 ${
         isRunning
-          ? 'bg-accent text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] font-mono text-xs sm:text-[13px] font-medium tabular-nums'
+          ? 'bg-accent text-(--accent-fg) hover:bg-(--accent-hover) font-mono text-xs sm:text-[13px] font-medium tabular-nums'
           : isPaused
             ? 'border border-accent-soft bg-accent-soft text-accent hover:border-accent font-mono text-xs sm:text-[13px] font-medium tabular-nums'
             : 'border border-main bg-subtle/75 text-sub hover:border-strong hover:text-main hover:bg-subtle text-xs font-medium'
