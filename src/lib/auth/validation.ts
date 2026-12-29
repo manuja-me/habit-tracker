@@ -1,6 +1,7 @@
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const CONTROL_CHAR_RE = /[\u0000-\u001F\u007F]/;
+const LOOPBACK_HOST_RE = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
 
 export function isValidUuid(value: string | null | undefined): value is string {
   return typeof value === 'string' && UUID_RE.test(value);
@@ -59,6 +60,29 @@ export function sanitizeRedirectPath(next: string | null | undefined): string {
   if (pathname === '/login' || pathname === '/register') return '/';
 
   return trimmed;
+}
+
+export function isLoopbackHost(host: string | null | undefined): boolean {
+  if (typeof host !== 'string') return false;
+  return LOOPBACK_HOST_RE.test(host.trim());
+}
+
+export function parseConfiguredAppOrigin(rawUrl: string | null | undefined): string | null {
+  if (typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+
+  try {
+    const parsed = new URL(trimmed);
+    const isLocal = parsed.protocol === 'http:' && isLoopbackHost(parsed.host);
+    if ((isLocal || parsed.protocol === 'https:') && !parsed.username && !parsed.password) {
+      return parsed.origin;
+    }
+  } catch {
+    return null;
+  }
+
+  return null;
 }
 
 export function safeAvatarUrl(url: string | null | undefined): string | null {

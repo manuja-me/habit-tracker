@@ -5,8 +5,10 @@ import test from 'node:test';
 
 const {
   hasRecoveryAmr,
+  isLoopbackHost,
   isValidUuid,
   isValidEmail,
+  parseConfiguredAppOrigin,
   validatePassword,
   validateDisplayName,
   sanitizeRedirectPath,
@@ -226,6 +228,58 @@ test('sanitizeRedirectPath blocks CWE-601 open redirects, auth loops, and preser
   assert.equal(sanitizeRedirectPath('/?tab=week'), '/?tab=week');
   assert.equal(sanitizeRedirectPath('/reset-password'), '/reset-password');
   assert.equal(sanitizeRedirectPath('  /?view=projects#top  '), '/?view=projects#top');
+});
+
+test('isLoopbackHost matches loopback hosts with optional ports and rejects non-loopback values', () => {
+  assert.equal(isLoopbackHost('localhost'), true);
+  assert.equal(isLoopbackHost('LOCALHOST'), true);
+  assert.equal(isLoopbackHost('localhost:3000'), true);
+  assert.equal(isLoopbackHost('127.0.0.1'), true);
+  assert.equal(isLoopbackHost('127.0.0.1:8080'), true);
+  assert.equal(isLoopbackHost('[::1]'), true);
+  assert.equal(isLoopbackHost('[::1]:3000'), true);
+  assert.equal(isLoopbackHost('  localhost:3000  '), true);
+
+  assert.equal(isLoopbackHost('example.com'), false);
+  assert.equal(isLoopbackHost('localhost.evil.com'), false);
+  assert.equal(isLoopbackHost('127.0.0.2'), false);
+  assert.equal(isLoopbackHost('::1'), false);
+  assert.equal(isLoopbackHost('http://localhost:3000'), false);
+  assert.equal(isLoopbackHost('localhost:abc'), false);
+  assert.equal(isLoopbackHost(''), false);
+  assert.equal(isLoopbackHost('   '), false);
+  assert.equal(isLoopbackHost(null), false);
+  assert.equal(isLoopbackHost(undefined), false);
+});
+
+test('parseConfiguredAppOrigin accepts HTTPS and loopback HTTP origins and rejects unsafe or invalid inputs', () => {
+  assert.equal(parseConfiguredAppOrigin('https://app.example.com'), 'https://app.example.com');
+  assert.equal(
+    parseConfiguredAppOrigin('  https://app.example.com:8443/dashboard?tab=today#top  '),
+    'https://app.example.com:8443'
+  );
+  assert.equal(parseConfiguredAppOrigin('http://localhost'), 'http://localhost');
+  assert.equal(parseConfiguredAppOrigin('http://localhost:3000/auth'), 'http://localhost:3000');
+  assert.equal(parseConfiguredAppOrigin('http://127.0.0.1'), 'http://127.0.0.1');
+  assert.equal(parseConfiguredAppOrigin('http://127.0.0.1:3000'), 'http://127.0.0.1:3000');
+  assert.equal(parseConfiguredAppOrigin('http://[::1]'), 'http://[::1]');
+  assert.equal(parseConfiguredAppOrigin('http://[::1]:3000/login'), 'http://[::1]:3000');
+
+  assert.equal(parseConfiguredAppOrigin('http://app.example.com'), null);
+  assert.equal(parseConfiguredAppOrigin('http://localhost.evil.com'), null);
+  assert.equal(parseConfiguredAppOrigin('http://127.0.0.2:3000'), null);
+  assert.equal(parseConfiguredAppOrigin('https://user:pass@app.example.com'), null);
+  assert.equal(parseConfiguredAppOrigin('https://user@app.example.com'), null);
+  assert.equal(parseConfiguredAppOrigin('https://:pass@app.example.com'), null);
+  assert.equal(parseConfiguredAppOrigin('http://user:pass@localhost:3000'), null);
+  assert.equal(parseConfiguredAppOrigin('ftp://app.example.com'), null);
+  assert.equal(parseConfiguredAppOrigin('javascript:alert(1)'), null);
+  assert.equal(parseConfiguredAppOrigin('not-a-url'), null);
+  assert.equal(parseConfiguredAppOrigin('http://localhost:notaport'), null);
+  assert.equal(parseConfiguredAppOrigin(''), null);
+  assert.equal(parseConfiguredAppOrigin('   '), null);
+  assert.equal(parseConfiguredAppOrigin(null), null);
+  assert.equal(parseConfiguredAppOrigin(undefined), null);
 });
 
 test('safeAvatarUrl accepts HTTPS URLs without credentials and rejects unsafe schemes', () => {
