@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 
 const migrationSql = readFileSync(
@@ -12,10 +12,7 @@ const rlsFixMigrationSql = readFileSync(
 );
 const schemaSql = readFileSync(new URL('../supabase/schema.sql', import.meta.url), 'utf8');
 const proxySource = readFileSync(new URL('../src/proxy.ts', import.meta.url), 'utf8');
-const confettiSource = readFileSync(
-  new URL('../src/lib/utils/confetti.ts', import.meta.url),
-  'utf8'
-);
+const packageJsonSource = readFileSync(new URL('../package.json', import.meta.url), 'utf8');
 
 const TABLES = ['profiles', 'habits', 'habit_logs', 'day_notes', 'project_groups', 'projects'];
 
@@ -193,9 +190,9 @@ test('proxy.ts enforces nonce CSP, strict security headers, auth redirects, and 
   );
 });
 
-test('confetti.ts disables web worker (CSP-safe) and respects reduced motion', () => {
-  assert.ok(confettiSource.includes('useWorker: false'));
-  assert.ok(confettiSource.includes('disableForReducedMotion: true'));
+test('canvas-confetti overlay utility and dependency are removed', () => {
+  assert.equal(existsSync(new URL('../src/lib/utils/confetti.ts', import.meta.url)), false);
+  assert.equal(packageJsonSource.includes('canvas-confetti'), false);
 });
 
 test('weekly quota migration and schema.sql allow weekly frequency and validate weekly_target (1..7)', () => {

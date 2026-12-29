@@ -3,7 +3,7 @@
 import { useState, useMemo, useEffect, useCallback, useSyncExternalStore } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
-import { Award, X } from 'lucide-react';
+import { Award, CheckCircle2, X } from 'lucide-react';
 import {
   useHabitStoreSelector,
   useHabitStoreActions,
@@ -34,6 +34,10 @@ import {
   readSingleKeyShortcutsEnabled,
   writeSingleKeyShortcutsEnabled,
 } from '../lib/utils/shortcuts';
+import {
+  readMilestoneNotificationsEnabled,
+  writeMilestoneNotificationsEnabled,
+} from '../lib/utils/milestone-feedback';
 import { useGamificationFeedback } from '../lib/hooks/useGamificationFeedback';
 
 import { Header } from './Header';
@@ -216,12 +220,15 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
   const [isNotificationModalOpen, setIsNotificationModalOpen] = useState(false);
   const [absenceInfo, setAbsenceInfo] = useState<AbsenceDetectionResult | null>(null);
   const [isAbsenceModalOpen, setIsAbsenceModalOpen] = useState(false);
-  const [dismissedToastLevel, setDismissedToastLevel] = useState<number | null>(null);
+  const [isHydrated, setIsHydrated] = useState(false);
 
   const [focusedIndex, setFocusedIndex] = useState<number>(0);
   const [focusRequestId, setFocusRequestId] = useState<number>(0);
   const [enableSingleKeyShortcuts, setEnableSingleKeyShortcuts] = useState<boolean>(() =>
     readSingleKeyShortcutsEnabled()
+  );
+  const [enableMilestoneNotifications, setEnableMilestoneNotifications] = useState<boolean>(() =>
+    readMilestoneNotificationsEnabled()
   );
   const [modalInitialNature, setModalInitialNature] = useState<'do' | 'dont'>('do');
   const isDesktopViewport = useSyncExternalStore(
@@ -234,12 +241,13 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
   useEffect(() => {
     reconcileHydratedLocalData(initialData.user.id);
     const clientToday = getTodayDateString();
-    if (clientToday !== initialData.initialDate) {
-      const timer = window.setTimeout(() => {
+    const timer = window.setTimeout(() => {
+      if (clientToday !== initialData.initialDate) {
         setSelectedDate((prev) => (prev === initialData.initialDate ? clientToday : prev));
-      }, 0);
-      return () => window.clearTimeout(timer);
-    }
+      }
+      setIsHydrated(true);
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [initialData.user.id, initialData.initialDate]);
 
   // Sync activeTab into URL query parameter cleanly
@@ -471,12 +479,18 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     return () => clearInterval(id);
   }, [isUnlocked, habits, logs]);
 
-  // Handle level-up toast, confetti, and unlock chimes
-  const { levelUpToast } = useGamificationFeedback({
+  const todayDate = getTodayDateString();
+
+  // Handle quiet editorial milestone notifications (daily completion and level-up)
+  const { milestoneToast, dismissMilestoneToast } = useGamificationFeedback({
     isUnlocked,
+    isReady: isInitialSyncDone && isHydrated,
+    selectedDate,
+    todayDate,
     completedCount,
     totalCount,
     gamificationProfile,
+    enableMilestoneNotifications,
   });
 
   const displayedDailyHabits = useMemo(() => {
@@ -527,6 +541,11 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     writeSingleKeyShortcutsEnabled(enabled);
   }, []);
 
+  const handleToggleMilestoneNotifications = useCallback((enabled: boolean) => {
+    setEnableMilestoneNotifications(enabled);
+    writeMilestoneNotificationsEnabled(enabled);
+  }, []);
+
   const handleNavigateHabit = useCallback((nextIndex: number) => {
     setFocusedIndex(nextIndex);
     setFocusRequestId((prev) => prev + 1);
@@ -563,8 +582,6 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
   if (!isUnlocked || !isVaultReady) {
     return <LoadingScreen message="Redirecting to sign in" statusText="Signing out" />;
   }
-
-  const showLevelUpToast = levelUpToast !== null && dismissedToastLevel !== levelUpToast.level;
 
   return (
     <div className="min-h-[100dvh] flex flex-col bg-main text-main font-sans">
@@ -695,6 +712,8 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
           onOpenShortcutsModal={() => setIsShortcutsModalOpen(true)}
           enableSingleKeyShortcuts={enableSingleKeyShortcuts}
           onToggleSingleKeyShortcuts={handleToggleSingleKeyShortcuts}
+          enableMilestoneNotifications={enableMilestoneNotifications}
+          onToggleMilestoneNotifications={handleToggleMilestoneNotifications}
           onOpenShareModal={() => setIsShareModalOpen(true)}
           onOpenNotificationModal={() => setIsNotificationModalOpen(true)}
           onOpenImportModal={() => setIsImportModalOpen(true)}
@@ -764,26 +783,30 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
         />
       )}
 
-      {/* Level Up Editorial Toast */}
-      {showLevelUpToast && levelUpToast && (
+      {/* Quiet Editorial Milestone Toast */}
+      {milestoneToast && (
         <div
           role="status"
           aria-live="polite"
           className="fixed bottom-24 md:bottom-6 right-4 sm:right-6 z-50 max-w-xs pl-4 pr-2 py-3 bg-card border border-main border-l-4 border-l-positive rounded-[12px] shadow-dialog dialog-panel-in flex items-center gap-3"
         >
           <div className="w-9 h-9 rounded-[8px] bg-positive-soft text-positive flex items-center justify-center shrink-0">
-            <Award className="w-5 h-5" aria-hidden="true" />
+            {milestoneToast.kind === 'level-up' ? (
+              <Award className="w-5 h-5" aria-hidden="true" />
+            ) : (
+              <CheckCircle2 className="w-5 h-5" aria-hidden="true" />
+            )}
           </div>
           <div className="min-w-0 flex-1">
-            <div className="text-xs font-medium text-positive">Level reached</div>
+            <div className="text-xs font-medium text-positive">{milestoneToast.eyebrow}</div>
             <div className="text-sm font-medium text-main tabular-nums truncate">
-              Level {levelUpToast.level}, {levelUpToast.tierName}
+              {milestoneToast.title}
             </div>
           </div>
           <button
             type="button"
             aria-label="Dismiss notification"
-            onClick={() => setDismissedToastLevel(levelUpToast.level)}
+            onClick={dismissMilestoneToast}
             className="flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-[8px] text-sub hover:text-main hover:bg-subtle transition-colors"
           >
             <X className="w-4 h-4" aria-hidden="true" />
