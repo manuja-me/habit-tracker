@@ -1,6 +1,6 @@
 import type { Habit, HabitCategory, HabitLog } from '../types';
 import { getHabitCategoryLabel, HABIT_CATEGORIES, type HabitCategoryOption } from './categories';
-import { isDaySkipped, isDaySuccessful } from './streaks';
+import { evaluateHabitDayState } from './streaks';
 
 export type HabitStatusFilter = 'all' | 'pending' | 'completed';
 export type HabitCategoryFilter = 'all' | HabitCategory;
@@ -29,12 +29,10 @@ export function filterDailyHabits(
       return false;
     }
     if (statusFilter === 'completed') {
-      return isDaySuccessful(habit, selectedDate, logs);
+      return evaluateHabitDayState(habit, selectedDate, logs) === 'completed';
     }
     if (statusFilter === 'pending') {
-      return (
-        !isDaySuccessful(habit, selectedDate, logs) && !isDaySkipped(habit, selectedDate, logs)
-      );
+      return evaluateHabitDayState(habit, selectedDate, logs) === 'pending';
     }
     return true;
   });
