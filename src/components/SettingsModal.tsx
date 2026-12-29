@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { GithubIcon } from './ui/GithubIcon';
 import { ModalShell } from './ui/ModalShell';
+import { Switch } from './ui/Switch';
 import { useHabitStore } from '../lib/store';
 import { AccentId, Theme, useTheme } from '../lib/theme';
 import { formatLastVisitReadable, getLastVisitKey } from '../lib/utils/presence';
@@ -562,33 +563,12 @@ function SettingsModalDialog({
                         : 'Single-key shortcuts are turned off. Esc still closes dialogs.'}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={enableSingleKeyShortcuts}
+                  <Switch
+                    checked={enableSingleKeyShortcuts}
+                    onCheckedChange={onToggleSingleKeyShortcuts}
                     aria-labelledby="settings-single-key-shortcuts-label"
                     aria-describedby="settings-single-key-shortcuts-desc"
-                    onClick={() => onToggleSingleKeyShortcuts(!enableSingleKeyShortcuts)}
-                    className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-end gap-2 rounded-[8px] px-1.5 transition-colors hover:bg-subtle"
-                  >
-                    <span className="text-xs font-medium text-sub">
-                      {enableSingleKeyShortcuts ? 'On' : 'Off'}
-                    </span>
-                    <span
-                      aria-hidden="true"
-                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
-                        enableSingleKeyShortcuts
-                          ? 'border-accent bg-accent'
-                          : 'border-strong bg-subtle'
-                      }`}
-                    >
-                      <span
-                        className={`inline-block h-4 w-4 rounded-full bg-[var(--bg-card)] shadow-sm transition-transform ${
-                          enableSingleKeyShortcuts ? 'translate-x-5' : 'translate-x-1'
-                        }`}
-                      />
-                    </span>
-                  </button>
+                  />
                 </div>
               ) : null}
 
