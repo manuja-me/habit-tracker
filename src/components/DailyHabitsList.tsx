@@ -1,20 +1,37 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
-import { Plus } from 'lucide-react';
-import { Habit, HabitLog, HabitLogStatus } from '../lib/types';
-import { calculateHabitStats } from '../lib/utils/streaks';
+import { ChevronDown, ChevronRight, Plus, Search, X } from 'lucide-react';
+import { Habit, HabitLog, HabitLogStatus, HabitTimeOfDay } from '../lib/types';
+import { calculateHabitStats, isDaySuccessful } from '../lib/utils/streaks';
 import { calculateWeaningStatusMap } from '../lib/utils/tapering';
 import { getHabitCategoryLabel, HABIT_CATEGORIES, isHabitCategory } from '../lib/utils/categories';
+import {
+  groupBuildHabitsByTimeOfDay,
+  hasNonDefaultTimeOfDay,
+  normalizeHabitTimeOfDay,
+  type CollapsedSectionsMap,
+  type HabitCategoryFilter,
+  type HabitFilterStatus,
+} from '../lib/utils/time-of-day';
 import { MinimalHabitItem } from './MinimalHabitItem';
 
 interface DailyHabitsListProps {
   habits: Habit[];
   displayedDailyHabits: Habit[];
+  navigableDailyHabits?: Habit[];
   doHabits: Habit[];
   dontHabits: Habit[];
-  filterCategory: string;
-  onSelectFilterCategory: (category: string) => void;
+  filterStatus?: HabitFilterStatus;
+  onSelectFilterStatus?: (status: HabitFilterStatus) => void;
+  filterCategory: HabitCategoryFilter | string;
+  onSelectFilterCategory: (category: HabitCategoryFilter) => void;
+  searchQuery?: string;
+  onSearchQueryChange?: (query: string) => void;
+  onResetFilters?: () => void;
+  collapsedSections?: CollapsedSectionsMap;
+  onToggleSection?: (section: HabitTimeOfDay) => void;
+  onChangeHabitTimeOfDay?: (habitId: string, timeOfDay: HabitTimeOfDay) => void;
   logs: Record<string, HabitLog>;
   statsMap: Record<string, ReturnType<typeof calculateHabitStats>>;
   selectedDate: string;
@@ -35,11 +52,13 @@ interface DailyHabitsListProps {
   onOpenAddModal: (nature?: 'do' | 'dont') => void;
 }
 
-const FILTER_OPTIONS = [
+const STATUS_FILTER_OPTIONS: readonly { id: HabitFilterStatus; label: string }[] = [
   { id: 'all', label: 'All' },
   { id: 'pending', label: 'Pending' },
   { id: 'completed', label: 'Completed' },
-] as const;
+];
+
+const EMPTY_COLLAPSED_SECTIONS: CollapsedSectionsMap = {};
 
 const EMPTY_STATS = {
   currentStreak: 0,
@@ -53,10 +72,19 @@ const EMPTY_STATS = {
 export function DailyHabitsList({
   habits,
   displayedDailyHabits,
+  navigableDailyHabits,
   doHabits,
   dontHabits,
+  filterStatus = 'all',
+  onSelectFilterStatus,
   filterCategory,
   onSelectFilterCategory,
+  searchQuery = '',
+  onSearchQueryChange,
+  onResetFilters,
+  collapsedSections = EMPTY_COLLAPSED_SECTIONS,
+  onToggleSection,
+  onChangeHabitTimeOfDay,
   logs,
   statsMap,
   selectedDate,
@@ -74,6 +102,8 @@ export function DailyHabitsList({
   const toggleButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const lastHandledFocusRequestIdRef = useRef<number>(0);
 
+  const effectiveNavigableHabits = navigableDailyHabits ?? displayedDailyHabits;
+
   const registerToggleButton = useCallback((habitId: string, el: HTMLButtonElement | null) => {
     if (el) {
       toggleButtonRefs.current.set(habitId, el);
@@ -87,10 +117,10 @@ export function DailyHabitsList({
       return;
     }
     lastHandledFocusRequestIdRef.current = focusRequestId;
-    const targetHabit = displayedDailyHabits[safeFocusedIndex];
+    const targetHabit = effectiveNavigableHabits[safeFocusedIndex];
     if (!targetHabit) return;
     toggleButtonRefs.current.get(targetHabit.id)?.focus();
-  }, [focusRequestId, displayedDailyHabits, safeFocusedIndex]);
+  }, [focusRequestId, effectiveNavigableHabits, safeFocusedIndex]);
 
   const weaningStatusMap = useMemo(
     () => calculateWeaningStatusMap(dontHabits, logs),
@@ -99,11 +129,11 @@ export function DailyHabitsList({
 
   const habitIndexMap = useMemo(() => {
     const map = new Map<string, number>();
-    displayedDailyHabits.forEach((h, index) => {
+    effectiveNavigableHabits.forEach((h, index) => {
       map.set(h.id, index);
     });
     return map;
-  }, [displayedDailyHabits]);
+  }, [effectiveNavigableHabits]);
 
   const habitsById = useMemo(() => {
     const map = new Map<string, Habit>();
@@ -112,6 +142,13 @@ export function DailyHabitsList({
     });
     return map;
   }, [habits]);
+
+  const useTimeOfDaySections = useMemo(() => hasNonDefaultTimeOfDay(doHabits), [doHabits]);
+
+  const buildSections = useMemo(() => {
+    if (!useTimeOfDaySections) return [];
+    return groupBuildHabitsByTimeOfDay(doHabits);
+  }, [useTimeOfDaySections, doHabits]);
 
   const handleFocusRow = useCallback(
     (habitId: string) => {
@@ -142,22 +179,46 @@ export function DailyHabitsList({
 
       if (fromIndex !== -1 && toIndex !== -1) {
         const [movedItem] = updated.splice(fromIndex, 1);
+        const targetItem = habits[toIndex];
         updated.splice(toIndex, 0, movedItem);
         onReorderHabits(updated);
+
+        if (
+          movedItem.nature !== 'dont' &&
+          targetItem &&
+          targetItem.nature !== 'dont' &&
+          normalizeHabitTimeOfDay(movedItem.time_of_day) !==
+            normalizeHabitTimeOfDay(targetItem.time_of_day)
+        ) {
+          onChangeHabitTimeOfDay?.(movedItem.id, normalizeHabitTimeOfDay(targetItem.time_of_day));
+        }
       }
       draggedHabitIdRef.current = null;
     },
-    [habits, onReorderHabits]
+    [habits, onReorderHabits, onChangeHabitTimeOfDay]
   );
 
   const handleDragEnd = useCallback(() => {
     draggedHabitIdRef.current = null;
   }, []);
 
+  const handleReset = useCallback(() => {
+    if (onResetFilters) {
+      onResetFilters();
+      return;
+    }
+    onSelectFilterStatus?.('all');
+    onSelectFilterCategory('all');
+    onSearchQueryChange?.('');
+  }, [onResetFilters, onSelectFilterStatus, onSelectFilterCategory, onSearchQueryChange]);
+
   const isFirstRun = habits.length === 0;
+  const trimmedSearch = searchQuery.trim();
   const isCategoryFilter = isHabitCategory(filterCategory);
   const activeCategoryLabel = isCategoryFilter ? getHabitCategoryLabel(filterCategory) : null;
-  const isFilteredEmpty = !isFirstRun && filterCategory !== 'all';
+  const hasActiveFilters =
+    filterStatus !== 'all' || filterCategory !== 'all' || trimmedSearch.length > 0;
+  const isFilteredEmpty = !isFirstRun && hasActiveFilters;
 
   const emptyState = isFirstRun
     ? {
@@ -167,111 +228,182 @@ export function DailyHabitsList({
         onAction: () => onOpenAddModal('do'),
         primary: true,
       }
-    : filterCategory === 'completed'
+    : isFilteredEmpty
       ? {
-          title: 'No completed habits',
-          body: 'Nothing scheduled for this date is marked complete yet.',
-          actionLabel: 'Show all habits',
-          onAction: () => onSelectFilterCategory('all'),
+          title: trimmedSearch
+            ? `No habits match “${trimmedSearch}”`
+            : filterStatus === 'completed' && activeCategoryLabel
+              ? `No completed ${activeCategoryLabel.toLowerCase()} habits`
+              : filterStatus === 'pending' && activeCategoryLabel
+                ? `No pending ${activeCategoryLabel.toLowerCase()} habits`
+                : filterStatus === 'completed'
+                  ? 'No completed habits'
+                  : filterStatus === 'pending'
+                    ? 'Nothing pending'
+                    : activeCategoryLabel
+                      ? `No ${activeCategoryLabel.toLowerCase()} habits due`
+                      : 'No matching habits',
+          body: trimmedSearch
+            ? 'Try a different search term or reset your active filters.'
+            : 'No due habits match your active status and category filters for this date.',
+          actionLabel: 'Reset filters',
+          onAction: handleReset,
           primary: false,
         }
-      : filterCategory === 'pending'
-        ? {
-            title: 'Nothing pending',
-            body: 'All habits scheduled for this date are already complete.',
-            actionLabel: 'Show all habits',
-            onAction: () => onSelectFilterCategory('all'),
-            primary: false,
-          }
-        : activeCategoryLabel
-          ? {
-              title: `No ${activeCategoryLabel.toLowerCase()} habits due`,
-              body: `No ${activeCategoryLabel.toLowerCase()} habits are scheduled for this date.`,
-              actionLabel: 'Show all habits',
-              onAction: () => onSelectFilterCategory('all'),
-              primary: false,
-            }
-          : {
-              title: 'Nothing scheduled for today',
-              body: 'Your existing habits are scheduled for other days of the week.',
-              actionLabel: 'Add habit',
-              onAction: () => onOpenAddModal('do'),
-              primary: false,
-            };
+      : {
+          title: 'Nothing scheduled for today',
+          body: 'Your existing habits are scheduled for other days of the week.',
+          actionLabel: 'Add habit',
+          onAction: () => onOpenAddModal('do'),
+          primary: false,
+        };
 
-  const renderLedgerSection = (sectionHabits: Habit[], heading: string, headingId: string) => (
-    <section aria-labelledby={headingId} className="space-y-2">
-      <div className="flex items-baseline justify-between gap-2 px-0.5">
-        <h2 id={headingId} className="font-serif text-lg font-medium tracking-[-0.01em] text-main">
-          {heading}
-        </h2>
-        <span className="font-mono text-xs tabular-nums text-muted">{sectionHabits.length}</span>
-      </div>
+  const renderHabitRows = (sectionHabits: Habit[]) => (
+    <div
+      role="list"
+      className="divide-y divide-[var(--border-subtle)] rounded-[12px] border border-main bg-card overflow-hidden"
+    >
+      {sectionHabits.map((habit) => {
+        const globalIdx = habitIndexMap.get(habit.id);
+        const replacementHabit =
+          habit.nature === 'dont' && habit.replacement_habit_id
+            ? (habitsById.get(habit.replacement_habit_id) ?? null)
+            : null;
+        const isReplacementCompleted = replacementHabit
+          ? Boolean(logs[`${replacementHabit.id}_${selectedDate}`]?.completed)
+          : false;
 
-      <div
-        role="list"
-        className="divide-y divide-[var(--border-subtle)] border-t border-b border-main bg-card"
-      >
-        {sectionHabits.map((habit) => {
-          const globalIdx = habitIndexMap.get(habit.id);
-          const replacementHabit =
-            habit.nature === 'dont' && habit.replacement_habit_id
-              ? (habitsById.get(habit.replacement_habit_id) ?? null)
-              : null;
-          const isReplacementCompleted = replacementHabit
-            ? Boolean(logs[`${replacementHabit.id}_${selectedDate}`]?.completed)
-            : false;
-
-          return (
-            <MinimalHabitItem
-              key={habit.id}
-              habit={habit}
-              log={logs[`${habit.id}_${selectedDate}`]}
-              stats={statsMap[habit.id] || EMPTY_STATS}
-              weaningStatus={weaningStatusMap[habit.id]}
-              replacementHabit={replacementHabit}
-              isReplacementCompleted={isReplacementCompleted}
-              dateStr={selectedDate}
-              isFocused={globalIdx === safeFocusedIndex}
-              isDraggable={true}
-              onRegisterToggleButton={registerToggleButton}
-              onFocusRow={handleFocusRow}
-              onToggle={onToggleHabit}
-              onEdit={onEditHabit}
-              onArchive={onArchiveHabit}
-              onDelete={onDeleteHabit}
-              onDragStart={handleDragStart}
-              onDragOver={handleDragOver}
-              onDrop={handleDrop}
-              onDragEnd={handleDragEnd}
-            />
-          );
-        })}
-      </div>
-    </section>
+        return (
+          <MinimalHabitItem
+            key={habit.id}
+            habit={habit}
+            log={logs[`${habit.id}_${selectedDate}`]}
+            stats={statsMap[habit.id] || EMPTY_STATS}
+            weaningStatus={weaningStatusMap[habit.id]}
+            replacementHabit={replacementHabit}
+            isReplacementCompleted={isReplacementCompleted}
+            dateStr={selectedDate}
+            isFocused={globalIdx === safeFocusedIndex}
+            isDraggable={true}
+            onRegisterToggleButton={registerToggleButton}
+            onFocusRow={handleFocusRow}
+            onToggle={onToggleHabit}
+            onEdit={onEditHabit}
+            onArchive={onArchiveHabit}
+            onDelete={onDeleteHabit}
+            onDragStart={handleDragStart}
+            onDragOver={handleDragOver}
+            onDrop={handleDrop}
+            onDragEnd={handleDragEnd}
+          />
+        );
+      })}
+    </div>
   );
+
+  const countCompletedInSection = (sectionHabits: Habit[]) => {
+    let completed = 0;
+    for (const habit of sectionHabits) {
+      if (isDaySuccessful(habit, selectedDate, logs)) {
+        completed++;
+      }
+    }
+    return completed;
+  };
+
+  const renderStaticLedgerSection = (
+    sectionHabits: Habit[],
+    heading: string,
+    headingId: string
+  ) => {
+    const completedInSection = countCompletedInSection(sectionHabits);
+    return (
+      <section aria-labelledby={headingId} className="space-y-2">
+        <div className="flex items-baseline justify-between gap-2 px-0.5">
+          <h2
+            id={headingId}
+            className="font-serif text-lg font-medium tracking-[-0.01em] text-main"
+          >
+            {heading}
+          </h2>
+          <span className="font-mono text-xs tabular-nums text-muted">
+            {completedInSection}/{sectionHabits.length}
+          </span>
+        </div>
+
+        {renderHabitRows(sectionHabits)}
+      </section>
+    );
+  };
+
+  const renderCollapsibleTimeOfDaySection = (
+    sectionId: HabitTimeOfDay,
+    sectionHabits: Habit[],
+    heading: string
+  ) => {
+    const headingId = `habits-section-${sectionId}`;
+    const panelId = `habits-panel-${sectionId}`;
+    const isCollapsed = Boolean(collapsedSections[sectionId]);
+    const completedInSection = countCompletedInSection(sectionHabits);
+
+    return (
+      <section key={sectionId} aria-labelledby={headingId} className="space-y-2">
+        <h2 id={headingId} className="m-0">
+          <button
+            type="button"
+            aria-expanded={!isCollapsed}
+            aria-controls={panelId}
+            onClick={() => onToggleSection?.(sectionId)}
+            className="group flex w-full min-h-[44px] sm:min-h-[36px] items-center justify-between gap-2 rounded-[8px] px-1 py-1 text-left transition-colors hover:bg-subtle/40"
+          >
+            <span className="flex items-center gap-1.5">
+              {isCollapsed ? (
+                <ChevronRight
+                  className="h-4 w-4 text-muted transition-colors group-hover:text-main"
+                  aria-hidden="true"
+                />
+              ) : (
+                <ChevronDown
+                  className="h-4 w-4 text-muted transition-colors group-hover:text-main"
+                  aria-hidden="true"
+                />
+              )}
+              <span className="font-serif text-lg font-medium tracking-[-0.01em] text-main">
+                {heading}
+              </span>
+            </span>
+            <span className="font-mono text-xs tabular-nums text-muted">
+              {completedInSection}/{sectionHabits.length}
+            </span>
+          </button>
+        </h2>
+
+        {!isCollapsed && <div id={panelId}>{renderHabitRows(sectionHabits)}</div>}
+      </section>
+    );
+  };
 
   return (
     <div className="xl:col-span-7 space-y-5">
-      {/* Filter Controls & Count */}
-      <div className="space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-subtle pb-1">
+      {/* Filter Controls, Search & Count */}
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-subtle pb-2">
           <div
             role="group"
             aria-label="Filter habits by status"
             className="flex items-center gap-1"
           >
-            {FILTER_OPTIONS.map((option) => {
-              const active = filterCategory === option.id;
+            {STATUS_FILTER_OPTIONS.map((option) => {
+              const active = filterStatus === option.id;
               return (
                 <button
                   key={option.id}
                   type="button"
                   aria-pressed={active}
-                  onClick={() => onSelectFilterCategory(option.id)}
+                  onClick={() => onSelectFilterStatus?.(option.id)}
                   className={`relative min-h-[44px] sm:min-h-[38px] px-3 text-sm font-sans font-medium rounded-t-[6px] transition-colors ${
                     active
-                      ? 'text-main bg-subtle/60 border-b-2 border-accent'
+                      ? 'text-accent bg-subtle/60 border-b-2 border-accent'
                       : 'text-sub hover:text-main hover:bg-subtle/40 border-b-2 border-transparent'
                   }`}
                 >
@@ -281,9 +413,36 @@ export function DailyHabitsList({
             })}
           </div>
 
-          <span className="font-mono text-xs tabular-nums text-muted pr-1">
-            {displayedDailyHabits.length} {displayedDailyHabits.length === 1 ? 'habit' : 'habits'}
-          </span>
+          <div className="flex flex-1 sm:flex-initial items-center justify-end gap-3 min-w-[200px]">
+            <div className="relative flex-1 sm:flex-initial sm:w-52">
+              <Search
+                className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
+                aria-hidden="true"
+              />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => onSearchQueryChange?.(e.target.value)}
+                placeholder="Search habits..."
+                aria-label="Search habits"
+                className="w-full min-h-[44px] sm:min-h-[36px] rounded-[8px] border border-main bg-input pl-8 pr-11 sm:pr-9 text-sm font-sans text-main placeholder:text-muted transition-colors focus:border-accent focus:outline-none"
+              />
+              {searchQuery.length > 0 && (
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  onClick={() => onSearchQueryChange?.('')}
+                  className="absolute right-0.5 top-1/2 -translate-y-1/2 flex min-h-[44px] min-w-[44px] sm:min-h-[32px] sm:min-w-[32px] items-center justify-center rounded-[6px] text-muted hover:text-main transition-colors"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+
+            <span className="shrink-0 font-mono text-xs tabular-nums text-muted pr-0.5">
+              {displayedDailyHabits.length} {displayedDailyHabits.length === 1 ? 'habit' : 'habits'}
+            </span>
+          </div>
         </div>
 
         <div
@@ -314,7 +473,7 @@ export function DailyHabitsList({
 
       {/* Empty States or Editorial Ledger */}
       {displayedDailyHabits.length === 0 ? (
-        <div className="border-t border-b border-main bg-card px-6 py-12 text-center">
+        <div className="rounded-[12px] border border-main bg-card px-6 py-12 text-center">
           <h2 className="font-serif text-xl font-medium text-main">{emptyState.title}</h2>
           <p className="mt-2 text-sm text-sub max-w-sm mx-auto leading-relaxed">
             {emptyState.body}
@@ -333,10 +492,16 @@ export function DailyHabitsList({
           </div>
         </div>
       ) : (
-        <div data-habit-list-container="true" className="space-y-7">
-          {doHabits.length > 0 && renderLedgerSection(doHabits, 'Build', 'habits-section-build')}
+        <div data-habit-list-container="true" className="space-y-6">
+          {doHabits.length > 0 &&
+            (useTimeOfDaySections
+              ? buildSections.map((section) =>
+                  renderCollapsibleTimeOfDaySection(section.id, section.habits, section.label)
+                )
+              : renderStaticLedgerSection(doHabits, 'Build', 'habits-section-build'))}
 
-          {dontHabits.length > 0 && renderLedgerSection(dontHabits, 'Quit', 'habits-section-quit')}
+          {dontHabits.length > 0 &&
+            renderStaticLedgerSection(dontHabits, 'Quit', 'habits-section-quit')}
         </div>
       )}
     </div>

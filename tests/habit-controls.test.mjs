@@ -54,16 +54,18 @@ test('HabitModal removes Marker color picker and exposes all 30 icons without sl
   assert.match(modalSource, /editingHabit\?\.color\?\.trim\(\)\s*\|\|\s*DEFAULT_HABIT_COLOR/);
 });
 
-test('DailyHabitsList wires category filter controls and category-specific empty state reset', () => {
+test('DailyHabitsList wires category filter controls, inline search, and Reset filters empty state', () => {
   const listSource = fs.readFileSync(
     path.join(rootDir, 'src/components/DailyHabitsList.tsx'),
     'utf8'
   );
 
+  assert.match(listSource, /Filter habits by status/);
   assert.match(listSource, /Filter habits by category/);
   assert.match(listSource, /HABIT_CATEGORIES\.map/);
   assert.match(listSource, /activeCategoryLabel/);
-  assert.match(listSource, /Show all habits/);
+  assert.match(listSource, /Search habits\.\.\./);
+  assert.match(listSource, /Reset filters/);
   assert.match(listSource, /onSelectFilterCategory\('all'\)/);
 });
 

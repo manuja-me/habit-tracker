@@ -7,8 +7,10 @@ import type {
   HabitFrequency,
   HabitLog,
   HabitLogStatus,
+  HabitTimeOfDay,
   HabitType,
 } from '../types';
+import { normalizeHabitTimeOfDay } from '../utils/time-of-day';
 import {
   getPlannerCutoffDate,
   getPlannerCutoffDateString,
@@ -46,6 +48,7 @@ export interface DbHabitRecord {
   title: string;
   description?: string | null;
   category: HabitCategory;
+  time_of_day?: HabitTimeOfDay | null;
   color: string;
   icon: string;
   type: HabitType;
@@ -173,6 +176,7 @@ export function mapDbHabitRow(h: DbHabitRecord): Habit {
     title: h.title,
     description: cleanDescription,
     category: h.category,
+    time_of_day: normalizeHabitTimeOfDay(h.time_of_day),
     color: h.color,
     icon: h.icon,
     type: h.type,

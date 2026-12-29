@@ -13,13 +13,22 @@ import {
   setCurrentUser,
   type InitialHabitStoreData,
 } from '../lib/store';
-import { Habit, HabitLogStatus } from '../lib/types';
+import { Habit, HabitLogStatus, HabitTimeOfDay } from '../lib/types';
 import {
   calculateHabitStats,
   isDaySkipped,
   isDaySuccessful,
   isWeeklyHabitSatisfiedForWeek,
 } from '../lib/utils/streaks';
+import {
+  filterDailyHabits,
+  getVisibleNavigableHabits,
+  readCollapsedSections,
+  writeCollapsedSections,
+  type CollapsedSectionsMap,
+  type HabitCategoryFilter,
+  type HabitFilterStatus,
+} from '../lib/utils/time-of-day';
 import { getTodayDateString, isHabitDueOnDate } from '../lib/utils/date';
 import { calculateGamificationProfile } from '../lib/utils/gamification';
 import { signOutAction, type AppUser } from '../lib/server/auth';
@@ -184,7 +193,10 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
 
   const [selectedDate, setSelectedDate] = useState<string>(initialData.initialDate);
   const [activeTab, setActiveTab] = useState<ActiveTab>(initialData.initialTab);
-  const [filterCategory, setFilterCategory] = useState<string>('all');
+  const [filterStatus, setFilterStatus] = useState<HabitFilterStatus>('all');
+  const [filterCategory, setFilterCategory] = useState<HabitCategoryFilter>('all');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [collapsedSections, setCollapsedSections] = useState<CollapsedSectionsMap>({});
   const [isHabitModalOpen, setIsHabitModalOpen] = useState(false);
   const [editingHabit, setEditingHabit] = useState<Habit | null>(null);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
@@ -208,16 +220,20 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     getDesktopSidebarServerSnapshot
   );
 
-  // Reconcile offline localStorage edits and client-local date after mount
+  // Reconcile offline localStorage edits, collapsed section preferences, and client-local date after mount
   useEffect(() => {
     reconcileHydratedLocalData(initialData.user.id);
+    const savedCollapsed = readCollapsedSections();
     const clientToday = getTodayDateString();
-    if (clientToday !== initialData.initialDate) {
-      const timer = window.setTimeout(() => {
+    const timer = window.setTimeout(() => {
+      if (Object.keys(savedCollapsed).length > 0) {
+        setCollapsedSections(savedCollapsed);
+      }
+      if (clientToday !== initialData.initialDate) {
         setSelectedDate((prev) => (prev === initialData.initialDate ? clientToday : prev));
-      }, 0);
-      return () => window.clearTimeout(timer);
-    }
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [initialData.user.id, initialData.initialDate]);
 
   // Sync activeTab into URL query parameter cleanly
@@ -464,18 +480,19 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
   });
 
   const displayedDailyHabits = useMemo(() => {
-    const filtered = dueHabits.filter((h) => {
-      if (filterCategory === 'all') return true;
-      if (filterCategory === 'completed') {
-        return isDaySuccessful(h, selectedDate, logs);
-      }
-      if (filterCategory === 'pending') {
-        return !isDaySuccessful(h, selectedDate, logs) && !isDaySkipped(h, selectedDate, logs);
-      }
-      return h.category === filterCategory;
+    return filterDailyHabits({
+      dueHabits,
+      filterStatus,
+      filterCategory,
+      searchQuery,
+      selectedDate,
+      logs,
     });
-    return filtered.sort((a, b) => Number(a.nature === 'dont') - Number(b.nature === 'dont'));
-  }, [dueHabits, filterCategory, logs, selectedDate]);
+  }, [dueHabits, filterStatus, filterCategory, searchQuery, logs, selectedDate]);
+
+  const navigableDailyHabits = useMemo(() => {
+    return getVisibleNavigableHabits(displayedDailyHabits, collapsedSections);
+  }, [displayedDailyHabits, collapsedSections]);
 
   const doHabits = useMemo(() => {
     return displayedDailyHabits.filter((h) => h.nature !== 'dont');
@@ -485,7 +502,33 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     return displayedDailyHabits.filter((h) => h.nature === 'dont');
   }, [displayedDailyHabits]);
 
-  const safeFocusedIndex = Math.min(focusedIndex, Math.max(0, displayedDailyHabits.length - 1));
+  const safeFocusedIndex = Math.min(focusedIndex, Math.max(0, navigableDailyHabits.length - 1));
+
+  const handleToggleSection = useCallback((section: HabitTimeOfDay) => {
+    setCollapsedSections((prev) => {
+      const next: CollapsedSectionsMap = { ...prev };
+      if (next[section]) {
+        delete next[section];
+      } else {
+        next[section] = true;
+      }
+      writeCollapsedSections(next);
+      return next;
+    });
+  }, []);
+
+  const handleResetFilters = useCallback(() => {
+    setFilterStatus('all');
+    setFilterCategory('all');
+    setSearchQuery('');
+  }, []);
+
+  const handleChangeHabitTimeOfDay = useCallback(
+    (habitId: string, timeOfDay: HabitTimeOfDay) => {
+      void updateHabit(habitId, { time_of_day: timeOfDay });
+    },
+    [updateHabit]
+  );
 
   const handleOpenAddModal = useCallback((nature: 'do' | 'dont' = 'do') => {
     setEditingHabit(null);
@@ -531,7 +574,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     isUnlocked: isUnlocked && isVaultReady,
     hasOpenModal,
     enableSingleKeyShortcuts,
-    displayedDailyHabits,
+    displayedDailyHabits: navigableDailyHabits,
     safeFocusedIndex,
     onNavigateHabit: handleNavigateHabit,
     logs,
@@ -593,10 +636,19 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
                 <DailyHabitsList
                   habits={habits}
                   displayedDailyHabits={displayedDailyHabits}
+                  navigableDailyHabits={navigableDailyHabits}
                   doHabits={doHabits}
                   dontHabits={dontHabits}
+                  filterStatus={filterStatus}
+                  onSelectFilterStatus={setFilterStatus}
                   filterCategory={filterCategory}
                   onSelectFilterCategory={setFilterCategory}
+                  searchQuery={searchQuery}
+                  onSearchQueryChange={setSearchQuery}
+                  onResetFilters={handleResetFilters}
+                  collapsedSections={collapsedSections}
+                  onToggleSection={handleToggleSection}
+                  onChangeHabitTimeOfDay={handleChangeHabitTimeOfDay}
                   logs={logs}
                   statsMap={statsMap}
                   selectedDate={selectedDate}
