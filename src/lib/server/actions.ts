@@ -8,7 +8,11 @@ import {
   MAX_HISTORY_DAYS,
   RECENT_LOG_WINDOW_DAYS,
   buildHabitDashboardPayload,
+  filterOrphanDbLogs,
   formatCutoffDate,
+  mapActiveDayNotesToRecord,
+  mapDbHabitRow,
+  mapDbLogRow,
   mapDbLogsToRecord,
   purgeExpiredDayNotes,
   type ActionUserSummary,
@@ -27,7 +31,7 @@ import type {
   ProjectTask,
 } from '../types';
 import { getPlannerCutoffDateString, isPlannerNoteExpired } from '../utils/date';
-import { parseHabitDescription, serializeHabitDescription } from '../utils/habit-serialization';
+import { serializeHabitDescription } from '../utils/habit-serialization';
 import {
   isValidCalendarDate,
   planTwoPassHabitImport,
@@ -971,58 +975,11 @@ export async function exportFullHistoryAction(expectedUserId?: string): Promise<
     if (notesRes.error) throw notesRes.error;
 
     const habitsData = (habitsRes.data as DbHabitRecord[]) || [];
-    const validHabitIdSet = new Set(habitsData.map((h) => h.id));
-    const logsData = ((logsRes.data as DbLogRecord[]) || []).filter((l) =>
-      validHabitIdSet.has(l.habit_id)
-    );
+    const logsData = filterOrphanDbLogs(logsRes.data as DbLogRecord[] | null, habitsData);
 
-    const formattedHabits: Habit[] = habitsData.map((h) => {
-      const { cleanDescription, isDont, weaningConfig, replacement_habit_id } =
-        parseHabitDescription(h.description);
-
-      return {
-        id: h.id,
-        title: h.title,
-        description: cleanDescription,
-        category: h.category,
-        color: h.color,
-        icon: h.icon,
-        type: h.type,
-        nature: (isDont ? 'dont' : 'do') as Habit['nature'],
-        weaning: weaningConfig || (isDont ? { enabled: true, protocol: 'exponential' } : undefined),
-        replacement_habit_id: h.replacement_habit_id || replacement_habit_id || undefined,
-        target_value: Number(h.target_value) || 1,
-        target_unit: h.target_unit || '',
-        frequency: h.frequency,
-        custom_days: h.custom_days || [],
-        archived: Boolean(h.archived),
-        order: h.sort_order || 0,
-        created_at: h.created_at,
-        updated_at: h.updated_at || undefined,
-      };
-    });
-
-    const formattedLogs: HabitLog[] = logsData.map((l) => ({
-      id: l.id,
-      habit_id: l.habit_id,
-      date: l.date,
-      completed: Boolean(l.completed),
-      value: Number(l.value) || 0,
-      created_at: l.created_at,
-      updated_at: l.updated_at,
-    }));
-
-    const dayNotesMap: Record<string, string> = {};
-    ((notesRes.data as DbDayNoteRecord[]) || []).forEach((dn) => {
-      if (
-        dn.date &&
-        typeof dn.content === 'string' &&
-        dn.content.trim() !== '' &&
-        !isPlannerNoteExpired(dn.date, dn.created_at, now)
-      ) {
-        dayNotesMap[dn.date] = dn.content;
-      }
-    });
+    const formattedHabits: Habit[] = habitsData.map(mapDbHabitRow);
+    const formattedLogs: HabitLog[] = logsData.map(mapDbLogRow);
+    const dayNotesMap = mapActiveDayNotesToRecord(notesRes.data as DbDayNoteRecord[] | null, now);
 
     return {
       success: true,

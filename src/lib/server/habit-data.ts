@@ -163,21 +163,79 @@ export function formatCutoffDate(now: Date, daysAgo: number): string {
   return cutoff.toISOString().split('T')[0];
 }
 
+export function mapDbHabitRow(h: DbHabitRecord): Habit {
+  const { cleanDescription, isDont, weaningConfig, replacement_habit_id } = parseHabitDescription(
+    h.description
+  );
+
+  return {
+    id: h.id,
+    title: h.title,
+    description: cleanDescription,
+    category: h.category,
+    color: h.color,
+    icon: h.icon,
+    type: h.type,
+    nature: (isDont ? 'dont' : 'do') as Habit['nature'],
+    weaning: weaningConfig || (isDont ? { enabled: true, protocol: 'exponential' } : undefined),
+    replacement_habit_id: h.replacement_habit_id || replacement_habit_id || undefined,
+    target_value: Number(h.target_value) || 1,
+    target_unit: h.target_unit || '',
+    frequency: h.frequency,
+    custom_days: h.custom_days || [],
+    weekly_target: typeof h.weekly_target === 'number' ? h.weekly_target : undefined,
+    archived: Boolean(h.archived),
+    order: h.sort_order || 0,
+    created_at: h.created_at,
+    updated_at: h.updated_at || undefined,
+  };
+}
+
+export function mapDbLogRow(l: DbLogRecord): HabitLog {
+  const status: HabitLogStatus =
+    l.status === 'skipped' ? 'skipped' : l.completed ? 'completed' : 'incomplete';
+  return {
+    id: l.id,
+    habit_id: l.habit_id,
+    date: l.date,
+    completed: status === 'skipped' ? false : Boolean(l.completed),
+    value: status === 'skipped' ? 0 : Number(l.value) || 0,
+    status,
+    created_at: l.created_at,
+    updated_at: l.updated_at,
+  };
+}
+
+export function filterOrphanDbLogs<T extends Pick<DbLogRecord, 'habit_id'>>(
+  logsRows: T[] | null | undefined,
+  habitsRows: Pick<DbHabitRecord, 'id'>[] | null | undefined
+): T[] {
+  const validHabitIdSet = new Set((habitsRows || []).map((h) => h.id));
+  return (logsRows || []).filter((l) => validHabitIdSet.has(l.habit_id));
+}
+
+export function mapActiveDayNotesToRecord(
+  notesRows: DbDayNoteRecord[] | null | undefined,
+  now: Date
+): Record<string, string> {
+  const dayNotesMap: Record<string, string> = {};
+  (notesRows || []).forEach((dn) => {
+    if (
+      dn.date &&
+      typeof dn.content === 'string' &&
+      dn.content.trim() !== '' &&
+      !isPlannerNoteExpired(dn.date, dn.created_at, now)
+    ) {
+      dayNotesMap[dn.date] = dn.content;
+    }
+  });
+  return dayNotesMap;
+}
+
 export function mapDbLogsToRecord(logsData: DbLogRecord[]): Record<string, HabitLog> {
   const mappedLogs: Record<string, HabitLog> = {};
   logsData.forEach((l) => {
-    const status: HabitLogStatus =
-      l.status === 'skipped' ? 'skipped' : l.completed ? 'completed' : 'incomplete';
-    mappedLogs[`${l.habit_id}_${l.date}`] = {
-      id: l.id,
-      habit_id: l.habit_id,
-      date: l.date,
-      completed: status === 'skipped' ? false : Boolean(l.completed),
-      value: status === 'skipped' ? 0 : Number(l.value) || 0,
-      status,
-      created_at: l.created_at,
-      updated_at: l.updated_at,
-    };
+    mappedLogs[`${l.habit_id}_${l.date}`] = mapDbLogRow(l);
   });
   return mappedLogs;
 }
@@ -220,8 +278,7 @@ export function buildHabitDashboardPayload({
   syncedAt: string;
 } {
   const habitsData = habitsRows || [];
-  const validHabitIdSet = new Set(habitsData.map((h) => h.id));
-  const logsData = (logsRows || []).filter((l) => validHabitIdSet.has(l.habit_id));
+  const logsData = filterOrphanDbLogs(logsRows, habitsData);
 
   let latestMs = 0;
   let latestLogMs = 0;
@@ -244,47 +301,12 @@ export function buildHabitDashboardPayload({
     if (Number.isFinite(updatedMs) && updatedMs > latestLogMs) latestLogMs = updatedMs;
   });
 
-  const dayNotesMap: Record<string, string> = {};
   (notesRows || []).forEach((dn) => {
     trackTime(dn.updated_at);
-    if (
-      dn.date &&
-      typeof dn.content === 'string' &&
-      dn.content.trim() !== '' &&
-      !isPlannerNoteExpired(dn.date, dn.created_at, now)
-    ) {
-      dayNotesMap[dn.date] = dn.content;
-    }
   });
 
-  const formattedHabits: Habit[] = habitsData.map((h) => {
-    const { cleanDescription, isDont, weaningConfig, replacement_habit_id } = parseHabitDescription(
-      h.description
-    );
-
-    return {
-      id: h.id,
-      title: h.title,
-      description: cleanDescription,
-      category: h.category,
-      color: h.color,
-      icon: h.icon,
-      type: h.type,
-      nature: (isDont ? 'dont' : 'do') as Habit['nature'],
-      weaning: weaningConfig || (isDont ? { enabled: true, protocol: 'exponential' } : undefined),
-      replacement_habit_id: h.replacement_habit_id || replacement_habit_id || undefined,
-      target_value: Number(h.target_value) || 1,
-      target_unit: h.target_unit || '',
-      frequency: h.frequency,
-      custom_days: h.custom_days || [],
-      weekly_target: typeof h.weekly_target === 'number' ? h.weekly_target : undefined,
-      archived: Boolean(h.archived),
-      order: h.sort_order || 0,
-      created_at: h.created_at,
-      updated_at: h.updated_at || undefined,
-    };
-  });
-
+  const dayNotesMap = mapActiveDayNotesToRecord(notesRows, now);
+  const formattedHabits: Habit[] = habitsData.map(mapDbHabitRow);
   const mappedLogs = mapDbLogsToRecord(logsData);
   const syncedAt = new Date(Math.max(now.getTime(), latestLogMs)).toISOString();
 
