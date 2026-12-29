@@ -6,11 +6,13 @@ import { useRouter } from 'next/navigation';
 import { Award, X } from 'lucide-react';
 import {
   useHabitStore,
+  broadcastSignOut,
   clearLocalUserData,
   createHabitStoreSnapshot,
   hydrateHabitStore,
   reconcileHydratedLocalData,
   setCurrentUser,
+  subscribeToSignOut,
   type InitialHabitStoreData,
 } from '../lib/store';
 import { Habit, HabitLogStatus } from '../lib/types';
@@ -23,7 +25,7 @@ import {
 import { getTodayDateString, isHabitDueOnDate } from '../lib/utils/date';
 import { calculateGamificationProfile } from '../lib/utils/gamification';
 import { signOutAction, type AppUser } from '../lib/server/auth';
-import { createBrowserSupabaseClient } from '../lib/supabase/client';
+import { isAuthError } from '../lib/auth/errors';
 import { useAppShortcuts } from '../lib/hooks/useAppShortcuts';
 import {
   readSingleKeyShortcutsEnabled,
@@ -172,6 +174,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     lastAccountActiveAt,
     isInitialSyncDone,
     isHistoryLoaded,
+    syncError,
     toggleHabit,
     saveHabitLogsBatch,
     addHabit,
@@ -342,26 +345,6 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     return () => window.clearTimeout(timer);
   }, [isUnlocked, isInitialSyncDone, isHistoryLoaded, habits, loadHistoricalLogs]);
 
-  // Redirect if session signs out in another tab or expires
-  useEffect(() => {
-    const supabase = createBrowserSupabaseClient();
-    if (!supabase) return;
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((event) => {
-      if (event === 'SIGNED_OUT') {
-        clearLocalUserData();
-        setCurrentUser(null);
-        setIsUnlocked(false);
-        setIsVaultReady(false);
-        router.replace('/login');
-      }
-    });
-    return () => {
-      subscription.unsubscribe();
-    };
-  }, [router]);
-
   const handleSessionExpired = useCallback(() => {
     clearLocalUserData();
     setCurrentUser(null);
@@ -370,8 +353,24 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     router.replace('/login');
   }, [router]);
 
+  // Redirect if another tab signs out via native cross-tab messaging
+  useEffect(() => {
+    if (!currentUser) return;
+    return subscribeToSignOut(handleSessionExpired);
+  }, [currentUser, handleSessionExpired]);
+
+  // Redirect if a Server Action reports an expired session or account change
+  useEffect(() => {
+    if (!currentUser || !isAuthError(syncError)) return;
+    const timer = window.setTimeout(() => {
+      handleSessionExpired();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [currentUser, syncError, handleSessionExpired]);
+
   const handleSignOut = useCallback(async () => {
     await signOutAction();
+    broadcastSignOut();
     clearLocalUserData();
     setCurrentUser(null);
     setActiveTab('today');
