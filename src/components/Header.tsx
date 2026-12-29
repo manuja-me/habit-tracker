@@ -187,7 +187,7 @@ export function Header({
             onClick={toggleTheme}
             aria-label={currentThemeIsDark ? 'Switch to light theme' : 'Switch to dark theme'}
             aria-pressed={currentThemeIsDark}
-            className="flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-[8px] border border-main bg-card text-sub hover:text-main hover:bg-subtle transition-colors touch-manipulation"
+            className="btn-icon"
           >
             {currentThemeIsDark ? (
               <Sun className="w-[18px] h-[18px]" aria-hidden="true" />
@@ -200,7 +200,7 @@ export function Header({
             type="button"
             onClick={onOpenSettingsModal}
             aria-label="Open settings"
-            className="flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-[8px] border border-main bg-card text-sub hover:text-main hover:bg-subtle transition-colors touch-manipulation"
+            className="btn-icon"
           >
             <Settings className="w-[18px] h-[18px]" aria-hidden="true" />
           </button>
