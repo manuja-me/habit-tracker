@@ -1000,6 +1000,7 @@ function buildImportHabitUpdatePayload(
     target_unit: typeof h.target_unit === 'string' ? h.target_unit.trim().slice(0, 50) : '',
     frequency: h.frequency,
     custom_days: h.custom_days ? [...new Set(h.custom_days)] : [],
+    weekly_target: h.frequency === 'weekly' ? (h.weekly_target as number) : null,
     archived: Boolean(h.archived),
     sort_order: h.order === undefined ? 0 : Math.trunc(h.order),
     replacement_habit_id: null,
@@ -1061,7 +1062,7 @@ export async function bulkImportDataAction(
     const validatedHabits: Habit[] = [];
     for (const habit of habits) {
       const { error: validationErr } = validateHabitFields(habit, {
-        validateWeeklyTarget: false,
+        validateWeeklyTarget: true,
         replacementMode: 'non-empty',
       });
       if (validationErr) {

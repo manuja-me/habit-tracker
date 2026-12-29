@@ -79,6 +79,8 @@ const PRIMARY_CSV_MAPPING_FIELDS: readonly CsvMappingFieldConfig[] = [
 const OPTIONAL_CSV_MAPPING_FIELDS: readonly CsvMappingFieldConfig[] = [
   { field: 'category', label: 'Category', emptyLabel: 'Not mapped' },
   { field: 'frequency', label: 'Frequency', emptyLabel: 'Not mapped' },
+  { field: 'weeklyTarget', label: 'Weekly target (1–7)', emptyLabel: 'Not mapped' },
+  { field: 'status', label: 'Log status', emptyLabel: 'Not mapped' },
   { field: 'type', label: 'Tracking type', emptyLabel: 'Not mapped' },
   { field: 'nature', label: 'Nature (do / dont)', emptyLabel: 'Not mapped' },
   { field: 'targetValue', label: 'Target value', emptyLabel: 'Not mapped' },
