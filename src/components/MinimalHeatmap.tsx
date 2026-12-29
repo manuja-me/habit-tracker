@@ -4,15 +4,12 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronRight, Flame, LucideIcon } from 'lucide-react';
 import { loadHistoricalLogs, shallowEqual, useHabitStoreSelector } from '../lib/store';
 import { Habit, HabitLog, HabitStats, HeatmapCalendarDay, HeatmapDay } from '../lib/types';
-import {
-  getRecentHistoryWindowStartDate,
-  hasHabitsOlderThanRecentWindow,
-  isWeeklyQuotaHabit,
-} from '../lib/utils/date';
+import { getRecentHistoryWindowStartDate, hasHabitsOlderThanRecentWindow } from '../lib/utils/date';
 import { getHabitIcon } from '../lib/utils/icons';
 import {
   buildHeatmapCalendarWindow,
   calculateHabitStats,
+  formatHabitStreak,
   generateHeatmapData,
 } from '../lib/utils/streaks';
 import { EmptyHabitsState } from './EmptyHabitsState';
@@ -32,6 +29,7 @@ interface SelectedDayDetail {
   displayDate: string;
   count: number;
   total: number;
+  skippedCount: number;
   completedHabits: string[];
   scopeLabel: string;
 }
@@ -314,10 +312,14 @@ const HeatmapGrid = React.memo(function HeatmapGrid({
                   : `${scopeLabel}, ${day.displayDate}: Loading history`
                 : variant === 'overall'
                   ? day.total === 0
-                    ? `${day.displayDate}: No habits due`
+                    ? day.skippedCount > 0
+                      ? `${day.displayDate}: ${day.skippedCount} ${day.skippedCount === 1 ? 'habit' : 'habits'} skipped`
+                      : `${day.displayDate}: No habits due`
                     : `${day.displayDate}: ${day.count} of ${day.total} completed`
                   : day.total === 0
-                    ? `${scopeLabel}, ${day.displayDate}: Not scheduled`
+                    ? day.skippedCount > 0
+                      ? `${scopeLabel}, ${day.displayDate}: Skipped`
+                      : `${scopeLabel}, ${day.displayDate}: Not scheduled`
                     : day.count > 0
                       ? `${scopeLabel}, ${day.displayDate}: Completed`
                       : `${scopeLabel}, ${day.displayDate}: Not completed`;
@@ -438,8 +440,6 @@ const HabitHeatmapRow = React.memo(function HabitHeatmapRow({
     }
   }, []);
 
-  const streakUnit = isWeeklyQuotaHabit(habit) ? 'w' : 'd';
-
   const headerContent = (
     <>
       <div className="flex items-center gap-2.5 min-w-0">
@@ -460,8 +460,7 @@ const HabitHeatmapRow = React.memo(function HabitHeatmapRow({
       <div className="flex flex-wrap items-center gap-3 text-xs font-mono tabular-nums text-sub shrink-0">
         <span className="inline-flex items-center gap-1 text-accent font-medium">
           <Flame className="w-3.5 h-3.5" aria-hidden="true" />
-          {stats.currentStreak}
-          {streakUnit} streak
+          {formatHabitStreak(habit, stats.currentStreak, 'short')} streak
         </span>
         <span className="text-positive font-medium">{stats.habitStrength}% strength</span>
         <span className="text-sub">{stats.completionRate30Days}% (30d)</span>
@@ -663,6 +662,7 @@ export function MinimalHeatmap({
           displayDate: latestDay.displayDate,
           count: latestDay.count,
           total: latestDay.total,
+          skippedCount: latestDay.skippedCount,
           completedHabits: latestDay.completedHabits,
           scopeLabel: OVERALL_SCOPE_LABEL,
         }
@@ -677,6 +677,7 @@ export function MinimalHeatmap({
         prev.scopeLabel === scopeLabel &&
         prev.count === day.count &&
         prev.total === day.total &&
+        prev.skippedCount === day.skippedCount &&
         prev.completedHabits === day.completedHabits
       ) {
         return prev;
@@ -686,6 +687,7 @@ export function MinimalHeatmap({
         displayDate: day.displayDate,
         count: day.count,
         total: day.total,
+        skippedCount: day.skippedCount,
         completedHabits: day.completedHabits,
         scopeLabel,
       };
@@ -700,6 +702,7 @@ export function MinimalHeatmap({
           displayDate: latestDay.displayDate,
           count: latestDay.count,
           total: latestDay.total,
+          skippedCount: latestDay.skippedCount,
           completedHabits: latestDay.completedHabits,
           scopeLabel: OVERALL_SCOPE_LABEL,
         }
@@ -798,9 +801,19 @@ export function MinimalHeatmap({
                       {activeDetail.displayDate}
                     </span>
                     <span className="text-xs text-muted">{activeDetail.scopeLabel}</span>
-                    <span className="font-mono text-xs tabular-nums text-positive font-medium">
+                    <span
+                      className={`font-mono text-xs tabular-nums font-medium ${
+                        activeDetail.total === 0 && activeDetail.skippedCount > 0
+                          ? 'text-sub'
+                          : 'text-positive'
+                      }`}
+                    >
                       {activeDetail.total === 0
-                        ? 'No habits due'
+                        ? activeDetail.skippedCount > 0
+                          ? activeDetail.scopeLabel === OVERALL_SCOPE_LABEL
+                            ? `${activeDetail.skippedCount} ${activeDetail.skippedCount === 1 ? 'habit' : 'habits'} skipped`
+                            : 'Skipped'
+                          : 'No habits due'
                         : `${activeDetail.count} of ${activeDetail.total} completed`}
                     </span>
                   </div>
@@ -808,7 +821,9 @@ export function MinimalHeatmap({
                     {activeDetail.completedHabits.length > 0
                       ? activeDetail.completedHabits.join(', ')
                       : activeDetail.total === 0
-                        ? 'Nothing scheduled on this date.'
+                        ? activeDetail.skippedCount > 0
+                          ? 'Rest day — skipped habits protect streaks.'
+                          : 'Nothing scheduled on this date.'
                         : 'No completions recorded.'}
                   </div>
                 </>
