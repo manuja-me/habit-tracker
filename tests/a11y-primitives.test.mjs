@@ -72,7 +72,10 @@ const { ALL_VIEW_TAB_IDS, getNextViewTab, getViewTabId, getViewTabPanelId } =
 const { Switch } = await import('../src/components/ui/Switch.tsx');
 const { CycleStateButton, buildCycleStateAriaLabel } =
   await import('../src/components/ui/CycleStateButton.tsx');
+const { DaySelectorButton } = await import('../src/components/ui/DaySelectorButton.tsx');
+const { formatFullDateDescription } = await import('../src/lib/utils/date.ts');
 const { MinimalHabitItem } = await import('../src/components/MinimalHabitItem.tsx');
+const { WeeklyGrid } = await import('../src/components/WeeklyGrid.tsx');
 
 class FakeHTMLElement {
   constructor(tagName, id = '') {
@@ -662,4 +665,208 @@ test('updated components adopt Switch, CycleStateButton, and non-conflicting tog
     1,
     'MinimalHabitItem must have only one composite toggle button bound to handleToggleClick'
   );
+});
+
+function extractButtonText(buttonHtml) {
+  return buttonHtml
+    .replace(/<[^>]+>/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+test('formatFullDateDescription formats full spoken dates consistently', () => {
+  assert.equal(formatFullDateDescription('2026-12-26'), 'Saturday, December 26, 2026');
+  assert.equal(formatFullDateDescription('2026-12-28'), 'Monday, December 28, 2026');
+  assert.equal(formatFullDateDescription('2026-12-05'), 'Saturday, December 5, 2026');
+});
+
+test('DaySelectorButton preserves native visible labels and links sr-only full date via aria-describedby', () => {
+  const cases = [
+    {
+      variant: 'compact',
+      dateStr: '2026-12-28',
+      isSelected: false,
+      isToday: false,
+      expectedText: 'Mon 28',
+      expectedDescription: 'Select Monday, December 28, 2026',
+    },
+    {
+      variant: 'compact',
+      dateStr: '2026-12-28',
+      isSelected: true,
+      isToday: true,
+      expectedText: 'Mon 28 Today',
+      expectedDescription: 'Select Monday, December 28, 2026',
+    },
+    {
+      variant: 'compact',
+      dateStr: '2026-12-05',
+      isSelected: false,
+      isToday: false,
+      expectedText: 'Sat 5',
+      expectedDescription: 'Select Saturday, December 5, 2026',
+    },
+    {
+      variant: 'ledger',
+      dateStr: '2026-12-26',
+      isSelected: false,
+      isToday: false,
+      expectedText: '26 Sat Dec',
+      expectedDescription: 'Select Saturday, December 26, 2026',
+    },
+    {
+      variant: 'ledger',
+      dateStr: '2026-12-26',
+      isSelected: true,
+      isToday: true,
+      expectedText: '26 Sat Dec Today',
+      expectedDescription: 'Select Saturday, December 26, 2026',
+    },
+    {
+      variant: 'ledger',
+      dateStr: '2026-12-05',
+      isSelected: false,
+      isToday: false,
+      expectedText: '05 Sat Dec',
+      expectedDescription: 'Select Saturday, December 5, 2026',
+    },
+  ];
+
+  for (const tc of cases) {
+    const html = renderToStaticMarkup(
+      React.createElement(DaySelectorButton, {
+        variant: tc.variant,
+        dateStr: tc.dateStr,
+        isSelected: tc.isSelected,
+        isToday: tc.isToday,
+        onSelect: () => {},
+      })
+    );
+
+    const buttonMatch = html.match(/<button\b[^>]*>[\s\S]*?<\/button>/);
+    assert.ok(buttonMatch, `Expected <button> in ${tc.variant} markup`);
+    const buttonHtml = buttonMatch[0];
+
+    // No aria-label override (WCAG 2.2 SC 2.5.3 Label in Name)
+    assert.doesNotMatch(buttonHtml, /\baria-label=/);
+    assert.match(buttonHtml, /type="button"/);
+    assert.match(buttonHtml, new RegExp(`aria-pressed="${tc.isSelected}"`));
+    assert.match(buttonHtml, /min-h-\[44px\]/);
+
+    // Native accessible name matches visible text tokens
+    assert.equal(extractButtonText(buttonHtml), tc.expectedText);
+
+    // aria-describedby points to a sibling sr-only span outside the button
+    const describedByMatch = buttonHtml.match(/aria-describedby="([^"]+)"/);
+    assert.ok(describedByMatch, `Expected aria-describedby on ${tc.variant} button`);
+    const descId = describedByMatch[1];
+    assert.doesNotMatch(
+      buttonHtml,
+      new RegExp(`id="${descId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"`),
+      'sr-only description must be a sibling outside <button> so it does not pollute the accessible name'
+    );
+
+    const siblingAfterButton = html.slice(buttonHtml.length);
+    assert.match(
+      siblingAfterButton,
+      new RegExp(
+        `<span id="${descId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}" class="sr-only">${tc.expectedDescription}</span>`
+      )
+    );
+  }
+});
+
+test('WeeklyGrid and DailyPlanner enforce WCAG 2.2 SC 2.5.3 Label in Name without aria-label overrides', () => {
+  const sampleHabit = {
+    id: 'h-1',
+    title: 'Walk 20m',
+    description: '',
+    category: 'health',
+    color: '#FE8019',
+    icon: 'Flame',
+    type: 'boolean',
+    nature: 'do',
+    target_value: 1,
+    target_unit: '',
+    frequency: 'daily',
+    created_at: '2026-12-01T00:00:00Z',
+    archived: false,
+    sort_order: 0,
+  };
+
+  const gridHtml = renderToStaticMarkup(
+    React.createElement(WeeklyGrid, {
+      habits: [sampleHabit],
+      logs: {},
+      selectedDate: '2026-12-28',
+      onSelectDate: () => {},
+      onToggle: () => {},
+    })
+  );
+
+  // Skip-mode toggle uses native visible label and aria-describedby -> instruction paragraph
+  const skipBtnMatch = gridHtml.match(/<button\b[^>]*>[\s\S]*?Skip day[\s\S]*?<\/button>/);
+  assert.ok(skipBtnMatch, 'Expected Skip day button in WeeklyGrid');
+  assert.doesNotMatch(skipBtnMatch[0], /\baria-label=/);
+  assert.match(skipBtnMatch[0], /aria-pressed="false"/);
+  assert.match(skipBtnMatch[0], /aria-describedby="weekly-skip-mode-description"/);
+  assert.equal(extractButtonText(skipBtnMatch[0]), 'Skip day');
+  assert.match(gridHtml, /<p id="weekly-skip-mode-description">/);
+
+  // Empty state omits dangling aria-describedby on Skip day button
+  const emptyGridHtml = renderToStaticMarkup(
+    React.createElement(WeeklyGrid, {
+      habits: [],
+      logs: {},
+      selectedDate: '2026-12-28',
+      onSelectDate: () => {},
+      onToggle: () => {},
+    })
+  );
+  const emptySkipBtnMatch = emptyGridHtml.match(
+    /<button\b[^>]*>[\s\S]*?Skip day[\s\S]*?<\/button>/
+  );
+  assert.ok(emptySkipBtnMatch, 'Expected Skip day button in empty WeeklyGrid');
+  assert.doesNotMatch(emptySkipBtnMatch[0], /\baria-label=/);
+  assert.doesNotMatch(emptySkipBtnMatch[0], /\baria-describedby=/);
+
+  // Every day header button in WeeklyGrid uses native visible label + aria-describedby
+  const theadMatch = gridHtml.match(/<thead>[\s\S]*?<\/thead>/);
+  assert.ok(theadMatch, 'Expected <thead> in WeeklyGrid');
+  const dayHeaderButtons = theadMatch[0].match(/<button\b[^>]*>[\s\S]*?<\/button>/g) ?? [];
+  assert.equal(dayHeaderButtons.length, 7, 'Expected 7 weekday header buttons');
+  for (const btnHtml of dayHeaderButtons) {
+    assert.doesNotMatch(btnHtml, /\baria-label=/);
+    assert.match(btnHtml, /aria-pressed="(true|false)"/);
+    assert.match(btnHtml, /aria-describedby="day-selector-desc-\d{4}-\d{2}-\d{2}-/);
+  }
+  assert.equal(extractButtonText(dayHeaderButtons[0]), 'Mon 28');
+
+  // Source contracts for WeeklyGrid and DailyPlanner
+  const root = process.cwd();
+  const weeklyGridSrc = readFileSync(resolve(root, 'src/components/WeeklyGrid.tsx'), 'utf8');
+  const dailyPlannerSrc = readFileSync(resolve(root, 'src/components/DailyPlanner.tsx'), 'utf8');
+
+  assert.match(
+    weeklyGridSrc,
+    /import\s+\{\s*DaySelectorButton\s*\}\s+from\s+['"]\.\/ui\/DaySelectorButton['"]/
+  );
+  assert.match(weeklyGridSrc, /<DaySelectorButton[\s\S]*?variant="compact"/);
+  assert.doesNotMatch(weeklyGridSrc, /Enter skip mode to mark rest days/);
+  assert.doesNotMatch(weeklyGridSrc, /Exit skip mode/);
+  assert.doesNotMatch(weeklyGridSrc, /aria-label=\{`Select /);
+  // Icon-only navigation buttons keep their aria-label
+  assert.match(weeklyGridSrc, /aria-label="Previous week"/);
+  assert.match(weeklyGridSrc, /aria-label="Next week"/);
+
+  assert.match(
+    dailyPlannerSrc,
+    /import\s+\{\s*DaySelectorButton\s*\}\s+from\s+['"]\.\/ui\/DaySelectorButton['"]/
+  );
+  assert.match(dailyPlannerSrc, /<DaySelectorButton[\s\S]*?variant="ledger"/);
+  assert.doesNotMatch(dailyPlannerSrc, /aria-label=\{`Select /);
+  // Icon-only navigation and edit buttons keep their aria-label
+  assert.match(dailyPlannerSrc, /aria-label="Previous 7 days"/);
+  assert.match(dailyPlannerSrc, /aria-label="Next 7 days"/);
+  assert.match(dailyPlannerSrc, /aria-label=\{`Edit notes for \$\{fullLabel\}`\}/);
 });

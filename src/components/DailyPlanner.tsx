@@ -10,9 +10,14 @@ import {
   syncWithCloud,
   type HabitStoreState,
 } from '../lib/store';
-import { getTodayDateString, isPlannerNoteExpired } from '../lib/utils/date';
+import {
+  formatFullDateDescription,
+  getTodayDateString,
+  isPlannerNoteExpired,
+} from '../lib/utils/date';
 import { hasLinks, parseTextWithLinks } from '../lib/utils/linkify';
 import { useIsHydrated } from '../lib/hooks/useIsHydrated';
+import { DaySelectorButton } from './ui/DaySelectorButton';
 
 interface DayNoteRowProps {
   dateStr: string;
@@ -42,11 +47,8 @@ function DayNoteRow({
   const showLinkView = !isEditing && value.trim().length > 0 && hasLinks(value);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const dateObj = parseISO(dateStr);
-  const dayNum = format(dateObj, 'dd');
   const dayName = format(dateObj, 'EEEE');
-  const dayShort = format(dateObj, 'EEE');
-  const month = format(dateObj, 'MMM');
-  const fullLabel = format(dateObj, 'EEEE, MMMM d, yyyy');
+  const fullLabel = formatFullDateDescription(dateStr);
   const noteId = `planner-note-${dateStr}`;
   const pendingRef = useRef<{ timer: ReturnType<typeof setTimeout>; save: () => void } | null>(
     null
@@ -155,35 +157,13 @@ function DayNoteRow({
       }`}
     >
       {/* Left Day Selector Button */}
-      <button
-        type="button"
-        onClick={() => onSelect?.(dateStr)}
-        aria-pressed={Boolean(isSelected)}
-        aria-label={`Select ${fullLabel}${isToday ? ' (today)' : ''}`}
-        className={`flex sm:flex-col justify-between sm:justify-center items-center w-full sm:w-20 md:w-24 min-h-[44px] px-3 py-2 sm:py-3 shrink-0 text-left sm:text-center border-b sm:border-b-0 sm:border-r border-subtle transition-colors ${
-          isToday
-            ? 'bg-accent text-(--accent-fg)'
-            : isSelected
-              ? 'bg-subtle text-main'
-              : 'text-sub hover:bg-subtle/70 hover:text-main'
-        }`}
-      >
-        <div className="flex sm:flex-col items-baseline sm:items-center gap-2 sm:gap-0.5">
-          <span className="font-serif text-xl sm:text-2xl font-medium leading-none tabular-nums">
-            {dayNum}
-          </span>
-          <span className="font-mono text-xs leading-none">{dayShort}</span>
-        </div>
-
-        <div className="flex items-center gap-1.5 sm:mt-1">
-          <span className="font-mono text-[11px] opacity-85">{month}</span>
-          {isToday && (
-            <span className="rounded-[4px] bg-black/15 px-1.5 py-0.5 font-mono text-[10px] font-medium">
-              Today
-            </span>
-          )}
-        </div>
-      </button>
+      <DaySelectorButton
+        variant="ledger"
+        dateStr={dateStr}
+        isToday={isToday}
+        isSelected={Boolean(isSelected)}
+        onSelect={onSelect}
+      />
 
       {/* Note Textarea / Linkified View with Paired Label */}
       <div className="flex-1 p-3 flex flex-col justify-center min-h-[76px]">
