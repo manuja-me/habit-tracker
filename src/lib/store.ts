@@ -52,6 +52,7 @@ export interface InitialHabitStoreData {
   isConfigured: boolean;
   syncedAt?: string;
   windowStartDate?: string;
+  loadError?: string | null;
 }
 
 export interface HabitStoreState {
@@ -76,6 +77,7 @@ const INITIAL_ACTIVE_HABITS: Habit[] = [];
 const INITIAL_ARCHIVED_HABITS: Habit[] = [];
 
 export function createHabitStoreSnapshot(data: InitialHabitStoreData): HabitStoreState {
+  const loadError = data.loadError ?? null;
   return {
     habits: data.habits,
     activeHabits: data.habits.filter((h) => !h.archived).sort((a, b) => a.order - b.order),
@@ -86,10 +88,10 @@ export function createHabitStoreSnapshot(data: InitialHabitStoreData): HabitStor
     currentUser: data.user,
     lastAccountActiveAt: data.lastActiveAt,
     isLoading: false,
-    isInitialSyncDone: true,
+    isInitialSyncDone: !loadError,
     isSyncing: false,
     isHistoryLoaded: false,
-    syncError: null,
+    syncError: loadError,
     isCloudReady: data.isConfigured,
   };
 }
@@ -107,6 +109,7 @@ let globalIsHistoryLoaded = false;
 let globalIsCloudReady = true;
 let globalIsSyncing = false;
 let globalSyncError: string | null = null;
+let globalHydratedLoadError: string | null = null;
 let isStorageLoaded = false;
 let isInitialSyncDone = false;
 let sessionGeneration = 0;
@@ -871,6 +874,7 @@ export function clearLocalUserData() {
   globalLogsWatermark = null;
   globalWindowStartDate = null;
   globalSyncError = null;
+  globalHydratedLoadError = null;
   globalHabits = [];
   globalLogs = {};
   globalHabitLogVersions = {};
@@ -966,21 +970,25 @@ export function hydrateHabitStore(data: InitialHabitStoreData): void {
     activeWritePromise = null;
     pendingWrites.clear();
   }
+  const loadError = data.loadError ?? null;
+  globalHydratedLoadError = loadError;
   globalCurrentUser = data.user;
   globalHabits = data.habits;
   globalLogs = data.logs;
   globalHabitLogVersions = {};
   globalDayNotes = data.dayNotes;
   globalLastAccountActiveAt = data.lastActiveAt;
-  globalLogsWatermark = normalizeValidWatermark(data.syncedAt);
-  globalWindowStartDate = data.windowStartDate ?? null;
+  globalLogsWatermark = loadError ? null : normalizeValidWatermark(data.syncedAt);
+  globalWindowStartDate = loadError ? null : (data.windowStartDate ?? null);
   globalIsHistoryLoaded = false;
   globalIsCloudReady = data.isConfigured;
   globalIsSyncing = false;
-  globalSyncError = null;
+  globalSyncError = loadError;
   isStorageLoaded = true;
-  isInitialSyncDone = true;
-  lastSuccessfulSyncTime = Date.now();
+  isInitialSyncDone = !loadError;
+  if (!loadError) {
+    lastSuccessfulSyncTime = Date.now();
+  }
   storeSnapshot = {
     habits: globalHabits,
     activeHabits: getActiveHabits(globalHabits),
@@ -991,19 +999,22 @@ export function hydrateHabitStore(data: InitialHabitStoreData): void {
     currentUser: globalCurrentUser,
     lastAccountActiveAt: globalLastAccountActiveAt,
     isLoading: false,
-    isInitialSyncDone: true,
+    isInitialSyncDone,
     isSyncing: false,
     isHistoryLoaded: globalIsHistoryLoaded,
-    syncError: null,
+    syncError: globalSyncError,
     isCloudReady: globalIsCloudReady,
   };
 }
 
 /**
  * Reconciles hydrated SSR state with localStorage after mount.
- * If unsynced offline mutations exist under `zenith_pending_keys_<userId>`,
+ * When the SSR payload had a loadError, skips overwriting localStorage, restores
+ * cached local data (including watermark, history flag, and pending offline writes),
+ * preserves syncError, and triggers a recovery sync attempt.
+ * Otherwise, if unsynced offline mutations exist under `zenith_pending_keys_<userId>`,
  * preserves those local edits, rehydrates pendingWrites, and flushes them
- * before accepting server state. Otherwise persists fresh SSR data locally
+ * before accepting server state; if none exist, persists fresh SSR data locally
  * without firing a redundant getHabitsAndLogsAction call.
  */
 export function reconcileHydratedLocalData(userId: string): boolean {
@@ -1012,6 +1023,15 @@ export function reconcileHydratedLocalData(userId: string): boolean {
   }
 
   flushPendingKeysPersistence();
+
+  if (globalHydratedLoadError) {
+    try {
+      localStorage.setItem(LAST_USER_KEY, userId);
+    } catch {}
+    loadLocalDataFromStorage(userId);
+    void executeCloudSync(true);
+    return true;
+  }
 
   let pendingKeys: string[] = [];
   try {
@@ -1031,6 +1051,24 @@ export function reconcileHydratedLocalData(userId: string): boolean {
     let mergedHabits = [...globalHabits];
     const mergedLogs = { ...globalLogs };
     const mergedNotes = { ...globalDayNotes };
+
+    if (globalWindowStartDate) {
+      const activeHabitIds = new Set(mergedHabits.map((h) => h.id));
+      for (const [key, log] of Object.entries(localData.logs)) {
+        if (
+          activeHabitIds.has(log.habit_id) &&
+          log.date < globalWindowStartDate &&
+          !(key in mergedLogs)
+        ) {
+          mergedLogs[key] = log;
+        }
+      }
+      try {
+        if (localStorage.getItem(getHistoryLoadedStorageKey(userId)) === 'true') {
+          globalIsHistoryLoaded = true;
+        }
+      } catch {}
+    }
 
     for (const key of pendingKeys) {
       if (key.startsWith('log:')) {
@@ -1083,7 +1121,7 @@ export function reconcileHydratedLocalData(userId: string): boolean {
     if (globalIsCloudReady) {
       const cachedHistoryLoaded =
         localStorage.getItem(getHistoryLoadedStorageKey(userId)) === 'true';
-      if (cachedHistoryLoaded && globalWindowStartDate) {
+      if (globalWindowStartDate) {
         const localData = loadLocalData(userId);
         const activeHabitIds = new Set(globalHabits.map((h) => h.id));
         let restoredOlder = false;
@@ -1100,12 +1138,16 @@ export function reconcileHydratedLocalData(userId: string): boolean {
             restoredOlder = true;
           }
         }
-        globalIsHistoryLoaded = true;
+        if (cachedHistoryLoaded) {
+          globalIsHistoryLoaded = true;
+        }
         if (restoredOlder) {
           globalLogs = mergedLogs;
           bumpHabitLogVersions(restoredHabitIds);
         }
-        updateStoreSnapshot();
+        if (cachedHistoryLoaded || restoredOlder) {
+          updateStoreSnapshot();
+        }
       }
       localStorage.setItem(`${INITIALIZED_KEY}_${userId}`, 'true');
       if (globalLogsWatermark) {
@@ -1224,6 +1266,7 @@ async function executeCloudSync(
 
       globalIsCloudReady = res.isConfigured;
       globalSyncError = null;
+      globalHydratedLoadError = null;
       globalLastAccountActiveAt = res.lastActiveAt ?? null;
       if (!isSameStoreUser(globalCurrentUser, res.user)) {
         globalCurrentUser = res.user;

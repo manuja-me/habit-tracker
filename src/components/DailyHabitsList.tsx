@@ -3,7 +3,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { Habit, HabitLog, HabitLogStatus } from '../lib/types';
-import { calculateHabitStats } from '../lib/utils/streaks';
+import { isWeeklyQuotaHabit } from '../lib/utils/date';
+import { calculateHabitStats, getWeeklyQuotaProgress } from '../lib/utils/streaks';
 import { calculateWeaningStatusMap } from '../lib/utils/tapering';
 import { getHabitCategoryLabel, HABIT_CATEGORIES, isHabitCategory } from '../lib/utils/categories';
 import {
@@ -161,6 +162,16 @@ export function DailyHabitsList({
     () => calculateWeaningStatusMap(dontHabits, logs),
     [dontHabits, logs]
   );
+
+  const weeklyProgressMap = useMemo(() => {
+    const map: Record<string, ReturnType<typeof getWeeklyQuotaProgress>> = {};
+    for (const habit of displayedDailyHabits) {
+      if (isWeeklyQuotaHabit(habit)) {
+        map[habit.id] = getWeeklyQuotaProgress(habit, logs, selectedDate);
+      }
+    }
+    return map;
+  }, [displayedDailyHabits, logs, selectedDate]);
 
   const habitIndexMap = useMemo(() => {
     const map = new Map<string, number>();
@@ -494,6 +505,7 @@ export function DailyHabitsList({
             : false;
           const isDragging = dragState?.draggedHabitId === habit.id;
           const dropPosition = dragState?.overHabitId === habit.id ? dragState.dropPosition : null;
+          const weeklyProgress = weeklyProgressMap[habit.id];
 
           return (
             <MinimalHabitItem
@@ -502,6 +514,8 @@ export function DailyHabitsList({
               log={logs[`${habit.id}_${selectedDate}`]}
               stats={statsMap[habit.id] || EMPTY_STATS}
               weaningStatus={weaningStatusMap[habit.id]}
+              weeklyQuotaCompleted={weeklyProgress?.completed}
+              weeklyQuotaTarget={weeklyProgress?.target}
               replacementHabit={replacementHabit}
               isReplacementCompleted={isReplacementCompleted}
               dateStr={selectedDate}
