@@ -86,7 +86,7 @@ export function WeeklyGrid({
         >
           <div className="flex items-center gap-2.5 max-w-[148px] sm:max-w-[220px]">
             <span
-              className={`w-7 h-7 rounded-[6px] flex items-center justify-center flex-shrink-0 ${
+              className={`w-7 h-7 rounded-[6px] flex items-center justify-center shrink-0 ${
                 isDont ? 'bg-destructive-soft text-destructive' : 'bg-subtle text-sub'
               }`}
               aria-hidden="true"

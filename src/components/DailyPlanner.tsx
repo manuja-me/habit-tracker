@@ -153,7 +153,7 @@ function DayNoteRow({
         onClick={() => onSelect?.(dateStr)}
         aria-pressed={Boolean(isSelected)}
         aria-label={`Select ${fullLabel}${isToday ? ' (today)' : ''}`}
-        className={`flex sm:flex-col justify-between sm:justify-center items-center w-full sm:w-20 md:w-24 min-h-[44px] px-3 py-2 sm:py-3 flex-shrink-0 text-left sm:text-center border-b sm:border-b-0 sm:border-r border-subtle transition-colors ${
+        className={`flex sm:flex-col justify-between sm:justify-center items-center w-full sm:w-20 md:w-24 min-h-[44px] px-3 py-2 sm:py-3 shrink-0 text-left sm:text-center border-b sm:border-b-0 sm:border-r border-subtle transition-colors ${
           isToday
             ? 'bg-accent text-[var(--accent-fg)]'
             : isSelected
@@ -183,7 +183,7 @@ function DayNoteRow({
         {showLinkView ? (
           <div className="flex items-start gap-1.5 w-full">
             <div
-              className={`flex-1 min-w-0 min-h-[44px] rounded-[6px] px-1.5 py-1 text-sm font-sans text-main leading-relaxed whitespace-pre-wrap break-words border border-transparent ${
+              className={`flex-1 min-w-0 min-h-[44px] rounded-[6px] px-1.5 py-1 text-sm font-sans text-main leading-relaxed whitespace-pre-wrap wrap-break-word border border-transparent ${
                 isExpired ? 'text-muted opacity-75' : ''
               }`}
             >
@@ -237,7 +237,7 @@ function DayNoteRow({
                   : `Notes and priorities for ${dayName}...`
               }
               style={{ fieldSizing: 'content', overflow: 'hidden' } as React.CSSProperties}
-              className="w-full min-h-[44px] rounded-[6px] bg-transparent px-1.5 py-1 text-sm font-sans text-main placeholder-muted-custom resize-none leading-relaxed overflow-hidden border border-transparent hover:border-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] focus-visible:bg-input/60 break-words disabled:text-muted disabled:opacity-75"
+              className="w-full min-h-[44px] rounded-[6px] bg-transparent px-1.5 py-1 text-sm font-sans text-main placeholder-muted-custom resize-none leading-relaxed overflow-hidden border border-transparent hover:border-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] focus-visible:bg-input/60 wrap-break-word disabled:text-muted disabled:opacity-75"
             />
           </>
         )}

@@ -111,7 +111,7 @@ export function GoogleAuthButton({
           viewBox="0 0 24 24"
           aria-hidden="true"
           focusable="false"
-          className="flex-shrink-0"
+          className="shrink-0"
         >
           <path
             fill="#4285F4"
@@ -158,7 +158,7 @@ export function AuthAlert({ variant, children }: AuthAlertProps) {
       aria-live={isError ? 'assertive' : 'polite'}
       className={`flex items-start gap-2.5 rounded-[8px] border px-3.5 py-3 text-sm leading-snug ${styleClass}`}
     >
-      <Icon className="w-4 h-4 mt-0.5 flex-shrink-0" aria-hidden="true" />
+      <Icon className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
       <div className="min-w-0 flex-1">{children}</div>
     </div>
   );
