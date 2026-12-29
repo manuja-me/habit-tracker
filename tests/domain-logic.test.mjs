@@ -1193,10 +1193,15 @@ test('HabitTrackerClient routes Today progress, reminder check, and pending filt
     path.resolve(process.cwd(), 'src/components/HabitTrackerClient.tsx'),
     'utf8'
   );
+  const filtersSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/lib/utils/habit-filters.ts'),
+    'utf8'
+  );
   assert.equal(clientSource.includes('evaluateHabitDayState'), true);
+  assert.equal(clientSource.includes('filterDailyHabits('), true);
   assert.match(
-    clientSource,
-    /filterCategory === 'pending'[\s\S]*?evaluateHabitDayState\(h, selectedDate, logs\) === 'pending'/
+    filtersSource,
+    /statusFilter === 'pending'[\s\S]*?evaluateHabitDayState\(habit, selectedDate, logs\) === 'pending'/
   );
 });
 

@@ -25,6 +25,11 @@ import {
   evaluateHabitDayState,
 } from '../lib/utils/streaks';
 import { getTodayDateString, isHabitDueOnDate } from '../lib/utils/date';
+import {
+  filterDailyHabits,
+  type HabitCategoryFilter,
+  type HabitStatusFilter,
+} from '../lib/utils/habit-filters';
 import { calculateGamificationProfile } from '../lib/utils/gamification';
 import { signOutAction, type AppUser } from '../lib/server/auth';
 import { isAuthError } from '../lib/auth/errors';
@@ -225,7 +230,8 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
 
   const [selectedDate, setSelectedDate] = useState<string>(initialData.initialDate);
   const [activeTab, setActiveTab] = useState<ActiveTab>(initialData.initialTab);
-  const [filterCategory, setFilterCategory] = useState<string>('all');
+  const [statusFilter, setStatusFilter] = useState<HabitStatusFilter>('all');
+  const [categoryFilter, setCategoryFilter] = useState<HabitCategoryFilter>('all');
   const [isHabitModalOpen, setIsHabitModalOpen] = useState(false);
   const [editingHabit, setEditingHabit] = useState<Habit | null>(null);
   const [inspectedHabitId, setInspectedHabitId] = useState<string | null>(null);
@@ -510,18 +516,13 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
   });
 
   const displayedDailyHabits = useMemo(() => {
-    const filtered = dueHabits.filter((h) => {
-      if (filterCategory === 'all') return true;
-      if (filterCategory === 'completed') {
-        return evaluateHabitDayState(h, selectedDate, logs) === 'completed';
-      }
-      if (filterCategory === 'pending') {
-        return evaluateHabitDayState(h, selectedDate, logs) === 'pending';
-      }
-      return h.category === filterCategory;
-    });
-    return filtered.sort((a, b) => Number(a.nature === 'dont') - Number(b.nature === 'dont'));
-  }, [dueHabits, filterCategory, logs, selectedDate]);
+    return filterDailyHabits(dueHabits, statusFilter, categoryFilter, selectedDate, logs);
+  }, [dueHabits, statusFilter, categoryFilter, logs, selectedDate]);
+
+  const handleResetFilters = useCallback(() => {
+    setStatusFilter('all');
+    setCategoryFilter('all');
+  }, []);
 
   const doHabits = useMemo(() => {
     return displayedDailyHabits.filter((h) => h.nature !== 'dont');
@@ -747,8 +748,11 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
                   displayedDailyHabits={displayedDailyHabits}
                   doHabits={doHabits}
                   dontHabits={dontHabits}
-                  filterCategory={filterCategory}
-                  onSelectFilterCategory={setFilterCategory}
+                  statusFilter={statusFilter}
+                  categoryFilter={categoryFilter}
+                  onSelectStatusFilter={setStatusFilter}
+                  onSelectCategoryFilter={setCategoryFilter}
+                  onResetFilters={handleResetFilters}
                   logs={logs}
                   statsMap={statsMap}
                   selectedDate={selectedDate}
