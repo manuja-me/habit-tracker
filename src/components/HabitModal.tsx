@@ -214,7 +214,7 @@ function HabitModalDialog({
                 onArchive(editingHabit.id);
                 onClose();
               }}
-              className="btn-ghost min-h-[44px] border border-main text-sub hover:bg-subtle hover:text-main"
+              className="btn-ghost min-h-[44px] border border-control text-sub hover:border-strong hover:bg-subtle hover:text-main"
             >
               <Archive className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Archive</span>
@@ -255,7 +255,7 @@ function HabitModalDialog({
               className={`min-h-[60px] rounded-[8px] border p-3 text-left transition-colors ${
                 nature === 'do'
                   ? 'border-accent bg-accent-soft text-main'
-                  : 'border-main bg-input text-sub hover:border-strong hover:text-main'
+                  : 'border-control bg-input text-sub hover:border-strong hover:text-main'
               }`}
             >
               <div className="flex items-center gap-2 text-sm font-medium text-main">
@@ -283,7 +283,7 @@ function HabitModalDialog({
               className={`min-h-[60px] rounded-[8px] border p-3 text-left transition-colors ${
                 nature === 'dont'
                   ? 'border-destructive bg-destructive-soft text-main'
-                  : 'border-main bg-input text-sub hover:border-strong hover:text-main'
+                  : 'border-control bg-input text-sub hover:border-strong hover:text-main'
               }`}
             >
               <div className="flex items-center gap-2 text-sm font-medium text-main">
@@ -377,7 +377,7 @@ function HabitModalDialog({
                       className={`min-h-[52px] rounded-[8px] border px-3 py-2.5 text-left transition-colors ${
                         isSelected
                           ? 'border-destructive bg-destructive-soft text-main'
-                          : 'border-main bg-input text-sub hover:border-strong hover:text-main'
+                          : 'border-control bg-input text-sub hover:border-strong hover:text-main'
                       }`}
                     >
                       <div className="text-xs font-medium text-main">{protocol.title}</div>
@@ -431,7 +431,7 @@ function HabitModalDialog({
                   className={`min-h-[44px] rounded-[8px] border px-3.5 text-xs font-medium transition-colors sm:min-h-[38px] ${
                     isSelected
                       ? 'border-accent bg-accent text-[var(--accent-fg)]'
-                      : 'border-main bg-input text-sub hover:border-strong hover:text-main'
+                      : 'border-control bg-input text-sub hover:border-strong hover:text-main'
                   }`}
                 >
                   {cat.label}
@@ -466,7 +466,7 @@ function HabitModalDialog({
                   className={`flex h-11 w-full min-h-[44px] min-w-[44px] items-center justify-center rounded-[8px] border transition-colors sm:h-9 sm:min-h-[36px] sm:min-w-[36px] ${
                     isSelected
                       ? selectedClasses
-                      : 'border-main bg-input text-sub hover:border-strong hover:text-main'
+                      : 'border-control bg-input text-sub hover:border-strong hover:text-main'
                   }`}
                 >
                   <IconComp className="h-4 w-4" aria-hidden="true" />
@@ -491,7 +491,7 @@ function HabitModalDialog({
                 className={`min-h-[44px] rounded-[8px] border px-3 text-xs font-medium transition-colors ${
                   type === 'boolean'
                     ? 'border-accent bg-accent-soft text-main'
-                    : 'border-main bg-input text-sub hover:border-strong hover:text-main'
+                    : 'border-control bg-input text-sub hover:border-strong hover:text-main'
                 }`}
               >
                 Yes / No
@@ -503,7 +503,7 @@ function HabitModalDialog({
                 className={`min-h-[44px] rounded-[8px] border px-3 text-xs font-medium transition-colors ${
                   type === 'number'
                     ? 'border-accent bg-accent-soft text-main'
-                    : 'border-main bg-input text-sub hover:border-strong hover:text-main'
+                    : 'border-control bg-input text-sub hover:border-strong hover:text-main'
                 }`}
               >
                 Count
@@ -536,7 +536,7 @@ function HabitModalDialog({
                         disabled={!canDecrement}
                         onClick={() => stepTarget(-1)}
                         aria-label={`Decrease ${nature === 'dont' ? 'daily limit' : 'target value'} by 1`}
-                        className="flex min-h-[44px] w-11 shrink-0 items-center justify-center rounded-[8px] border border-main bg-input text-sub hover:border-strong hover:bg-subtle hover:text-main disabled:opacity-45 transition-colors touch-manipulation"
+                        className="flex min-h-[44px] w-11 shrink-0 items-center justify-center rounded-[8px] border border-control bg-input text-sub hover:border-strong hover:bg-subtle hover:text-main disabled:opacity-45 transition-colors touch-manipulation"
                       >
                         <Minus className="h-4 w-4" aria-hidden="true" />
                       </button>
@@ -561,7 +561,7 @@ function HabitModalDialog({
                         type="button"
                         onClick={() => stepTarget(1)}
                         aria-label={`Increase ${nature === 'dont' ? 'daily limit' : 'target value'} by 1`}
-                        className="flex min-h-[44px] w-11 shrink-0 items-center justify-center rounded-[8px] border border-main bg-input text-sub hover:border-strong hover:bg-subtle hover:text-main disabled:opacity-45 transition-colors touch-manipulation"
+                        className="flex min-h-[44px] w-11 shrink-0 items-center justify-center rounded-[8px] border border-control bg-input text-sub hover:border-strong hover:bg-subtle hover:text-main disabled:opacity-45 transition-colors touch-manipulation"
                       >
                         <Plus className="h-4 w-4" aria-hidden="true" />
                       </button>
@@ -713,7 +713,7 @@ function HabitModalDialog({
                     className={`min-h-[44px] rounded-[8px] border px-2 text-xs font-medium transition-colors ${
                       isSelected
                         ? 'border-accent bg-accent-soft text-main'
-                        : 'border-main bg-input text-sub hover:border-strong hover:text-main'
+                        : 'border-control bg-input text-sub hover:border-strong hover:text-main'
                     }`}
                   >
                     {freq.label}
@@ -745,7 +745,7 @@ function HabitModalDialog({
                       className={`flex min-h-[44px] items-center justify-center rounded-[8px] border font-mono text-xs font-medium tabular-nums transition-colors ${
                         isSelected
                           ? 'border-accent bg-accent text-[var(--accent-fg)]'
-                          : 'border-main bg-input text-sub hover:border-strong hover:text-main'
+                          : 'border-control bg-input text-sub hover:border-strong hover:text-main'
                       }`}
                     >
                       {count}
@@ -772,7 +772,7 @@ function HabitModalDialog({
                       className={`flex min-h-[44px] items-center justify-center rounded-[8px] border font-mono text-xs font-medium transition-colors ${
                         isSelected
                           ? 'border-accent bg-accent text-[var(--accent-fg)]'
-                          : 'border-main bg-input text-sub hover:border-strong hover:text-main'
+                          : 'border-control bg-input text-sub hover:border-strong hover:text-main'
                       }`}
                     >
                       {item.short}

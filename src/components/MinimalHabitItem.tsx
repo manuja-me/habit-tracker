@@ -290,81 +290,79 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
             </div>
           )}
 
-          {/* 44x44px Completion / Status Control */}
-          <button
-            ref={setToggleButtonRef}
-            type="button"
-            onClick={handleToggleClick}
-            aria-pressed={isCompleted}
-            aria-label={
-              isSkipped
-                ? isDont
-                  ? `${habit.title}: skipped. Mark as clean`
-                  : `${habit.title}: skipped. Mark complete`
-                : isDont
-                  ? isSlippedUp
-                    ? `${habit.title}: slipped today. Mark as clean`
-                    : `${habit.title}: clean today. Mark as slipped`
-                  : isCompleted
-                    ? `Mark ${habit.title} incomplete`
-                    : `Mark ${habit.title} complete`
-            }
-            className="shrink-0 w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-[8px] hover:bg-subtle/60 transition-colors touch-manipulation"
-          >
-            <span
-              className={`w-6 h-6 rounded-[6px] flex items-center justify-center border transition-colors ${
-                isSkipped
-                  ? 'bg-subtle border-dashed border-strong text-sub'
-                  : isDont
-                    ? isSlippedUp
-                      ? 'bg-destructive border-[var(--destructive)] text-[var(--destructive-fg)]'
-                      : 'bg-positive border-[var(--positive)] text-[var(--positive-fg)]'
-                    : isCompleted
-                      ? 'bg-positive border-[var(--positive)] text-[var(--positive-fg)]'
-                      : 'bg-input border-strong hover:border-accent'
-              }`}
-            >
-              {isSkipped ? (
-                <SkipForward className="w-3.5 h-3.5" aria-hidden="true" />
-              ) : isDont ? (
-                isSlippedUp ? (
-                  <ShieldAlert className="w-3.5 h-3.5" aria-hidden="true" />
-                ) : (
-                  <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                )
-              ) : isCompleted ? (
-                <Check className="w-4 h-4 stroke-[2.5]" aria-hidden="true" />
-              ) : null}
-            </span>
-          </button>
-
-          {/* Subtle Category Icon */}
-          <div
-            className="hidden sm:flex shrink-0 w-7 h-7 rounded-[6px] items-center justify-center bg-subtle/70 text-sub"
-            aria-hidden="true"
-          >
-            <HabitIconDisplay iconName={habit.icon} className="w-3.5 h-3.5" />
-          </div>
-
-          {/* Title & Metadata */}
-          <div className="min-w-0 flex-1 pt-2 sm:pt-0">
+          {/* Composite Completion / Status + Title Toggle Control */}
+          <div className="min-w-0 flex-1">
             <div className="flex items-center gap-x-2 gap-y-1 flex-wrap">
               <button
+                ref={setToggleButtonRef}
                 type="button"
                 onClick={handleToggleClick}
-                className={`text-left text-[15px] font-sans font-medium leading-snug wrap-break-word transition-colors ${
+                aria-pressed={!isDont && !isSkipped ? isCompleted : undefined}
+                aria-label={
                   isSkipped
-                    ? 'text-sub'
+                    ? isDont
+                      ? `${habit.title}: skipped. Mark as clean`
+                      : `${habit.title}: skipped. Mark complete`
                     : isDont
                       ? isSlippedUp
-                        ? 'text-destructive line-through decoration-[var(--destructive)]/60'
-                        : 'text-main'
+                        ? `${habit.title}: slipped today. Mark as clean`
+                        : `${habit.title}: clean today. Mark as slipped`
                       : isCompleted
-                        ? 'text-sub line-through decoration-[var(--border-strong)]'
-                        : 'text-main'
-                }`}
+                        ? `${habit.title}: completed`
+                        : `${habit.title}: not completed`
+                }
+                className="inline-flex items-center gap-2 sm:gap-2.5 min-h-[44px] min-w-[44px] max-w-full rounded-[8px] px-1.5 py-1.5 -ml-1.5 text-left hover:bg-subtle/60 transition-colors touch-manipulation"
               >
-                {habit.title}
+                <span
+                  aria-hidden="true"
+                  className={`shrink-0 w-6 h-6 rounded-[6px] flex items-center justify-center border transition-colors ${
+                    isSkipped
+                      ? 'bg-subtle border-dashed border-strong text-sub'
+                      : isDont
+                        ? isSlippedUp
+                          ? 'bg-destructive border-[var(--destructive)] text-[var(--destructive-fg)]'
+                          : 'bg-positive border-[var(--positive)] text-[var(--positive-fg)]'
+                        : isCompleted
+                          ? 'bg-positive border-[var(--positive)] text-[var(--positive-fg)]'
+                          : 'bg-input border-strong hover:border-accent'
+                  }`}
+                >
+                  {isSkipped ? (
+                    <SkipForward className="w-3.5 h-3.5" aria-hidden="true" />
+                  ) : isDont ? (
+                    isSlippedUp ? (
+                      <ShieldAlert className="w-3.5 h-3.5" aria-hidden="true" />
+                    ) : (
+                      <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                    )
+                  ) : isCompleted ? (
+                    <Check className="w-4 h-4 stroke-[2.5]" aria-hidden="true" />
+                  ) : null}
+                </span>
+
+                {/* Subtle Category Icon */}
+                <span
+                  className="hidden sm:inline-flex shrink-0 w-7 h-7 rounded-[6px] items-center justify-center bg-subtle/70 text-sub"
+                  aria-hidden="true"
+                >
+                  <HabitIconDisplay iconName={habit.icon} className="w-3.5 h-3.5" />
+                </span>
+
+                <span
+                  className={`min-w-0 text-left text-[15px] font-sans font-medium leading-snug wrap-break-word transition-colors ${
+                    isSkipped
+                      ? 'text-sub'
+                      : isDont
+                        ? isSlippedUp
+                          ? 'text-destructive line-through decoration-[var(--destructive)]/60'
+                          : 'text-main'
+                        : isCompleted
+                          ? 'text-sub line-through decoration-[var(--border-strong)]'
+                          : 'text-main'
+                  }`}
+                >
+                  {habit.title}
+                </span>
               </button>
 
               {isSkipped && (
@@ -418,7 +416,7 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
             </div>
 
             {habit.description && (
-              <p className="mt-0.5 text-xs text-sub leading-relaxed line-clamp-2">
+              <p className="mt-0.5 pl-[32px] sm:pl-[68px] text-xs text-sub leading-relaxed line-clamp-2">
                 {habit.description}
               </p>
             )}
@@ -467,7 +465,7 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
                 className={`h-10 min-w-[40px] min-h-[40px] px-2.5 flex items-center justify-center gap-1.5 rounded-[8px] border text-xs font-medium transition-colors touch-manipulation disabled:opacity-40 ${
                   isSkipped
                     ? 'bg-subtle border-dashed border-strong text-main hover:border-accent'
-                    : 'border-transparent text-muted hover:text-main hover:bg-subtle hover:border-main'
+                    : 'border-transparent text-muted hover:text-main hover:bg-subtle hover:border-control'
                 }`}
               >
                 <SkipForward className="w-3.5 h-3.5" aria-hidden="true" />
@@ -527,7 +525,7 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
                   disabled={currentValue <= 0}
                   onClick={(e) => handleIncrement(e, -stepAmount)}
                   aria-label={`Decrease ${habit.title} by ${stepAmount}`}
-                  className="h-10 w-10 sm:h-9 sm:w-9 flex items-center justify-center rounded-[8px] border border-main bg-input text-sub hover:border-strong hover:text-main hover:bg-subtle disabled:opacity-45 transition-colors touch-manipulation"
+                  className="h-10 w-10 sm:h-9 sm:w-9 flex items-center justify-center rounded-[8px] border border-control bg-input text-sub hover:border-strong hover:text-main hover:bg-subtle disabled:opacity-45 transition-colors touch-manipulation"
                 >
                   <Minus className="w-3.5 h-3.5" aria-hidden="true" />
                 </button>
@@ -686,7 +684,7 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
                         replacementHabit.target_value || 1
                       );
                     }}
-                    className="min-h-[40px] sm:min-h-[34px] px-2.5 rounded-[8px] border border-main bg-positive-soft text-positive text-xs font-medium hover:opacity-90 transition-opacity"
+                    className="min-h-[40px] sm:min-h-[34px] px-2.5 rounded-[8px] border border-control bg-positive-soft text-positive text-xs font-medium hover:border-strong hover:opacity-90 transition-colors"
                   >
                     Log replacement
                   </button>
