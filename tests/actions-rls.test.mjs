@@ -271,9 +271,9 @@ test('actions.ts validates UUIDs, numeric bounds, cross-row ownership, and suppr
   );
   assert.ok(
     logSyncSource.includes(
-      "'id, habit_id, date, completed, value, status, created_at, updated_at, habits!inner(id)'"
+      "'id, habit_id, date, completed, value, status, note, created_at, updated_at, habits!inner(id)'"
     ),
-    'log-sync.ts must select status column from habit_logs'
+    'log-sync.ts must select status and note columns from habit_logs'
   );
   const habitDataSource = readFileSync(
     new URL('../src/lib/server/habit-data.ts', import.meta.url),
@@ -281,7 +281,7 @@ test('actions.ts validates UUIDs, numeric bounds, cross-row ownership, and suppr
   );
   assert.ok(
     habitDataSource.includes('fetchActiveHabitLogs('),
-    'habit-data.ts must load habit_logs via fetchActiveHabitLogs (which selects status column)'
+    'habit-data.ts must load habit_logs via fetchActiveHabitLogs (which selects status and note columns)'
   );
 
   const reorder = extractExportedFunction(actionsSource, 'reorderHabitsAction');

@@ -81,6 +81,7 @@ const PRIMARY_CSV_MAPPING_FIELDS: readonly CsvMappingFieldConfig[] = [
 ];
 
 const OPTIONAL_CSV_MAPPING_FIELDS: readonly CsvMappingFieldConfig[] = [
+  { field: 'note', label: 'Check-in note', emptyLabel: 'Not mapped' },
   { field: 'category', label: 'Category', emptyLabel: 'Not mapped' },
   { field: 'frequency', label: 'Frequency', emptyLabel: 'Not mapped' },
   { field: 'weeklyTarget', label: 'Weekly target (1–7)', emptyLabel: 'Not mapped' },

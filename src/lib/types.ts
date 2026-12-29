@@ -47,6 +47,7 @@ export interface HabitLog {
   completed: boolean;
   value: number;
   status?: HabitLogStatus;
+  note?: string | null;
   created_at: string;
   updated_at: string;
 }

@@ -246,6 +246,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
   const {
     toggleHabit,
     saveHabitLogsBatch,
+    saveHabitLogNote,
     addHabit,
     updateHabit,
     archiveHabit,
@@ -1027,6 +1028,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
                     reorderAnnouncement={reorderAnnouncement}
                     onFocusIndex={setFocusedIndex}
                     onToggleHabit={handleToggleHabitWithUndo}
+                    onSaveHabitLogNote={saveHabitLogNote}
                     onInspectHabit={handleInspectHabit}
                     onEditHabit={handleEditHabit}
                     onArchiveHabit={handleArchiveHabitWithUndo}

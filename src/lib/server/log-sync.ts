@@ -8,6 +8,7 @@ export interface DbLogRecord {
   completed: boolean;
   value: number;
   status?: HabitLogStatus | null;
+  note?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -137,7 +138,7 @@ export async function fetchActiveHabitLogs(params: {
   const parsedSinceMs = parseIsoTimestamp(logsSince);
   const logsMode: LogsSyncMode = parsedSinceMs !== null ? 'delta' : 'full';
   const selectColumns =
-    'id, habit_id, date, completed, value, status, created_at, updated_at, habits!inner(id)';
+    'id, habit_id, date, completed, value, status, note, created_at, updated_at, habits!inner(id)';
 
   let result: { data: DbLogRecord[] | null; error: { code: string; message: string } | null };
 

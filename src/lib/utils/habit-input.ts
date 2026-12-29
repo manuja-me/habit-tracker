@@ -1,5 +1,14 @@
 import type { Habit, HabitLog } from '../types';
 
+export const MAX_HABIT_LOG_NOTE_LENGTH = 2000;
+
+export function normalizeHabitLogNote(note: string | null | undefined): string | null {
+  if (typeof note !== 'string') return null;
+  const trimmed = note.trim();
+  if (!trimmed) return null;
+  return trimmed.slice(0, MAX_HABIT_LOG_NOTE_LENGTH);
+}
+
 export function isHabitSkipped(log?: Pick<HabitLog, 'status'>): boolean {
   return log?.status === 'skipped';
 }

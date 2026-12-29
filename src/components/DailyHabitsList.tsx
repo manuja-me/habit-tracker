@@ -143,6 +143,7 @@ interface DailyHabitsListProps {
     value?: number,
     status?: HabitLogStatus
   ) => void;
+  onSaveHabitLogNote?: (habitId: string, date: string, note: string | null) => void;
   onInspectHabit?: (habit: Habit) => void;
   onEditHabit: (habit: Habit) => void;
   onArchiveHabit: (habitId: string) => void;
@@ -212,6 +213,7 @@ export function DailyHabitsList({
   reorderAnnouncement = null,
   onFocusIndex,
   onToggleHabit,
+  onSaveHabitLogNote,
   onInspectHabit,
   onEditHabit,
   onArchiveHabit,
@@ -796,6 +798,7 @@ export function DailyHabitsList({
             onMoveHabit={handleMoveHabit}
             onBeforeOpenReorderMenu={handleBeforeOpenReorderMenu}
             onToggle={onToggleHabit}
+            onSaveNote={onSaveHabitLogNote}
             onInspect={onInspectHabit}
             onEdit={onEditHabit}
             onArchive={onArchiveHabit}
