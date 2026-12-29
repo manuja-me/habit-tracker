@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { registerHooks } from 'node:module';
-import { addDays, format, subDays } from 'date-fns';
+import { addDays, differenceInCalendarDays, format, parseISO, subDays } from 'date-fns';
 
 // Resolve extensionless relative TypeScript imports and Next stubs when running directly under Node's test runner
 registerHooks({
@@ -47,7 +47,12 @@ const {
   isWeeklyHabitSatisfiedForWeek,
 } = await import('../src/lib/utils/streaks.ts');
 const { calculateWeaningStatus } = await import('../src/lib/utils/tapering.ts');
-const { calculateGamificationProfile } = await import('../src/lib/utils/gamification.ts');
+const {
+  calculateGamificationProfile,
+  calculateLevelFromXp,
+  calculateDisciplineRating,
+  calculateAchievements,
+} = await import('../src/lib/utils/gamification.ts');
 const { getHabitsStorageKey, getLogsStorageKey, getDayNotesStorageKey, pruneExpiredDayNotes } =
   await import('../src/lib/utils/storage.ts');
 
@@ -1190,5 +1195,495 @@ test('HabitTrackerClient routes Today progress, reminder check, and pending filt
   assert.match(
     clientSource,
     /filterCategory === 'pending'[\s\S]*?evaluateHabitDayState\(h, selectedDate, logs\) === 'pending'/
+  );
+});
+
+function referenceCalculateGamificationProfile(habits, logs, referenceDateStr, precomputedStats) {
+  const activeHabits = habits.filter((h) => !h.archived);
+  const statsList = habits.map((h) => ({
+    habit: h,
+    stats: precomputedStats?.[h.id] || calculateHabitStats(h, logs),
+  }));
+  const activeStatsList = statsList.filter((s) => !s.habit.archived);
+  const bestStreak = Math.max(
+    0,
+    ...statsList.map((s) => normalizeStreakToDays(s.habit, s.stats.longestStreak))
+  );
+  const activeStreak = Math.max(
+    0,
+    ...activeStatsList.map((s) => normalizeStreakToDays(s.habit, s.stats.currentStreak))
+  );
+  const totalCompletions = Object.values(logs).filter((l) => l.completed).length;
+  const avg30DayRate =
+    activeStatsList.length > 0
+      ? Math.round(
+          activeStatsList.reduce((acc, s) => acc + s.stats.completionRate30Days, 0) /
+            activeStatsList.length
+        )
+      : 0;
+  const dontStats = statsList.filter((s) => s.habit.nature === 'dont');
+  const bestCleanStreak = Math.max(
+    0,
+    ...dontStats.map((s) => normalizeStreakToDays(s.habit, s.stats.longestStreak))
+  );
+  const categoriesSet = new Set();
+  activeHabits.forEach((h) => categoriesSet.add(h.category));
+  const distinctCategories = categoriesSet.size;
+
+  const todayStr = getTodayDateString();
+  const sweepEndStr = referenceDateStr > todayStr ? referenceDateStr : todayStr;
+  const createdMap = new Map();
+
+  let earliestDateStr = todayStr;
+  habits.forEach((h) => {
+    const d = getHabitCreatedDateString(h, todayStr);
+    createdMap.set(h.id, d);
+    if (d < earliestDateStr) earliestDateStr = d;
+  });
+  Object.values(logs).forEach((l) => {
+    if (l.date && l.date < earliestDateStr) earliestDateStr = l.date;
+  });
+
+  let daysToSweep = 0;
+  try {
+    daysToSweep = Math.min(
+      730,
+      Math.max(0, differenceInCalendarDays(parseISO(sweepEndStr), parseISO(earliestDateStr)))
+    );
+  } catch {
+    daysToSweep = 30;
+  }
+
+  let accumulatedXp = 0;
+  let runningDailyStreak = 0;
+  let comebackCount = 0;
+  let missedCount = 0;
+  let wasPreviousDayMissed = false;
+  const sweepEndDate = parseISO(sweepEndStr);
+
+  for (let i = daysToSweep; i >= 0; i--) {
+    const currentDay = subDays(sweepEndDate, i);
+    const dStr = format(currentDay, 'yyyy-MM-dd');
+    const dayOfWeek = currentDay.getDay();
+    const isToday = dStr === todayStr;
+
+    const dueToday = [];
+    for (const h of habits) {
+      const state = evaluateHabitDayState(h, dStr, logs, todayStr, createdMap.get(h.id), dayOfWeek);
+      if (state === 'completed' || state === 'pending') {
+        dueToday.push({ habit: h, state });
+      }
+    }
+    if (dueToday.length === 0) continue;
+
+    let dayCompletedCount = 0;
+    let dayXp = 0;
+    const dayMultiplier = Math.min(2.0, 1.0 + Math.floor(runningDailyStreak / 7) * 0.1);
+
+    dueToday.forEach(({ habit: h, state }) => {
+      if (state === 'completed') {
+        dayCompletedCount++;
+        if (h.nature === 'dont') {
+          dayXp += 20 * dayMultiplier;
+        } else if (h.type === 'number') {
+          dayXp += 25 * dayMultiplier;
+        } else {
+          dayXp += 15 * dayMultiplier;
+        }
+      } else if (h.type === 'number' && h.nature !== 'dont') {
+        const log = logs[`${h.id}_${dStr}`];
+        if (log && log.value > 0 && h.target_value > 0) {
+          const ratio = Math.min(0.99, Math.max(0, log.value / h.target_value));
+          dayXp += Math.round(25 * ratio * dayMultiplier);
+        }
+      }
+    });
+
+    if (dayCompletedCount === dueToday.length && dueToday.length > 0) {
+      dayXp += 50 * dayMultiplier;
+    }
+
+    accumulatedXp += Math.round(dayXp);
+
+    if (dayCompletedCount > 0) {
+      if (wasPreviousDayMissed) {
+        comebackCount++;
+        wasPreviousDayMissed = false;
+      }
+      runningDailyStreak++;
+    } else if (!isToday) {
+      missedCount++;
+      wasPreviousDayMissed = true;
+      runningDailyStreak = 0;
+    }
+  }
+
+  const effectiveActiveStreak = Math.max(activeStreak, runningDailyStreak);
+  const levelInfo = calculateLevelFromXp(accumulatedXp);
+  const discipline = calculateDisciplineRating({
+    avg30DayRate,
+    activeStreak: effectiveActiveStreak,
+    comebackCount,
+    missedCount,
+    distinctCategories,
+    totalHabits: activeHabits.length,
+  });
+  const achievements = calculateAchievements({
+    bestStreak,
+    totalCompletions,
+    bestCleanStreak,
+    distinctCategories,
+    comebackCount,
+  });
+
+  return {
+    totalXp: accumulatedXp,
+    level: levelInfo.level,
+    currentLevelXp: levelInfo.currentLevelXp,
+    nextLevelXp: levelInfo.nextLevelXp,
+    progressPercent: levelInfo.progressPercent,
+    tier: levelInfo.tier,
+    discipline,
+    achievements,
+    stats: {
+      totalCompletions,
+      bestStreak,
+      activeStreak: effectiveActiveStreak,
+      avg30DayRate,
+    },
+  };
+}
+
+test('Gamification differential equivalence: optimized sweep matches reference across all frequencies, habit types, skips, leap years, and future dates', () => {
+  const now = new Date();
+  const todayStr = format(now, 'yyyy-MM-dd');
+  // Start 800 days ago so the sweep exercises the 730-day cap, month/year boundaries, and DST transitions
+  const createdOld = format(subDays(now, 800), 'yyyy-MM-dd');
+  const createdMid = format(subDays(now, 120), 'yyyy-MM-dd');
+
+  const habits = [
+    makeHabit({
+      id: 'h-daily',
+      category: 'health',
+      frequency: 'daily',
+      created_at: createdOld,
+    }),
+    makeHabit({
+      id: 'h-weekdays',
+      category: 'productivity',
+      frequency: 'weekdays',
+      created_at: createdOld,
+    }),
+    makeHabit({
+      id: 'h-weekends',
+      category: 'lifestyle',
+      frequency: 'weekends',
+      created_at: createdMid,
+    }),
+    makeHabit({
+      id: 'h-weekly',
+      category: 'fitness',
+      frequency: 'weekly',
+      weekly_target: 3,
+      created_at: createdMid,
+    }),
+    makeHabit({
+      id: 'h-custom',
+      category: 'learning',
+      frequency: 'custom',
+      custom_days: [1, 3, 5],
+      created_at: createdOld,
+    }),
+    makeHabit({
+      id: 'h-custom-empty',
+      category: 'mindfulness',
+      frequency: 'custom',
+      custom_days: [],
+      created_at: createdMid,
+    }),
+    makeHabit({
+      id: 'h-archived',
+      category: 'finance',
+      frequency: 'daily',
+      archived: true,
+      created_at: createdOld,
+    }),
+    makeHabit({
+      id: 'h-dont-bool',
+      category: 'health',
+      nature: 'dont',
+      type: 'boolean',
+      frequency: 'daily',
+      created_at: createdOld,
+    }),
+    makeHabit({
+      id: 'h-dont-num',
+      category: 'health',
+      nature: 'dont',
+      type: 'number',
+      target_value: 2,
+      frequency: 'daily',
+      created_at: createdMid,
+    }),
+    makeHabit({
+      id: 'h-do-num',
+      category: 'fitness',
+      nature: 'do',
+      type: 'number',
+      target_value: 10,
+      frequency: 'daily',
+      created_at: createdOld,
+    }),
+  ];
+
+  const logs = {};
+  for (let d = 790; d >= 0; d--) {
+    const dStr = format(subDays(now, d), 'yyyy-MM-dd');
+    // Daily completed most days, missed some days to trigger comebacks & streak resets
+    if (d % 9 !== 0) {
+      logs[`h-daily_${dStr}`] = makeCompletedLog('h-daily', dStr);
+    }
+    // Weekdays: alternating completed and skipped
+    if (d % 4 === 0) {
+      logs[`h-weekdays_${dStr}`] = makeCompletedLog('h-weekdays', dStr);
+    } else if (d % 4 === 1) {
+      logs[`h-weekdays_${dStr}`] = {
+        id: `skip-wd-${dStr}`,
+        habit_id: 'h-weekdays',
+        date: dStr,
+        completed: false,
+        status: 'skipped',
+        value: 0,
+        created_at: dStr,
+        updated_at: dStr,
+      };
+    }
+    // Weekends & weekly & custom
+    if (d % 2 === 0) {
+      logs[`h-weekends_${dStr}`] = makeCompletedLog('h-weekends', dStr);
+      logs[`h-weekly_${dStr}`] = makeCompletedLog('h-weekly', dStr);
+      logs[`h-custom_${dStr}`] = makeCompletedLog('h-custom', dStr);
+      logs[`h-custom-empty_${dStr}`] = makeCompletedLog('h-custom-empty', dStr);
+    }
+    // Archived habit logs still contribute to totalCompletions
+    if (d % 5 === 0) {
+      logs[`h-archived_${dStr}`] = makeCompletedLog('h-archived', dStr);
+    }
+    // Dont boolean: occasional slip, explicit completed, and skipped
+    if (d % 13 === 0) {
+      logs[`h-dont-bool_${dStr}`] = {
+        id: `slip-db-${dStr}`,
+        habit_id: 'h-dont-bool',
+        date: dStr,
+        completed: false,
+        value: 1,
+        created_at: dStr,
+        updated_at: dStr,
+      };
+    } else if (d % 17 === 0) {
+      logs[`h-dont-bool_${dStr}`] = {
+        id: `skip-db-${dStr}`,
+        habit_id: 'h-dont-bool',
+        date: dStr,
+        completed: false,
+        status: 'skipped',
+        value: 0,
+        created_at: dStr,
+        updated_at: dStr,
+      };
+    }
+    // Dont number: under target, over target, explicit completed: false, and skipped
+    if (d % 11 === 0) {
+      logs[`h-dont-num_${dStr}`] = {
+        id: `over-dn-${dStr}`,
+        habit_id: 'h-dont-num',
+        date: dStr,
+        completed: false,
+        value: 5,
+        created_at: dStr,
+        updated_at: dStr,
+      };
+    } else if (d % 11 === 1) {
+      logs[`h-dont-num_${dStr}`] = {
+        id: `under-dn-${dStr}`,
+        habit_id: 'h-dont-num',
+        date: dStr,
+        completed: true,
+        value: 2,
+        created_at: dStr,
+        updated_at: dStr,
+      };
+    } else if (d % 11 === 2) {
+      logs[`h-dont-num_${dStr}`] = {
+        id: `under-fail-dn-${dStr}`,
+        habit_id: 'h-dont-num',
+        date: dStr,
+        completed: false,
+        value: 1,
+        created_at: dStr,
+        updated_at: dStr,
+      };
+    } else if (d % 11 === 3) {
+      logs[`h-dont-num_${dStr}`] = {
+        id: `skip-dn-${dStr}`,
+        habit_id: 'h-dont-num',
+        date: dStr,
+        completed: false,
+        status: 'skipped',
+        value: 0,
+        created_at: dStr,
+        updated_at: dStr,
+      };
+    }
+    // Do number: full completion, partial progress (various ratios), zero value, and skipped
+    if (d % 5 === 0) {
+      logs[`h-do-num_${dStr}`] = {
+        id: `full-num-${dStr}`,
+        habit_id: 'h-do-num',
+        date: dStr,
+        completed: true,
+        value: 10,
+        created_at: dStr,
+        updated_at: dStr,
+      };
+    } else if (d % 5 === 1 || d % 5 === 2) {
+      logs[`h-do-num_${dStr}`] = {
+        id: `part-num-${dStr}`,
+        habit_id: 'h-do-num',
+        date: dStr,
+        completed: false,
+        value: (d % 9) + 1,
+        created_at: dStr,
+        updated_at: dStr,
+      };
+    } else if (d % 5 === 3) {
+      logs[`h-do-num_${dStr}`] = {
+        id: `skip-num-${dStr}`,
+        habit_id: 'h-do-num',
+        date: dStr,
+        completed: false,
+        status: 'skipped',
+        value: 0,
+        created_at: dStr,
+        updated_at: dStr,
+      };
+    }
+  }
+
+  const statsMap = Object.fromEntries(habits.map((h) => [h.id, calculateHabitStats(h, logs, now)]));
+
+  // 1. Standard today reference date
+  const actualToday = calculateGamificationProfile(habits, logs, todayStr, statsMap);
+  const expectedToday = referenceCalculateGamificationProfile(habits, logs, todayStr, statsMap);
+  assert.deepEqual(actualToday, expectedToday);
+
+  // 2. Future reference date (including a leap-year window if todayStr is before 2028-03-05)
+  const futureStr = format(addDays(now, 5), 'yyyy-MM-dd');
+  logs[`h-do-num_${futureStr}`] = {
+    id: `future-num-${futureStr}`,
+    habit_id: 'h-do-num',
+    date: futureStr,
+    completed: false,
+    value: 5,
+    created_at: futureStr,
+    updated_at: futureStr,
+  };
+  const actualFuture = calculateGamificationProfile(habits, logs, futureStr, statsMap);
+  const expectedFuture = referenceCalculateGamificationProfile(habits, logs, futureStr, statsMap);
+  assert.deepEqual(actualFuture, expectedFuture);
+
+  // 3. Explicit leap-year boundary (2028-02-28 -> 2028-02-29 -> 2028-03-01) via future referenceDateStr
+  const leapRef = '2028-03-05';
+  const leapHabit = makeHabit({
+    id: 'h-leap',
+    frequency: 'custom',
+    custom_days: [2, 3], // Tue (2028-02-29) and Wed (2028-03-01)
+    created_at: '2028-02-25',
+  });
+  const leapLogs = {
+    'h-leap_2028-02-29': makeCompletedLog('h-leap', '2028-02-29'),
+    'h-leap_2028-03-01': makeCompletedLog('h-leap', '2028-03-01'),
+  };
+  const leapStats = { 'h-leap': calculateHabitStats(leapHabit, leapLogs, now) };
+  assert.deepEqual(
+    calculateGamificationProfile([leapHabit], leapLogs, leapRef, leapStats),
+    referenceCalculateGamificationProfile([leapHabit], leapLogs, leapRef, leapStats)
+  );
+});
+
+test('Gamification regression guard: 40-habit 730-day sweep runs without per-day date-fns formatting or duplicate Object.values(logs) scans', () => {
+  const gamificationSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/lib/utils/gamification.ts'),
+    'utf8'
+  );
+  assert.equal(
+    gamificationSource.includes('Object.values(logs)'),
+    false,
+    'calculateGamificationProfile must not allocate Object.values(logs) arrays'
+  );
+  assert.equal(
+    /\bformat\s*\(/.test(gamificationSource),
+    false,
+    'calculateGamificationProfile must not call date-fns format() per day'
+  );
+  assert.equal(
+    gamificationSource.includes('habits.filter((h) =>\n      isHabitDueOnDate'),
+    false,
+    'calculateGamificationProfile must not allocate per-day dueToday arrays via habits.filter'
+  );
+
+  const now = new Date();
+  const todayStr = format(now, 'yyyy-MM-dd');
+  const createdAt = format(subDays(now, 730), 'yyyy-MM-dd');
+  const frequencies = ['daily', 'weekdays', 'weekends', 'custom', 'weekly'];
+  const habits = Array.from({ length: 40 }, (_, i) =>
+    makeHabit({
+      id: `perf-h-${i + 1}`,
+      title: `Perf Habit ${i + 1}`,
+      type: i % 3 === 1 ? 'number' : 'boolean',
+      nature: i % 5 === 4 ? 'dont' : 'do',
+      target_value: i % 3 === 1 ? 10 : 1,
+      frequency: frequencies[i % frequencies.length],
+      custom_days: frequencies[i % frequencies.length] === 'custom' ? [1, 3, 5] : undefined,
+      created_at: createdAt,
+      order: i,
+    })
+  );
+
+  const logs = {};
+  for (let d = 730; d >= 0; d--) {
+    const dStr = format(subDays(now, d), 'yyyy-MM-dd');
+    for (let h = 0; h < habits.length; h++) {
+      if ((d + h) % 2 === 0) {
+        const habit = habits[h];
+        logs[`${habit.id}_${dStr}`] = {
+          id: `${habit.id}_${dStr}`,
+          habit_id: habit.id,
+          date: dStr,
+          completed: true,
+          value: habit.target_value,
+          created_at: dStr,
+          updated_at: dStr,
+        };
+      }
+    }
+  }
+  const statsMap = Object.fromEntries(habits.map((h) => [h.id, calculateHabitStats(h, logs, now)]));
+
+  // Warmup
+  calculateGamificationProfile(habits, logs, todayStr, statsMap);
+
+  const samples = [];
+  for (let i = 0; i < 7; i++) {
+    const t0 = performance.now();
+    const profile = calculateGamificationProfile(habits, logs, todayStr, statsMap);
+    samples.push(performance.now() - t0);
+    assert.ok(profile.totalXp > 0);
+  }
+  samples.sort((a, b) => a - b);
+  const medianMs = samples[Math.floor(samples.length / 2)];
+  assert.ok(
+    medianMs < 50,
+    `Expected 40-habit 730-day median under 50ms in test runner, got ${medianMs.toFixed(2)}ms`
   );
 });
