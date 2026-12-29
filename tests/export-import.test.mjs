@@ -57,7 +57,6 @@ const {
   previewJsonImport,
   previewCsvImport,
   planTwoPassHabitImport,
-  resolveLogDuplicates,
 } = await import('../src/lib/utils/export-import.ts');
 
 const { calculateHabitStats } = await import('../src/lib/utils/streaks.ts');
@@ -446,17 +445,6 @@ test('previewCsvImport creates missing habits, matches existing habits, flags ma
   // CSV import must not overwrite existing matched habit metadata
   assert.equal(res.preview.habitsToImport.length, 1);
   assert.equal(res.preview.habitsToImport[0].title, 'Read Books');
-
-  // Duplicate resolution: skip vs overwrite
-  const existingKeys = new Set(Object.keys(existingLogs));
-  const skipped = resolveLogDuplicates(res.preview.logsToImport, existingKeys, 'skip');
-  assert.equal(skipped.skippedCount, 1);
-  assert.equal(skipped.logsToWrite.length, 3);
-
-  const overwritten = resolveLogDuplicates(res.preview.logsToImport, existingKeys, 'overwrite');
-  assert.equal(overwritten.skippedCount, 0);
-  assert.equal(overwritten.overwrittenCount, 1);
-  assert.equal(overwritten.logsToWrite.length, 4);
 });
 
 test('planTwoPassHabitImport clears replacement_habit_id in Pass 1 and links only valid owned targets in Pass 2', () => {
@@ -561,13 +549,13 @@ test('actions.ts preserves bounded dashboard sync window and enforces RLS/auth i
   );
   assert.ok(
     bulkImport.includes('validateWeeklyTarget: true'),
-    'bulkImportDataAction must validate weekly_target'
+    'bulkImportDataAction must validate weekly_target via validateHabitFields'
   );
   assert.ok(
     actionsSource.includes(
       "weekly_target: h.frequency === 'weekly' ? (h.weekly_target as number) : null"
     ),
-    'buildImportHabitUpdatePayload must persist weekly_target'
+    'buildImportHabitUpdatePayload must persist weekly_target for weekly habits and null otherwise'
   );
   assert.ok(
     /if \(duplicateMode === 'overwrite'\) \{\s*for \(const h of passOneHabits\)/.test(bulkImport),
@@ -581,6 +569,27 @@ test('actions.ts preserves bounded dashboard sync window and enforces RLS/auth i
     bulkImport.includes('classifyImportOutcome('),
     'bulkImportDataAction must classify outcome honestly based on batchErrors'
   );
+});
+
+test('parseLogStatus distinguishes skipped tokens (skipped, skip, Loop 3) while parseCompletedFlag stays boolean', () => {
+  assert.equal(parseLogStatus('skipped'), 'skipped');
+  assert.equal(parseLogStatus('SKIP'), 'skipped');
+  assert.equal(parseLogStatus('3'), 'skipped'); // Loop Habit Tracker SKIP
+  assert.equal(parseLogStatus(3), 'skipped');
+  assert.equal(parseLogStatus('completed'), 'completed');
+  assert.equal(parseLogStatus('2'), 'completed'); // Loop YES_MANUAL
+  assert.equal(parseLogStatus('true'), 'completed');
+  assert.equal(parseLogStatus('missed'), 'incomplete');
+  assert.equal(parseLogStatus('incomplete'), 'incomplete');
+  assert.equal(parseLogStatus('false'), 'incomplete');
+  assert.equal(parseLogStatus('not-a-status'), null);
+  assert.equal(parseLogStatus(''), null);
+
+  // parseCompletedFlag remains boolean | null for callers like archivedFlag
+  assert.equal(parseCompletedFlag('skipped'), false);
+  assert.equal(parseCompletedFlag('skip'), false);
+  assert.equal(parseCompletedFlag('3'), false);
+  assert.equal(parseCompletedFlag('true'), true);
 });
 
 test('weekly habits and skipped logs round-trip losslessly through JSON and preserve streaks', () => {
@@ -728,7 +737,7 @@ test('validateHabitRecord validates weekly_target bounds and accepts legacy back
     assert.equal(validWeekly.habit.weekly_target, 4);
   }
 
-  for (const badTarget of [undefined, 0, 8, 2.5, 'abc']) {
+  for (const badTarget of [undefined, 0, 8, 2.5, 'abc', true]) {
     const invalid = validateHabitRecord({
       id: HABIT_DO_ID,
       title: 'Swim',
@@ -786,14 +795,6 @@ test('validateHabitRecord validates weekly_target bounds and accepts legacy back
 test('CSV export and import round-trip weekly_target and skipped status, including Loop Habit Tracker 3', () => {
   assert.ok(CSV_EXPORT_HEADERS.includes('weekly_target'));
   assert.ok(CSV_EXPORT_HEADERS.includes('status'));
-
-  assert.equal(parseLogStatus('skipped'), 'skipped');
-  assert.equal(parseLogStatus('skip'), 'skipped');
-  assert.equal(parseLogStatus('3'), 'skipped');
-  assert.equal(parseLogStatus(3), 'skipped');
-  assert.equal(parseLogStatus('2'), 'completed');
-  assert.equal(parseLogStatus('missed'), 'incomplete');
-  assert.equal(parseLogStatus('unknown-token'), null);
 
   const today = new Date();
   const d0 = formatDate(today);
@@ -882,9 +883,13 @@ test('CSV export and import round-trip weekly_target and skipped status, includi
 
   const csv = buildCsvExport(habits, logs);
   const parsed = parseCsv(csv);
+  assert.ok(parsed.headers.includes('weekly_target'));
+  assert.ok(parsed.headers.includes('status'));
+
   const mapping = detectCsvColumnMapping(parsed.headers);
   assert.equal(mapping.weeklyTarget, 'weekly_target');
   assert.equal(mapping.status, 'status');
+  assert.equal(mapping.completed, 'completed');
 
   const res = previewCsvImport(parsed, mapping, [], {});
   assert.equal(res.ok, true);
@@ -930,6 +935,43 @@ test('CSV export and import round-trip weekly_target and skipped status, includi
   assert.equal(calculateHabitStats(loopRes.preview.newHabits[0], loopLogsMap).currentStreak, 2);
 });
 
+test('previewCsvImport preserves Loop 3, skip, and skipped tokens without a status column and defaults missing weekly_target to 1', () => {
+  const csvText = [
+    'Habit,Date,Checkmarks,NumRepetitions,Frequency,Nature',
+    'Yoga,2026-06-01,2,1,weekly,do', // Loop YES_MANUAL + weekly without weekly_target -> defaults to 1
+    'Yoga,2026-06-02,3,5,weekly,do', // Loop SKIP -> status: skipped, completed: false, value: 0
+    'Yoga,2026-06-03,skip,1,weekly,do',
+    'Yoga,2026-06-04,skipped,1,weekly,do',
+    'No Sugar,2026-06-01,2,1,weekly,dont', // invalid: weekly quit habit rejected
+  ].join('\n');
+
+  const parsed = parseCsv(csvText);
+  const mapping = detectCsvColumnMapping(parsed.headers);
+  assert.equal(mapping.status, null);
+  assert.equal(mapping.completed, 'Checkmarks');
+
+  const res = previewCsvImport(parsed, mapping, [], {});
+  assert.equal(res.ok, true);
+  assert.equal(res.preview.newHabits.length, 1);
+  assert.equal(res.preview.newHabits[0].title, 'Yoga');
+  assert.equal(res.preview.newHabits[0].frequency, 'weekly');
+  assert.equal(res.preview.newHabits[0].weekly_target, 1);
+  assert.equal(res.preview.invalidRows.length, 1);
+
+  const byDate = new Map(res.preview.logsToImport.map((l) => [l.date, l]));
+  assert.equal(byDate.get('2026-06-01')?.status, 'completed');
+  assert.equal(byDate.get('2026-06-01')?.completed, true);
+  assert.equal(byDate.get('2026-06-01')?.value, 1);
+
+  for (const skippedDate of ['2026-06-02', '2026-06-03', '2026-06-04']) {
+    const log = byDate.get(skippedDate);
+    assert.ok(log, `Expected log for ${skippedDate}`);
+    assert.equal(log.status, 'skipped');
+    assert.equal(log.completed, false);
+    assert.equal(log.value, 0);
+  }
+});
+
 test('classifyImportOutcome and ImportDataModal report honest batch error states and protect matched habits on skip', () => {
   assert.deepEqual(
     classifyImportOutcome(
@@ -966,8 +1008,8 @@ test('classifyImportOutcome and ImportDataModal report honest batch error states
   assert.ok(importModalSource.includes("outcome.status === 'partial'"));
   assert.ok(importModalSource.includes('Import completed with errors'));
   assert.ok(importModalSource.includes('Import failed'));
-  assert.ok(importModalSource.includes("['weeklyTarget', 'Weekly target']"));
-  assert.ok(importModalSource.includes("['status', 'Log status']"));
+  assert.ok(importModalSource.includes("field: 'weeklyTarget'"));
+  assert.ok(importModalSource.includes("field: 'status'"));
 });
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

@@ -524,6 +524,8 @@ export function detectCsvColumnMapping(headers: string[]): CsvColumnMapping {
       'weekly_quota',
       'weekly_goal',
       'times_per_week',
+      'days_per_week',
+      'weekly_frequency',
     ]),
     targetValue: findMatchingHeader(headers, ['target_value', 'target', 'goal_value']),
     targetUnit: findMatchingHeader(headers, ['target_unit', 'unit', 'units']),
@@ -715,10 +717,10 @@ export function validateHabitRecord(
   const hasWeeklyTarget =
     obj.weekly_target !== undefined && obj.weekly_target !== null && obj.weekly_target !== '';
   if (frequency === 'weekly') {
-    const parsedWeeklyTarget =
-      hasWeeklyTarget && typeof obj.weekly_target !== 'boolean'
-        ? Number(obj.weekly_target)
-        : Number.NaN;
+    const isValidRawType =
+      typeof obj.weekly_target === 'number' ||
+      (typeof obj.weekly_target === 'string' && obj.weekly_target.trim() !== '');
+    const parsedWeeklyTarget = isValidRawType ? Number(obj.weekly_target) : Number.NaN;
     if (!Number.isInteger(parsedWeeklyTarget) || parsedWeeklyTarget < 1 || parsedWeeklyTarget > 7) {
       return {
         valid: false,
@@ -727,8 +729,9 @@ export function validateHabitRecord(
     }
     weekly_target = parsedWeeklyTarget;
   } else if (hasWeeklyTarget) {
-    const parsedWeeklyTarget =
-      typeof obj.weekly_target !== 'boolean' ? Number(obj.weekly_target) : Number.NaN;
+    const isValidRawType =
+      typeof obj.weekly_target === 'number' || typeof obj.weekly_target === 'string';
+    const parsedWeeklyTarget = isValidRawType ? Number(obj.weekly_target) : Number.NaN;
     if (!Number.isInteger(parsedWeeklyTarget) || parsedWeeklyTarget < 1 || parsedWeeklyTarget > 7) {
       return {
         valid: false,
@@ -1209,13 +1212,19 @@ export function previewCsvImport(
         const nature: HabitNature = rawNature === 'dont' ? 'dont' : 'do';
 
         const rawFrequency = getCell(row, mapping.frequency).toLowerCase();
-        const parsedFrequency: HabitFrequency = VALID_HABIT_FREQUENCIES.has(
+        const frequency: HabitFrequency = VALID_HABIT_FREQUENCIES.has(
           rawFrequency as HabitFrequency
         )
           ? (rawFrequency as HabitFrequency)
           : 'daily';
-        const frequency: HabitFrequency =
-          parsedFrequency === 'weekly' && nature === 'dont' ? 'daily' : parsedFrequency;
+
+        if (frequency === 'weekly' && nature === 'dont') {
+          invalidRows.push({
+            row: rowNum,
+            message: `Weekly frequency is only supported for build habits ("${cleanTitle}").`,
+          });
+          continue;
+        }
 
         let weekly_target: number | undefined;
         if (frequency === 'weekly') {
@@ -1407,36 +1416,4 @@ export function planTwoPassHabitImport(
   }
 
   return { passOneHabits, passTwoLinks };
-}
-
-/**
- * Applies Skip or Overwrite duplicate resolution for habit logs.
- */
-export function resolveLogDuplicates(
-  incomingLogs: HabitLog[],
-  existingLogKeys: Set<string>,
-  mode: ImportDuplicateMode
-): {
-  logsToWrite: HabitLog[];
-  skippedCount: number;
-  overwrittenCount: number;
-} {
-  const logsToWrite: HabitLog[] = [];
-  let skippedCount = 0;
-  let overwrittenCount = 0;
-
-  for (const log of incomingLogs) {
-    const key = `${log.habit_id}_${log.date}`;
-    const isDuplicate = existingLogKeys.has(key);
-    if (isDuplicate && mode === 'skip') {
-      skippedCount++;
-      continue;
-    }
-    if (isDuplicate && mode === 'overwrite') {
-      overwrittenCount++;
-    }
-    logsToWrite.push(log);
-  }
-
-  return { logsToWrite, skippedCount, overwrittenCount };
 }

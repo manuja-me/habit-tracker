@@ -9,7 +9,7 @@ function runThemeInit({ storage = {}, prefersDark = false } = {}) {
   const attrs = new Map();
   const sandbox = {
     localStorage: {
-      getItem: (key) => (Object.prototype.hasOwnProperty.call(storage, key) ? storage[key] : null),
+      getItem: (key) => (Object.hasOwn(storage, key) ? storage[key] : null),
     },
     window: {
       matchMedia: (query) => ({
