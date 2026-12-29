@@ -1,10 +1,11 @@
 import type { Habit, HabitLog } from '../types';
 import type { ActiveTab } from '../../components/ViewTabs';
-import { getTodayDateString } from './date';
+import { formatDisplayDate, getTodayDateString } from './date';
 import { getHabitStep, getSteppedLog, getToggledLog } from './habit-input';
 
 export const SINGLE_KEY_SHORTCUTS_STORAGE_KEY = 'zenith_single_key_shortcuts_v1';
 export const HABIT_LIST_CONTAINER_SELECTOR = '[data-habit-list-container="true"]';
+export const NUMERIC_STEP_ANNOUNCE_DEBOUNCE_MS = 250;
 
 const EDITABLE_TARGET_SELECTOR =
   'input, textarea, select, [role="combobox"], [role="listbox"], [role="menu"], [role="menuitem"], [contenteditable]:not([contenteditable="false"])';
@@ -78,7 +79,10 @@ export interface HandleAppShortcutOptions {
   onOpenSettingsModal: () => void;
   onOpenShortcutsModal: () => void;
   setActiveTab: (tab: ActiveTab) => void;
+  isDesktopViewport?: boolean;
+  onFocusPlannerSidebar?: () => void;
   onUndo?: () => boolean | void;
+  onAnnounce?: (message: string, options?: { debounceMs?: number }) => void;
   hasAriaModal?: () => boolean;
 }
 
@@ -98,9 +102,28 @@ function navigateHabitByDelta(options: HandleAppShortcutOptions, delta: 1 | -1):
   options.onNavigateHabit(nextIndex);
 }
 
+function formatHabitToggleAnnouncement(habit: Habit, completed: boolean, value: number): string {
+  if (habit.nature === 'dont') {
+    return completed ? `${habit.title} marked clean.` : `${habit.title} marked slipped.`;
+  }
+  if (habit.type === 'number') {
+    const unit = habit.target_unit ? ` ${habit.target_unit}` : '';
+    return completed
+      ? `${habit.title} marked completed, ${value} of ${habit.target_value}${unit}.`
+      : `${habit.title} marked incomplete, ${value} of ${habit.target_value}${unit}.`;
+  }
+  return completed ? `${habit.title} marked completed.` : `${habit.title} marked incomplete.`;
+}
+
+function formatHabitStepAnnouncement(habit: Habit, completed: boolean, value: number): string {
+  const unit = habit.target_unit ? ` ${habit.target_unit}` : '';
+  return `${habit.title}: ${value} of ${habit.target_value}${unit}${completed ? ', completed' : ''}.`;
+}
+
 function toggleFocusedHabit(habit: Habit, options: HandleAppShortcutOptions): void {
   const next = getToggledLog(habit, options.logs[`${habit.id}_${options.selectedDate}`]);
   options.toggleHabit(habit.id, options.selectedDate, next.completed, next.value);
+  options.onAnnounce?.(formatHabitToggleAnnouncement(habit, next.completed, next.value));
 }
 
 export function handleAppShortcutKeyDown(
@@ -202,6 +225,9 @@ export function handleAppShortcutKeyDown(
     const amount = key === '+' || key === '=' ? step : -step;
     const next = getSteppedLog(habit, options.logs[`${habit.id}_${options.selectedDate}`], amount);
     options.toggleHabit(habit.id, options.selectedDate, next.completed, next.value);
+    options.onAnnounce?.(formatHabitStepAnnouncement(habit, next.completed, next.value), {
+      debounceMs: NUMERIC_STEP_ANNOUNCE_DEBOUNCE_MS,
+    });
     return true;
   }
 
@@ -222,7 +248,9 @@ export function handleAppShortcutKeyDown(
   // Jump to Today: t
   if (key === 't') {
     e.preventDefault();
-    options.setSelectedDate(getTodayDateString());
+    const today = getTodayDateString();
+    options.setSelectedDate(today);
+    options.onAnnounce?.(`Jumped to today, ${formatDisplayDate(today)}.`);
     return true;
   }
 
@@ -230,7 +258,12 @@ export function handleAppShortcutKeyDown(
   const targetTab = NUMERIC_TAB_SHORTCUTS.get(e.key);
   if (targetTab) {
     e.preventDefault();
-    options.setActiveTab(targetTab);
+    if (targetTab === 'planner' && options.isDesktopViewport) {
+      options.setActiveTab('today');
+      options.onFocusPlannerSidebar?.();
+    } else {
+      options.setActiveTab(targetTab);
+    }
     return true;
   }
 

@@ -4,15 +4,17 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { GamificationProfile } from '../utils/gamification';
 import {
   CompletionBaseline,
+  MILESTONE_TOAST_AUTO_DISMISS_MS,
+  MILESTONE_TOAST_SHOW_DELAY_MS,
   MilestoneToast,
+  MilestoneToastTimerController,
   PLAYER_LEVEL_STORAGE_KEY,
+  createMilestoneToastTimerController,
   evaluateDailyCompletionTransition,
+  formatMilestoneToastAnnouncement,
   readLastCelebratedDate,
   writeLastCelebratedDate,
 } from '../utils/milestone-feedback';
-
-const TOAST_SHOW_DELAY_MS = 50;
-const TOAST_AUTO_DISMISS_MS = 4550;
 
 interface UseGamificationFeedbackOptions {
   isUnlocked: boolean | null;
@@ -23,6 +25,8 @@ interface UseGamificationFeedbackOptions {
   totalCount: number;
   gamificationProfile: GamificationProfile;
   enableMilestoneNotifications?: boolean;
+  autoDismissMilestoneToast?: boolean;
+  onAnnounce?: (message: string) => void;
 }
 
 export function useGamificationFeedback({
@@ -34,38 +38,70 @@ export function useGamificationFeedback({
   totalCount,
   gamificationProfile,
   enableMilestoneNotifications = true,
+  autoDismissMilestoneToast = true,
+  onAnnounce,
 }: UseGamificationFeedbackOptions) {
   const [milestoneToast, setMilestoneToast] = useState<MilestoneToast | null>(null);
 
   const completionBaselineRef = useRef<CompletionBaseline | null>(null);
   const showTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hideControllerRef = useRef<MilestoneToastTimerController | null>(null);
+  const isPausedRef = useRef<boolean>(false);
+  const autoDismissRef = useRef<boolean>(autoDismissMilestoneToast);
+  const onAnnounceRef = useRef(onAnnounce);
+
+  useEffect(() => {
+    onAnnounceRef.current = onAnnounce;
+  }, [onAnnounce]);
+
+  useEffect(() => {
+    autoDismissRef.current = autoDismissMilestoneToast;
+    hideControllerRef.current?.setAutoDismiss(autoDismissMilestoneToast);
+  }, [autoDismissMilestoneToast]);
 
   const clearToastTimers = useCallback(() => {
     if (showTimerRef.current !== null) {
       clearTimeout(showTimerRef.current);
       showTimerRef.current = null;
     }
-    if (hideTimerRef.current !== null) {
-      clearTimeout(hideTimerRef.current);
-      hideTimerRef.current = null;
-    }
+    hideControllerRef.current?.clear();
+    hideControllerRef.current = null;
   }, []);
 
   const scheduleToast = useCallback(
     (toast: MilestoneToast) => {
       clearToastTimers();
-      showTimerRef.current = setTimeout(() => {
-        setMilestoneToast(toast);
-      }, TOAST_SHOW_DELAY_MS);
-      hideTimerRef.current = setTimeout(() => {
+      isPausedRef.current = false;
+      const controller = createMilestoneToastTimerController(() => {
         setMilestoneToast(null);
-      }, TOAST_AUTO_DISMISS_MS);
+      }, MILESTONE_TOAST_AUTO_DISMISS_MS);
+      hideControllerRef.current = controller;
+
+      showTimerRef.current = setTimeout(() => {
+        showTimerRef.current = null;
+        setMilestoneToast(toast);
+        onAnnounceRef.current?.(formatMilestoneToastAnnouncement(toast));
+        controller.start({
+          paused: isPausedRef.current,
+          autoDismiss: autoDismissRef.current,
+        });
+      }, MILESTONE_TOAST_SHOW_DELAY_MS);
     },
     [clearToastTimers]
   );
 
+  const pauseMilestoneToast = useCallback(() => {
+    isPausedRef.current = true;
+    hideControllerRef.current?.pause();
+  }, []);
+
+  const resumeMilestoneToast = useCallback(() => {
+    isPausedRef.current = false;
+    hideControllerRef.current?.resume();
+  }, []);
+
   const dismissMilestoneToast = useCallback(() => {
+    isPausedRef.current = false;
     clearToastTimers();
     setMilestoneToast(null);
   }, [clearToastTimers]);
@@ -155,5 +191,7 @@ export function useGamificationFeedback({
   return {
     milestoneToast: enableMilestoneNotifications ? milestoneToast : null,
     dismissMilestoneToast,
+    pauseMilestoneToast,
+    resumeMilestoneToast,
   };
 }

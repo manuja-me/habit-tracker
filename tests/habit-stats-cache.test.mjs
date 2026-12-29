@@ -35,7 +35,7 @@ registerHooks({
     }
     if (specifier === './server/actions') {
       return {
-        url: 'data:text/javascript,export const getHabitsAndLogsAction = (...a) => globalThis.__statsCacheSyncHandler(...a); export const getHistoricalHabitLogsAction = async () => ({ success: true, isConfigured: true, logs: {} }); export const saveHabitAction = async () => ({ success: true }); export const deleteHabitAction = async () => ({ success: true }); export const saveHabitLogAction = async () => ({ success: true }); export const saveHabitLogsBatchAction = async () => ({ success: true }); export const reorderHabitsAction = async () => ({ success: true }); export const saveDayNoteAction = async () => ({ success: true });',
+        url: 'data:text/javascript,export const getHabitsAndLogsAction = (...a) => globalThis.__statsCacheSyncHandler(...a); export const getHistoricalHabitLogsAction = async () => ({ success: true, isConfigured: true, logs: {} }); export const saveHabitAction = async () => ({ success: true }); export const deleteHabitAction = async () => ({ success: true }); export const saveHabitLogAction = async () => ({ success: true }); export const saveHabitLogsBatchAction = async () => ({ success: true }); export const reorderHabitsAction = async () => ({ success: true }); export const saveDayNoteAction = async () => ({ success: true }); export const savePausePeriodsAction = async () => ({ success: true });',
         shortCircuit: true,
       };
     }
