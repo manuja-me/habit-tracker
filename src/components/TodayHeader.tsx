@@ -51,7 +51,7 @@ export function TodayHeader({
             type="button"
             onClick={handlePrevDay}
             aria-label="Previous day"
-            className="flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-[8px] border border-main bg-card text-sub hover:text-main hover:bg-subtle transition-colors touch-manipulation"
+            className="btn-icon shrink-0"
           >
             <ChevronLeft className="w-5 h-5" aria-hidden="true" />
           </button>
@@ -64,7 +64,7 @@ export function TodayHeader({
             type="button"
             onClick={handleNextDay}
             aria-label="Next day"
-            className="flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-[8px] border border-main bg-card text-sub hover:text-main hover:bg-subtle transition-colors touch-manipulation"
+            className="btn-icon shrink-0"
           >
             <ChevronRight className="w-5 h-5" aria-hidden="true" />
           </button>
