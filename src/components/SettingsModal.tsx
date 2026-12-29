@@ -512,7 +512,7 @@ function SettingsModalDialog({
         onToggleSingleKeyShortcuts ? (
           <section className="space-y-2 border-t border-subtle pt-5">
             <h3 className="text-xs font-medium text-sub">Tools and reminders</h3>
-            <div className="divide-y divide-[var(--border-subtle)] rounded-[8px] border border-subtle bg-main/60">
+            <div className="divide-y divide-(--border-subtle) rounded-[8px] border border-subtle bg-main/60">
               {onOpenNotificationModal ? (
                 <button
                   type="button"
@@ -583,7 +583,7 @@ function SettingsModalDialog({
                       }`}
                     >
                       <span
-                        className={`inline-block h-4 w-4 rounded-full bg-[var(--bg-card)] shadow-sm transition-transform ${
+                        className={`inline-block h-4 w-4 rounded-full bg-(--bg-card) shadow-sm transition-transform ${
                           enableSingleKeyShortcuts ? 'translate-x-5' : 'translate-x-1'
                         }`}
                       />
@@ -677,7 +677,7 @@ function SettingsModalDialog({
           ) : (
             <div
               role="list"
-              className="divide-y divide-[var(--border-subtle)] rounded-[8px] border border-subtle bg-main/60"
+              className="divide-y divide-(--border-subtle) rounded-[8px] border border-subtle bg-main/60"
             >
               {archivedHabits.map((habit) => {
                 const isConfirming = confirmDeleteId === habit.id;
@@ -696,7 +696,7 @@ function SettingsModalDialog({
                     </div>
 
                     {isConfirming ? (
-                      <div className="flex items-center gap-1.5 rounded-[8px] border border-[var(--destructive)]/40 bg-destructive-soft px-2 py-1">
+                      <div className="flex items-center gap-1.5 rounded-[8px] border border-(--destructive)/40 bg-destructive-soft px-2 py-1">
                         <span className="text-xs font-medium text-destructive">Delete?</span>
                         <button
                           type="button"
@@ -704,7 +704,7 @@ function SettingsModalDialog({
                             void deleteHabit(habit.id);
                             setConfirmDeleteId(null);
                           }}
-                          className="min-h-[32px] rounded-[6px] bg-destructive px-2 text-xs font-medium text-[var(--destructive-fg)] transition-opacity hover:opacity-90"
+                          className="min-h-[32px] rounded-[6px] bg-destructive px-2 text-xs font-medium text-(--destructive-fg) transition-opacity hover:opacity-90"
                         >
                           Delete
                         </button>

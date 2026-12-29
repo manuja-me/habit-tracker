@@ -197,7 +197,7 @@ function AbsenceCatchUpModalDialog({
             <p className="text-xs leading-relaxed text-muted">
               Click a date to cycle between Clean, Slipped, and Skipped (rest day).
             </p>
-            <div className="divide-y divide-[var(--border-subtle)] rounded-[8px] border border-subtle bg-main/60">
+            <div className="divide-y divide-(--border-subtle) rounded-[8px] border border-subtle bg-main/60">
               {dontHabits.map((habit) => {
                 const Icon = getHabitIcon(habit.icon);
                 const eligibleDates = missedDates.filter((dStr) =>
@@ -241,7 +241,7 @@ function AbsenceCatchUpModalDialog({
                               isSkipped
                                 ? 'border-dashed border-strong bg-subtle text-sub'
                                 : isSlipped
-                                  ? 'border-destructive bg-destructive text-[var(--destructive-fg)]'
+                                  ? 'border-destructive bg-destructive text-(--destructive-fg)'
                                   : 'border-main bg-card text-sub hover:border-strong hover:text-main'
                             }`}
                           >
@@ -288,7 +288,7 @@ function AbsenceCatchUpModalDialog({
             <p className="text-xs leading-relaxed text-muted">
               Click a date to cycle between Not logged, Completed, and Skipped (protects streak).
             </p>
-            <div className="divide-y divide-[var(--border-subtle)] rounded-[8px] border border-subtle bg-main/60">
+            <div className="divide-y divide-(--border-subtle) rounded-[8px] border border-subtle bg-main/60">
               {doHabits.map((habit) => {
                 const Icon = getHabitIcon(habit.icon);
                 const eligibleDates = missedDates.filter((dStr) =>
@@ -332,7 +332,7 @@ function AbsenceCatchUpModalDialog({
                               isSkipped
                                 ? 'border-dashed border-strong bg-subtle text-sub'
                                 : isDone
-                                  ? 'border-positive bg-positive text-[var(--positive-fg)]'
+                                  ? 'border-positive bg-positive text-(--positive-fg)'
                                   : 'border-main bg-card text-sub hover:border-strong hover:text-main'
                             }`}
                           >

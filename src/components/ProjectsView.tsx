@@ -744,7 +744,7 @@ function GlobalProjectSettingsModal({
                     title={c.name}
                     className={`flex h-10 w-10 sm:h-8 sm:w-8 items-center justify-center rounded-[6px] border transition-transform ${
                       selected
-                        ? 'border-strong ring-2 ring-offset-2 ring-offset-[var(--bg-card)] ring-[var(--accent)] scale-105'
+                        ? 'border-strong ring-2 ring-offset-2 ring-offset-(--bg-card) ring-(--accent) scale-105'
                         : 'border-black/15 opacity-85 hover:opacity-100'
                     }`}
                     style={{ backgroundColor: c.hex }}
@@ -840,7 +840,7 @@ function GlobalProjectSettingsModal({
                             title={c.name}
                             className={`flex h-9 w-9 sm:h-7 sm:w-7 items-center justify-center rounded-[5px] border transition-transform ${
                               selected
-                                ? 'border-strong ring-2 ring-offset-1 ring-offset-[var(--bg-card)] ring-[var(--accent)] scale-105'
+                                ? 'border-strong ring-2 ring-offset-1 ring-offset-(--bg-card) ring-(--accent) scale-105'
                                 : 'border-black/15 opacity-75 hover:opacity-100'
                             }`}
                             style={{ backgroundColor: c.hex }}
@@ -1640,11 +1640,11 @@ export function ProjectsView({
           <div role="status" aria-live="polite" className="py-10 space-y-3">
             <p className="text-sm text-sub">Loading projects...</p>
             <div className="space-y-2.5 pt-2" aria-hidden="true">
-              <div className="h-px w-full bg-[var(--border-subtle)]" />
+              <div className="h-px w-full bg-(--border-subtle)" />
               <div className="h-5 w-48 rounded-[4px] bg-subtle" />
-              <div className="h-px w-full bg-[var(--border-subtle)]" />
+              <div className="h-px w-full bg-(--border-subtle)" />
               <div className="h-5 w-64 rounded-[4px] bg-subtle" />
-              <div className="h-px w-full bg-[var(--border-subtle)]" />
+              <div className="h-px w-full bg-(--border-subtle)" />
             </div>
           </div>
         ) : loadFailed ? (

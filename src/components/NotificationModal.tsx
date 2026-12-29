@@ -151,7 +151,7 @@ function NotificationModalDialog({ isOpen, onClose }: NotificationModalProps) {
                 onClick={() => setEnabled((prev) => !prev)}
                 className={`min-h-[44px] shrink-0 rounded-[8px] border px-4 text-xs font-medium transition-colors ${
                   enabled
-                    ? 'border-positive bg-positive text-[var(--positive-fg)]'
+                    ? 'border-positive bg-positive text-(--positive-fg)'
                     : 'border-main bg-card text-sub hover:border-strong hover:text-main'
                 }`}
               >

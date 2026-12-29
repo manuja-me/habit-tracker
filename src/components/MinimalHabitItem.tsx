@@ -278,10 +278,10 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
                   ? 'bg-subtle border-dashed border-strong text-sub'
                   : isDont
                     ? isSlippedUp
-                      ? 'bg-destructive border-[var(--destructive)] text-[var(--destructive-fg)]'
-                      : 'bg-positive border-[var(--positive)] text-[var(--positive-fg)]'
+                      ? 'bg-destructive border-(--destructive) text-(--destructive-fg)'
+                      : 'bg-positive border-(--positive) text-(--positive-fg)'
                     : isCompleted
-                      ? 'bg-positive border-[var(--positive)] text-[var(--positive-fg)]'
+                      ? 'bg-positive border-(--positive) text-(--positive-fg)'
                       : 'bg-input border-strong hover:border-accent'
               }`}
             >
@@ -318,10 +318,10 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
                     ? 'text-sub'
                     : isDont
                       ? isSlippedUp
-                        ? 'text-destructive line-through decoration-[var(--destructive)]/60'
+                        ? 'text-destructive line-through decoration-(--destructive)/60'
                         : 'text-main'
                       : isCompleted
-                        ? 'text-sub line-through decoration-[var(--border-strong)]'
+                        ? 'text-sub line-through decoration-(--border-strong)'
                         : 'text-main'
                 }`}
               >
@@ -389,12 +389,12 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
         {/* Right: Always-reachable Edit, Archive & Delete Actions */}
         <div className="flex items-center gap-0.5 shrink-0">
           {isConfirmingDelete ? (
-            <div className="flex items-center gap-1.5 rounded-[8px] border border-[var(--destructive)]/40 bg-destructive-soft px-2 py-1">
+            <div className="flex items-center gap-1.5 rounded-[8px] border border-(--destructive)/40 bg-destructive-soft px-2 py-1">
               <span className="text-xs font-medium text-destructive">Delete?</span>
               <button
                 type="button"
                 onClick={() => onDelete(habit.id)}
-                className="min-h-[32px] px-2 rounded-[6px] text-xs font-medium bg-destructive text-[var(--destructive-fg)] hover:opacity-90 transition-opacity"
+                className="min-h-[32px] px-2 rounded-[6px] text-xs font-medium bg-destructive text-(--destructive-fg) hover:opacity-90 transition-opacity"
               >
                 Delete
               </button>

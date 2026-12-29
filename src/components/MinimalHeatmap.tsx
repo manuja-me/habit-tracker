@@ -180,7 +180,7 @@ const HeatmapGrid = React.memo(function HeatmapGrid({
                     onKeyDown={(event) => handleKeyDown(event, index)}
                     aria-label={ariaText}
                     aria-pressed={isSelected}
-                    className="min-w-6 min-h-6 w-6 h-6 p-0 flex items-center justify-center rounded-[4px] bg-transparent border-0 cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-inset"
+                    className="min-w-6 min-h-6 w-6 h-6 p-0 flex items-center justify-center rounded-[4px] bg-transparent border-0 cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--accent) focus-visible:ring-inset"
                   >
                     <span
                       aria-hidden="true"
@@ -188,7 +188,7 @@ const HeatmapGrid = React.memo(function HeatmapGrid({
                         day.level === 0 ? 'border-subtle' : 'border-transparent'
                       } ${
                         isSelected
-                          ? 'ring-2 ring-[var(--accent)] ring-offset-1 ring-offset-[var(--bg-card)]'
+                          ? 'ring-2 ring-(--accent) ring-offset-1 ring-offset-(--bg-card)'
                           : ''
                       }`}
                       style={{ backgroundColor: getCellBackground(day.level) }}
