@@ -42,7 +42,7 @@ export function EmptyHabitsState({
         <button
           type="button"
           onClick={() => onOpenImportModal?.()}
-          className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 rounded-[8px] text-sm font-medium text-sub hover:text-main hover:bg-subtle underline underline-offset-4 decoration-[var(--border-main)] hover:decoration-[var(--border-strong)] transition-colors"
+          className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 rounded-[8px] text-sm font-medium text-sub hover:text-main hover:bg-subtle underline underline-offset-4 decoration-(--border-main) hover:decoration-(--border-strong) transition-colors"
         >
           <Upload className="w-4 h-4" aria-hidden="true" />
           <span>Import data</span>

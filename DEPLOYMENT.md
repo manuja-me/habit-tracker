@@ -72,11 +72,28 @@ Keep production stable without adding Vercel API tokens or custom deployment scr
 
 ### Required CI Status Checks
 
-[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every `push` and `pull_request` targeting `main` and defines three required status checks. Keep these job names stable so the GitHub ruleset continues matching them:
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every `push` and `pull_request` targeting `main` and defines four required status checks. Keep these job names stable so the GitHub ruleset continues matching them:
 
 - `Lint, Format & Typecheck` (`lint-typecheck`)
+- `Dependency Audit` (`audit`)
 - `Test` (`test`)
 - `Build` (`build`)
+
+### Automated Setup (Recommended)
+
+Run [`scripts/apply-release-protection.sh`](scripts/apply-release-protection.sh) with an authenticated GitHub CLI (`gh`) session to create or update both the `Protect main` ruleset and the `Production` environment deployment branch policy idempotently:
+
+```bash
+./scripts/apply-release-protection.sh
+```
+
+By default, `required_approving_review_count` is set to `0` for solo maintenance. For multi-maintainer teams, override it when running the script:
+
+```bash
+REQUIRED_APPROVING_REVIEW_COUNT=1 ./scripts/apply-release-protection.sh
+```
+
+Re-running the script safely updates the existing `Protect main` ruleset in place instead of creating duplicates and ensures `Production` allows only `main`.
 
 ### 1. GitHub `main` Branch Ruleset
 
@@ -91,10 +108,11 @@ Configure an active repository ruleset targeting `main` (**Settings â†’ Rules â†
   - **Require branches to be up to date before merging**: Enabled (`strict_required_status_checks_policy: true`)
   - **Required checks** (source: GitHub Actions, integration ID `15368`):
     - `Lint, Format & Typecheck`
+    - `Dependency Audit`
     - `Test`
     - `Build`
 
-Reproducible setup with the GitHub CLI (`gh`):
+Equivalent manual ruleset payload with the GitHub CLI (`gh`):
 
 ```bash
 gh api --method POST repos/manuja-me/habit-tracker/rulesets --input - <<'EOF'
@@ -128,6 +146,7 @@ gh api --method POST repos/manuja-me/habit-tracker/rulesets --input - <<'EOF'
         "do_not_enforce_on_create": false,
         "required_status_checks": [
           { "context": "Lint, Format & Typecheck", "integration_id": 15368 },
+          { "context": "Dependency Audit", "integration_id": 15368 },
           { "context": "Test", "integration_id": 15368 },
           { "context": "Build", "integration_id": 15368 }
         ]
@@ -168,10 +187,13 @@ Configure Vercel so Production waits for the required GitHub Actions checks befo
 
 ### 4. Verification
 
-Verify the live GitHub configuration with `gh api`:
+Verify the live GitHub configuration with `gh api` (also printed automatically by `./scripts/apply-release-protection.sh`):
 
 ```bash
-# Confirm an active ruleset targets main with PR, non-fast-forward, deletion, and required checks
+# Confirm main is protected
+gh api repos/manuja-me/habit-tracker/branches/main --jq '.protected'
+
+# Confirm an active ruleset targets main with PR, non-fast-forward, deletion, and all four required checks
 gh api repos/manuja-me/habit-tracker/rulesets
 
 # Confirm the Production environment has a non-null deployment_branch_policy restricted to main
@@ -181,6 +203,6 @@ gh api repos/manuja-me/habit-tracker/environments/Production/deployment-branch-p
 
 End-to-end checks:
 
-- Opening a pull request with a failing `Lint, Format & Typecheck`, `Test`, or `Build` check disables merging to `main`.
+- Opening a pull request with a failing `Lint, Format & Typecheck`, `Dependency Audit`, `Test`, or `Build` check disables merging to `main`.
 - Direct pushes and force pushes to `main` are rejected by GitHub.
-- After merging a passing pull request to `main`, Vercel does not promote the Production deployment until all three CI checks succeed on the merged commit (when Vercel Deployment Checks are enabled on the project's plan).
+- After merging a passing pull request to `main`, Vercel does not promote the Production deployment until all four CI checks succeed on the merged commit (when Vercel Deployment Checks are enabled on the project's plan).
