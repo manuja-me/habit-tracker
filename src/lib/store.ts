@@ -164,10 +164,11 @@ function mergeServerLogs(
   deletedKeys: string[];
 } {
   const serverEntries = Object.entries(serverLogs);
-  const cutoffDateStr = getLogsCutoffDateString();
+  const deltaLogs: Record<string, HabitLog> = {};
+  const deletedKeys: string[] = [];
 
   if (mode === 'delta') {
-    const deltaLogs: Record<string, HabitLog> = {};
+    const cutoffDateStr = getLogsCutoffDateString();
     for (const [key, log] of serverEntries) {
       if (!activeHabitIds.has(log.habit_id) || log.date < cutoffDateStr) continue;
       if (!areLogRecordsEqual(currentLogs[key], log)) {
@@ -175,44 +176,28 @@ function mergeServerLogs(
       }
     }
 
-    const deletedKeys: string[] = [];
     for (const [key, log] of Object.entries(currentLogs)) {
       if ((habitsRemoved && !activeHabitIds.has(log.habit_id)) || log.date < cutoffDateStr) {
         deletedKeys.push(key);
       }
     }
-
-    if (Object.keys(deltaLogs).length === 0 && deletedKeys.length === 0) {
-      return { logs: currentLogs, changed: false, deltaLogs: {}, deletedKeys: [] };
+  } else {
+    // Window mode: replace logs in [windowStartDate, ...] (or all logs if windowStartDate is omitted)
+    // while preserving cached historical logs older than windowStartDate for active habits.
+    for (const [key, log] of serverEntries) {
+      if (!activeHabitIds.has(log.habit_id)) continue;
+      if (!areLogRecordsEqual(currentLogs[key], log)) {
+        deltaLogs[key] = log;
+      }
     }
 
-    const nextLogs: Record<string, HabitLog> = { ...currentLogs };
-    for (const key of deletedKeys) {
-      delete nextLogs[key];
-    }
-    for (const [key, log] of Object.entries(deltaLogs)) {
-      nextLogs[key] = log;
-    }
-    return { logs: nextLogs, changed: true, deltaLogs, deletedKeys };
-  }
-
-  // Window mode: replace logs in [windowStartDate, ...] (or all logs if windowStartDate is omitted)
-  // while preserving cached historical logs older than windowStartDate for active habits.
-  const deltaLogs: Record<string, HabitLog> = {};
-  for (const [key, log] of serverEntries) {
-    if (!activeHabitIds.has(log.habit_id)) continue;
-    if (!areLogRecordsEqual(currentLogs[key], log)) {
-      deltaLogs[key] = log;
-    }
-  }
-
-  const deletedKeys: string[] = [];
-  for (const [key, log] of Object.entries(currentLogs)) {
-    if (!activeHabitIds.has(log.habit_id)) {
-      deletedKeys.push(key);
-    } else if (!windowStartDate || log.date >= windowStartDate) {
-      if (!(key in serverLogs)) {
+    for (const [key, log] of Object.entries(currentLogs)) {
+      if (!activeHabitIds.has(log.habit_id)) {
         deletedKeys.push(key);
+      } else if (!windowStartDate || log.date >= windowStartDate) {
+        if (!(key in serverLogs)) {
+          deletedKeys.push(key);
+        }
       }
     }
   }
@@ -1149,6 +1134,74 @@ function getServerSnapshot() {
   return INITIAL_STATE;
 }
 
+interface HabitLogMutationInput {
+  habitId: string;
+  dateStr: string;
+  completed?: boolean;
+  value?: number;
+  status?: HabitLogStatus;
+}
+
+function applyHabitLogMutations(
+  entries: HabitLogMutationInput[],
+  sessionId: string | undefined
+): void {
+  if (entries.length === 0) return;
+
+  const now = new Date().toISOString();
+  const todayStr = getTodayDateString();
+  let nextLogs: Record<string, HabitLog> | null = null;
+  const deltaLogs: Record<string, HabitLog> = {};
+
+  for (const { habitId, dateStr, completed, value, status } of entries) {
+    const habit = globalHabits.find((h) => h.id === habitId);
+    if (!habit) continue;
+    const createdDateStr = getHabitCreatedDateString(habit, todayStr);
+    if (status === 'skipped' && (dateStr > todayStr || dateStr < createdDateStr)) {
+      continue;
+    }
+
+    if (!nextLogs) {
+      nextLogs = { ...globalLogs };
+    }
+
+    const key = `${habitId}_${dateStr}`;
+    const currentLog = nextLogs[key];
+    const isSkipped = status === 'skipped';
+    const newCompleted = isSkipped ? false : (completed ?? !currentLog?.completed);
+    const newStatus: HabitLogStatus = isSkipped
+      ? 'skipped'
+      : (status ?? (newCompleted ? 'completed' : 'incomplete'));
+    const newValue = isSkipped ? 0 : (value ?? (newCompleted ? habit.target_value || 1 : 0));
+    const updatedLog: HabitLog = {
+      id: currentLog?.id || generateId(),
+      habit_id: habitId,
+      date: dateStr,
+      completed: newCompleted,
+      value: newValue,
+      status: newStatus,
+      created_at: currentLog?.created_at || now,
+      updated_at: now,
+    };
+
+    nextLogs[key] = updatedLog;
+    deltaLogs[key] = updatedLog;
+  }
+
+  if (!nextLogs) return;
+
+  globalLogs = nextLogs;
+  for (const [key, updatedLog] of Object.entries(deltaLogs)) {
+    queueCloudWrite(`log:${key}`, () => saveHabitLogAction(updatedLog, sessionId), {
+      log: updatedLog,
+      userId: sessionId,
+    });
+  }
+  schedulePersistLocalData(globalHabits, globalLogs, sessionId);
+  updateStoreSnapshot();
+  broadcastLogDelta(deltaLogs);
+}
+
 export function useHabitStore(initialSnapshot?: HabitStoreState) {
   const store = useSyncExternalStore(
     subscribe,
@@ -1181,112 +1234,23 @@ export function useHabitStore(initialSnapshot?: HabitStoreState) {
     broadcastLocalUpdate();
   }, [sessionId]);
 
+  const saveHabitLogsBatch = useCallback(
+    async (entries: HabitLogMutationInput[]) => {
+      if (!hasSession()) return;
+      applyHabitLogMutations(entries, sessionId);
+    },
+    [hasSession, sessionId]
+  );
+
   const toggleHabit = useCallback(
-    async (
+    (
       habitId: string,
       dateStr: string,
       completed?: boolean,
       value?: number,
       status?: HabitLogStatus
-    ) => {
-      const habit = globalHabits.find((h) => h.id === habitId);
-      if (!hasSession() || !habit) return;
-      const todayStr = getTodayDateString();
-      const createdDateStr = getHabitCreatedDateString(habit, todayStr);
-      if (status === 'skipped' && (dateStr > todayStr || dateStr < createdDateStr)) {
-        return;
-      }
-
-      const key = `${habitId}_${dateStr}`;
-      const currentLog = globalLogs[key];
-      const isSkipped = status === 'skipped';
-      const newCompleted = isSkipped ? false : (completed ?? !currentLog?.completed);
-      const newStatus: HabitLogStatus = isSkipped
-        ? 'skipped'
-        : (status ?? (newCompleted ? 'completed' : 'incomplete'));
-      const newValue = isSkipped ? 0 : (value ?? (newCompleted ? habit.target_value || 1 : 0));
-      const now = new Date().toISOString();
-      const updatedLog: HabitLog = {
-        id: currentLog?.id || generateId(),
-        habit_id: habitId,
-        date: dateStr,
-        completed: newCompleted,
-        value: newValue,
-        status: newStatus,
-        created_at: currentLog?.created_at || now,
-        updated_at: now,
-      };
-
-      globalLogs = { ...globalLogs, [key]: updatedLog };
-      queueCloudWrite(`log:${key}`, () => saveHabitLogAction(updatedLog, sessionId), {
-        log: updatedLog,
-        userId: sessionId,
-      });
-      schedulePersistLocalData(globalHabits, globalLogs, sessionId);
-      updateStoreSnapshot();
-      broadcastLogDelta({ [key]: updatedLog });
-    },
-    [hasSession, sessionId]
-  );
-
-  const saveHabitLogsBatch = useCallback(
-    async (
-      entries: Array<{
-        habitId: string;
-        dateStr: string;
-        completed?: boolean;
-        value?: number;
-        status?: HabitLogStatus;
-      }>
-    ) => {
-      if (!hasSession() || entries.length === 0) return;
-      const now = new Date().toISOString();
-      const todayStr = getTodayDateString();
-      const nextLogs = { ...globalLogs };
-      const deltaLogs: Record<string, HabitLog> = {};
-      let hasUpdates = false;
-
-      for (const { habitId, dateStr, completed, value, status } of entries) {
-        const habit = globalHabits.find((h) => h.id === habitId);
-        if (!habit) continue;
-        const createdDateStr = getHabitCreatedDateString(habit, todayStr);
-        if (status === 'skipped' && (dateStr > todayStr || dateStr < createdDateStr)) {
-          continue;
-        }
-        const key = `${habitId}_${dateStr}`;
-        const currentLog = nextLogs[key];
-        const isSkipped = status === 'skipped';
-        const newCompleted = isSkipped ? false : (completed ?? !currentLog?.completed);
-        const newStatus: HabitLogStatus = isSkipped
-          ? 'skipped'
-          : (status ?? (newCompleted ? 'completed' : 'incomplete'));
-        const newValue = isSkipped ? 0 : (value ?? (newCompleted ? habit.target_value || 1 : 0));
-        const updatedLog: HabitLog = {
-          id: currentLog?.id || generateId(),
-          habit_id: habitId,
-          date: dateStr,
-          completed: newCompleted,
-          value: newValue,
-          status: newStatus,
-          created_at: currentLog?.created_at || now,
-          updated_at: now,
-        };
-        nextLogs[key] = updatedLog;
-        deltaLogs[key] = updatedLog;
-        queueCloudWrite(`log:${key}`, () => saveHabitLogAction(updatedLog, sessionId), {
-          log: updatedLog,
-          userId: sessionId,
-        });
-        hasUpdates = true;
-      }
-
-      if (!hasUpdates) return;
-      globalLogs = nextLogs;
-      schedulePersistLocalData(globalHabits, globalLogs, sessionId);
-      updateStoreSnapshot();
-      broadcastLogDelta(deltaLogs);
-    },
-    [hasSession, sessionId]
+    ) => saveHabitLogsBatch([{ habitId, dateStr, completed, value, status }]),
+    [saveHabitLogsBatch]
   );
 
   const addHabit = useCallback(

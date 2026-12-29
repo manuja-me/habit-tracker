@@ -121,7 +121,7 @@ function HabitModalDialog({
   const [targetError, setTargetError] = useState<string | null>(null);
   const [customDaysError, setCustomDaysError] = useState<string | null>(null);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     let hasError = false;
 

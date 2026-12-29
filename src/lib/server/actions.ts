@@ -25,7 +25,6 @@ import type {
   HabitCategory,
   HabitFrequency,
   HabitLog,
-  HabitLogStatus,
   Project,
   ProjectGroup,
   ProjectStatus,
@@ -41,6 +40,11 @@ import {
   MAX_IMPORT_LOG_ROWS,
   type ImportDuplicateMode,
 } from '../utils/export-import';
+import {
+  buildHabitLogUpsertRow,
+  validateHabitLogInput,
+  type HabitLogUpsertRow,
+} from './habit-log-validation';
 import {
   buildFullLogKeysetFilter,
   fetchActiveHabitLogs,
@@ -97,7 +101,6 @@ const VALID_HABIT_FREQUENCIES = new Set<HabitFrequency>([
   'custom',
   'weekly',
 ]);
-const VALID_LOG_STATUSES = new Set<HabitLogStatus>(['completed', 'incomplete', 'skipped']);
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
 const ICON_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -373,38 +376,40 @@ export async function recordAccountVisitAction(
   }
 }
 
-export async function saveHabitAction(
+function validateHabitFields(
   habit: Habit,
-  expectedUserId?: string
-): Promise<{ success: boolean; error?: string }> {
-  try {
-    const { supabase, user } = await requireExpectedAccount(expectedUserId);
-    if (!habit || !isValidUuid(habit.id)) {
-      return { success: false, error: 'Invalid habit ID.' };
-    }
-    if (!habit.title || typeof habit.title !== 'string' || !habit.title.trim()) {
-      return { success: false, error: 'Habit title is required.' };
-    }
-    if (!VALID_HABIT_CATEGORIES.has(habit.category)) {
-      return { success: false, error: 'Invalid habit category.' };
-    }
-    if (typeof habit.color !== 'string' || !HEX_COLOR_RE.test(habit.color.trim())) {
-      return { success: false, error: 'Invalid habit color.' };
-    }
-    if (typeof habit.icon !== 'string' || !ICON_NAME_RE.test(habit.icon.trim())) {
-      return { success: false, error: 'Invalid habit icon.' };
-    }
-    if (habit.type !== 'boolean' && habit.type !== 'number') {
-      return { success: false, error: 'Invalid habit type.' };
-    }
-    if (habit.nature !== undefined && habit.nature !== 'do' && habit.nature !== 'dont') {
-      return { success: false, error: 'Invalid habit nature.' };
-    }
-    if (!VALID_HABIT_FREQUENCIES.has(habit.frequency)) {
-      return { success: false, error: 'Invalid habit frequency.' };
-    }
+  options: {
+    validateWeeklyTarget: boolean;
+    replacementMode: 'quit-only' | 'non-empty';
+  }
+): { error: string | null; replacementId: string | null } {
+  if (!habit || !isValidUuid(habit.id)) {
+    return { error: 'Invalid habit ID.', replacementId: null };
+  }
+  if (!habit.title || typeof habit.title !== 'string' || !habit.title.trim()) {
+    return { error: 'Habit title is required.', replacementId: null };
+  }
+  if (!VALID_HABIT_CATEGORIES.has(habit.category)) {
+    return { error: 'Invalid habit category.', replacementId: null };
+  }
+  if (typeof habit.color !== 'string' || !HEX_COLOR_RE.test(habit.color.trim())) {
+    return { error: 'Invalid habit color.', replacementId: null };
+  }
+  if (typeof habit.icon !== 'string' || !ICON_NAME_RE.test(habit.icon.trim())) {
+    return { error: 'Invalid habit icon.', replacementId: null };
+  }
+  if (habit.type !== 'boolean' && habit.type !== 'number') {
+    return { error: 'Invalid habit type.', replacementId: null };
+  }
+  if (habit.nature !== undefined && habit.nature !== 'do' && habit.nature !== 'dont') {
+    return { error: 'Invalid habit nature.', replacementId: null };
+  }
+  if (!VALID_HABIT_FREQUENCIES.has(habit.frequency)) {
+    return { error: 'Invalid habit frequency.', replacementId: null };
+  }
+  if (options.validateWeeklyTarget) {
     if (habit.frequency === 'weekly' && habit.nature === 'dont') {
-      return { success: false, error: 'Weekly frequency is only supported for build habits.' };
+      return { error: 'Weekly frequency is only supported for build habits.', replacementId: null };
     }
     if (habit.frequency === 'weekly') {
       if (
@@ -412,39 +417,89 @@ export async function saveHabitAction(
         (habit.weekly_target as number) < 1 ||
         (habit.weekly_target as number) > 7
       ) {
-        return { success: false, error: 'Weekly target must be an integer between 1 and 7.' };
+        return {
+          error: 'Weekly target must be an integer between 1 and 7.',
+          replacementId: null,
+        };
       }
     } else if (
       habit.weekly_target !== undefined &&
       habit.weekly_target !== null &&
       (!Number.isInteger(habit.weekly_target) || habit.weekly_target < 1 || habit.weekly_target > 7)
     ) {
-      return { success: false, error: 'Weekly target must be an integer between 1 and 7.' };
+      return {
+        error: 'Weekly target must be an integer between 1 and 7.',
+        replacementId: null,
+      };
     }
-    if (
-      habit.custom_days !== undefined &&
-      (!Array.isArray(habit.custom_days) ||
-        habit.custom_days.length > 7 ||
-        habit.custom_days.some((d) => !Number.isInteger(d) || d < 0 || d > 6))
-    ) {
-      return { success: false, error: 'Invalid custom days.' };
+  }
+  if (
+    habit.custom_days !== undefined &&
+    (!Array.isArray(habit.custom_days) ||
+      habit.custom_days.length > 7 ||
+      habit.custom_days.some((d) => !Number.isInteger(d) || d < 0 || d > 6))
+  ) {
+    return { error: 'Invalid custom days.', replacementId: null };
+  }
+  if (
+    habit.target_value !== undefined &&
+    (!Number.isFinite(habit.target_value) ||
+      habit.target_value <= 0 ||
+      habit.target_value > 1_000_000)
+  ) {
+    return { error: 'Invalid target value.', replacementId: null };
+  }
+  if (
+    habit.order !== undefined &&
+    (!Number.isFinite(habit.order) || habit.order < 0 || habit.order > 100_000)
+  ) {
+    return { error: 'Invalid habit order.', replacementId: null };
+  }
+  if (habit.description !== undefined && typeof habit.description !== 'string') {
+    return { error: 'Invalid habit description.', replacementId: null };
+  }
+
+  if (options.replacementMode === 'quit-only') {
+    const rawReplacementId =
+      habit.nature === 'dont' && habit.replacement_habit_id != null
+        ? String(habit.replacement_habit_id).trim()
+        : '';
+    const replacementId = rawReplacementId || null;
+    if (replacementId && !isValidUuid(replacementId)) {
+      return { error: 'Invalid replacement habit ID.', replacementId: null };
     }
-    if (
-      habit.target_value !== undefined &&
-      (!Number.isFinite(habit.target_value) ||
-        habit.target_value <= 0 ||
-        habit.target_value > 1_000_000)
-    ) {
-      return { success: false, error: 'Invalid target value.' };
+    if (replacementId === habit.id) {
+      return { error: 'A habit cannot replace itself.', replacementId: null };
     }
-    if (
-      habit.order !== undefined &&
-      (!Number.isFinite(habit.order) || habit.order < 0 || habit.order > 100_000)
-    ) {
-      return { success: false, error: 'Invalid habit order.' };
+    return { error: null, replacementId };
+  }
+
+  if (habit.replacement_habit_id !== undefined && habit.replacement_habit_id !== '') {
+    const replacementId = String(habit.replacement_habit_id).trim();
+    if (!isValidUuid(replacementId)) {
+      return { error: 'Invalid replacement habit ID.', replacementId: null };
     }
-    if (habit.description !== undefined && typeof habit.description !== 'string') {
-      return { success: false, error: 'Invalid habit description.' };
+    if (replacementId === habit.id) {
+      return { error: 'A habit cannot replace itself.', replacementId: null };
+    }
+    return { error: null, replacementId };
+  }
+
+  return { error: null, replacementId: null };
+}
+
+export async function saveHabitAction(
+  habit: Habit,
+  expectedUserId?: string
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const { supabase, user } = await requireExpectedAccount(expectedUserId);
+    const { error: validationErr, replacementId } = validateHabitFields(habit, {
+      validateWeeklyTarget: true,
+      replacementMode: 'quit-only',
+    });
+    if (validationErr) {
+      return { success: false, error: validationErr };
     }
 
     const cleanTitle = habit.title.trim().slice(0, 200);
@@ -454,17 +509,6 @@ export async function saveHabitAction(
     const cleanTargetValue = habit.target_value ?? 1;
     const cleanCustomDays = habit.custom_days ? [...new Set(habit.custom_days)] : [];
     const cleanOrder = habit.order === undefined ? 0 : Math.trunc(habit.order);
-    const rawReplacementId =
-      habit.nature === 'dont' && habit.replacement_habit_id != null
-        ? String(habit.replacement_habit_id).trim()
-        : '';
-    const replacementId = rawReplacementId || null;
-    if (replacementId && !isValidUuid(replacementId)) {
-      return { success: false, error: 'Invalid replacement habit ID.' };
-    }
-    if (replacementId === habit.id) {
-      return { success: false, error: 'A habit cannot replace itself.' };
-    }
 
     const [existingHabitRes, repHabitRes] = await Promise.all([
       supabase.from('habits').select('id').eq('id', habit.id).eq('user_id', user.id).maybeSingle(),
@@ -537,17 +581,9 @@ export async function saveHabitLogAction(
 ): Promise<{ success: boolean; error?: string }> {
   try {
     const { supabase, user } = await requireExpectedAccount(expectedUserId);
-    if (!log || !isValidUuid(log.habit_id)) {
-      return { success: false, error: 'Invalid habit ID.' };
-    }
-    if (!log.date || typeof log.date !== 'string' || !DATE_RE.test(log.date)) {
-      return { success: false, error: 'Invalid date format.' };
-    }
-    if (!Number.isFinite(log.value) || log.value < 0 || log.value > 1_000_000) {
-      return { success: false, error: 'Invalid log value.' };
-    }
-    if (log.status !== undefined && !VALID_LOG_STATUSES.has(log.status)) {
-      return { success: false, error: 'Invalid log status.' };
+    const validation = validateHabitLogInput(log, 'format');
+    if (!validation.valid) {
+      return { success: false, error: validation.error };
     }
 
     const { data: parentHabit, error: parentError } = await supabase
@@ -561,23 +597,9 @@ export async function saveHabitLogAction(
       return { success: false, error: 'Habit not found.' };
     }
 
-    const resolvedStatus: HabitLogStatus =
-      log.status === 'skipped' ? 'skipped' : log.completed ? 'completed' : 'incomplete';
-    const resolvedCompleted = resolvedStatus === 'skipped' ? false : Boolean(log.completed);
-    const resolvedValue = resolvedStatus === 'skipped' ? 0 : log.value;
-
-    const { error } = await supabase.from('habit_logs').upsert(
-      {
-        habit_id: log.habit_id,
-        user_id: user.id,
-        date: log.date,
-        completed: resolvedCompleted,
-        value: resolvedValue,
-        status: resolvedStatus,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'habit_id,date' }
-    );
+    const { error } = await supabase
+      .from('habit_logs')
+      .upsert(buildHabitLogUpsertRow(log, user.id), { onConflict: 'habit_id,date' });
 
     if (error) throw error;
     return { success: true };
@@ -601,17 +623,9 @@ export async function saveHabitLogsBatchAction(
 
     const dedupedByKey = new Map<string, HabitLog>();
     for (const log of logs) {
-      if (!log || typeof log !== 'object' || !isValidUuid(log.habit_id)) {
-        return { success: false, error: 'Invalid habit ID.' };
-      }
-      if (!log.date || typeof log.date !== 'string' || !DATE_RE.test(log.date)) {
-        return { success: false, error: 'Invalid date format.' };
-      }
-      if (!Number.isFinite(log.value) || log.value < 0 || log.value > 1_000_000) {
-        return { success: false, error: 'Invalid log value.' };
-      }
-      if (log.status !== undefined && !VALID_LOG_STATUSES.has(log.status)) {
-        return { success: false, error: 'Invalid log status.' };
+      const validation = validateHabitLogInput(log, 'format');
+      if (!validation.valid) {
+        return { success: false, error: validation.error };
       }
       dedupedByKey.set(`${log.habit_id}_${log.date}`, log);
     }
@@ -631,19 +645,7 @@ export async function saveHabitLogsBatchAction(
     }
 
     const nowIso = new Date().toISOString();
-    const rows = dedupedLogs.map((log) => {
-      const resolvedStatus: HabitLogStatus =
-        log.status === 'skipped' ? 'skipped' : log.completed ? 'completed' : 'incomplete';
-      return {
-        habit_id: log.habit_id,
-        user_id: user.id,
-        date: log.date,
-        completed: resolvedStatus === 'skipped' ? false : Boolean(log.completed),
-        value: resolvedStatus === 'skipped' ? 0 : log.value,
-        status: resolvedStatus,
-        updated_at: nowIso,
-      };
-    });
+    const rows = dedupedLogs.map((log) => buildHabitLogUpsertRow(log, user.id, nowIso));
 
     const { error } = await supabase
       .from('habit_logs')
@@ -1013,54 +1015,26 @@ export interface BulkImportResult {
   error?: string;
 }
 
-function validateImportHabit(habit: Habit): string | null {
-  if (!habit || !isValidUuid(habit.id)) return 'Invalid habit ID.';
-  if (!habit.title || typeof habit.title !== 'string' || !habit.title.trim()) {
-    return 'Habit title is required.';
-  }
-  if (!VALID_HABIT_CATEGORIES.has(habit.category)) return 'Invalid habit category.';
-  if (typeof habit.color !== 'string' || !HEX_COLOR_RE.test(habit.color.trim())) {
-    return 'Invalid habit color.';
-  }
-  if (typeof habit.icon !== 'string' || !ICON_NAME_RE.test(habit.icon.trim())) {
-    return 'Invalid habit icon.';
-  }
-  if (habit.type !== 'boolean' && habit.type !== 'number') return 'Invalid habit type.';
-  if (habit.nature !== undefined && habit.nature !== 'do' && habit.nature !== 'dont') {
-    return 'Invalid habit nature.';
-  }
-  if (!VALID_HABIT_FREQUENCIES.has(habit.frequency)) return 'Invalid habit frequency.';
-  if (
-    habit.custom_days !== undefined &&
-    (!Array.isArray(habit.custom_days) ||
-      habit.custom_days.length > 7 ||
-      habit.custom_days.some((d) => !Number.isInteger(d) || d < 0 || d > 6))
-  ) {
-    return 'Invalid custom days.';
-  }
-  if (
-    habit.target_value !== undefined &&
-    (!Number.isFinite(habit.target_value) ||
-      habit.target_value <= 0 ||
-      habit.target_value > 1_000_000)
-  ) {
-    return 'Invalid target value.';
-  }
-  if (
-    habit.order !== undefined &&
-    (!Number.isFinite(habit.order) || habit.order < 0 || habit.order > 100_000)
-  ) {
-    return 'Invalid habit order.';
-  }
-  if (habit.description !== undefined && typeof habit.description !== 'string') {
-    return 'Invalid habit description.';
-  }
-  if (habit.replacement_habit_id !== undefined && habit.replacement_habit_id !== '') {
-    const repId = String(habit.replacement_habit_id).trim();
-    if (!isValidUuid(repId)) return 'Invalid replacement habit ID.';
-    if (repId === habit.id) return 'A habit cannot replace itself.';
-  }
-  return null;
+function buildImportHabitUpdatePayload(
+  h: Habit & { serializedDescriptionPassOne: string },
+  nowIso: string
+) {
+  return {
+    title: h.title.trim().slice(0, 200),
+    description: h.serializedDescriptionPassOne.slice(0, 5000),
+    category: h.category,
+    color: h.color.trim(),
+    icon: h.icon.trim(),
+    type: h.type,
+    target_value: h.target_value ?? 1,
+    target_unit: typeof h.target_unit === 'string' ? h.target_unit.trim().slice(0, 50) : '',
+    frequency: h.frequency,
+    custom_days: h.custom_days ? [...new Set(h.custom_days)] : [],
+    archived: Boolean(h.archived),
+    sort_order: h.order === undefined ? 0 : Math.trunc(h.order),
+    replacement_habit_id: null,
+    updated_at: nowIso,
+  };
 }
 
 export async function bulkImportDataAction(
@@ -1114,7 +1088,10 @@ export async function bulkImportDataAction(
     const batchErrors: string[] = [];
     const validatedHabits: Habit[] = [];
     for (const habit of habits) {
-      const validationErr = validateImportHabit(habit);
+      const { error: validationErr } = validateHabitFields(habit, {
+        validateWeeklyTarget: false,
+        replacementMode: 'non-empty',
+      });
       if (validationErr) {
         batchErrors.push(`Skipped habit "${habit?.title || 'unknown'}": ${validationErr}`);
         continue;
@@ -1150,24 +1127,11 @@ export async function bulkImportDataAction(
       const rows = chunk.map((h) => ({
         id: h.id,
         user_id: user.id,
-        title: h.title.trim().slice(0, 200),
-        description: h.serializedDescriptionPassOne.slice(0, 5000),
-        category: h.category,
-        color: h.color.trim(),
-        icon: h.icon.trim(),
-        type: h.type,
-        target_value: h.target_value ?? 1,
-        target_unit: typeof h.target_unit === 'string' ? h.target_unit.trim().slice(0, 50) : '',
-        frequency: h.frequency,
-        custom_days: h.custom_days ? [...new Set(h.custom_days)] : [],
-        archived: Boolean(h.archived),
-        sort_order: h.order === undefined ? 0 : Math.trunc(h.order),
-        replacement_habit_id: null,
+        ...buildImportHabitUpdatePayload(h, nowIso),
         created_at:
           typeof h.created_at === 'string' && !Number.isNaN(Date.parse(h.created_at))
             ? h.created_at
             : nowIso,
-        updated_at: nowIso,
       }));
 
       const { error } = await supabase.from('habits').insert(rows);
@@ -1185,22 +1149,7 @@ export async function bulkImportDataAction(
     for (const h of toUpdate) {
       const { error } = await supabase
         .from('habits')
-        .update({
-          title: h.title.trim().slice(0, 200),
-          description: h.serializedDescriptionPassOne.slice(0, 5000),
-          category: h.category,
-          color: h.color.trim(),
-          icon: h.icon.trim(),
-          type: h.type,
-          target_value: h.target_value ?? 1,
-          target_unit: typeof h.target_unit === 'string' ? h.target_unit.trim().slice(0, 50) : '',
-          frequency: h.frequency,
-          custom_days: h.custom_days ? [...new Set(h.custom_days)] : [],
-          archived: Boolean(h.archived),
-          sort_order: h.order === undefined ? 0 : Math.trunc(h.order),
-          replacement_habit_id: null,
-          updated_at: nowIso,
-        })
+        .update(buildImportHabitUpdatePayload(h, nowIso))
         .eq('id', h.id)
         .eq('user_id', user.id);
       if (error) {
@@ -1230,48 +1179,19 @@ export async function bulkImportDataAction(
     }
 
     // Batch upsert habit_logs (onConflict: 'habit_id,date')
-    const dedupedValidLogs = new Map<
-      string,
-      {
-        habit_id: string;
-        user_id: string;
-        date: string;
-        completed: boolean;
-        value: number;
-        status: HabitLogStatus;
-        updated_at: string;
-      }
-    >();
+    const dedupedValidLogs = new Map<string, HabitLogUpsertRow>();
     let invalidLogsSkipped = 0;
 
     for (const log of logs) {
-      if (
-        !log ||
-        !isValidUuid(log.habit_id) ||
-        !ownedHabitIds.has(log.habit_id) ||
-        !isValidCalendarDate(log.date) ||
-        !Number.isFinite(log.value) ||
-        log.value < 0 ||
-        log.value > 1_000_000
-      ) {
+      const validation = validateHabitLogInput(log, 'calendar');
+      if (!validation.valid || !ownedHabitIds.has(log.habit_id)) {
         invalidLogsSkipped++;
         continue;
       }
-      if (log.status !== undefined && !VALID_LOG_STATUSES.has(log.status)) {
-        invalidLogsSkipped++;
-        continue;
-      }
-      const resolvedStatus: HabitLogStatus =
-        log.status === 'skipped' ? 'skipped' : log.completed ? 'completed' : 'incomplete';
-      dedupedValidLogs.set(`${log.habit_id}_${log.date}`, {
-        habit_id: log.habit_id,
-        user_id: user.id,
-        date: log.date,
-        completed: resolvedStatus === 'skipped' ? false : Boolean(log.completed),
-        value: resolvedStatus === 'skipped' ? 0 : log.value,
-        status: resolvedStatus,
-        updated_at: nowIso,
-      });
+      dedupedValidLogs.set(
+        `${log.habit_id}_${log.date}`,
+        buildHabitLogUpsertRow(log, user.id, nowIso)
+      );
     }
 
     const logRows = [...dedupedValidLogs.values()];

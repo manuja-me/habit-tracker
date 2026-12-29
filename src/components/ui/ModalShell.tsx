@@ -126,7 +126,7 @@ export function ModalShell({
           className={`w-full max-h-[90dvh] flex flex-col bg-card text-main border border-main rounded-t-[12px] sm:rounded-[12px] shadow-dialog overflow-hidden dialog-panel-in pb-[env(safe-area-inset-bottom)] sm:pb-0 ${className}`}
         >
           <ModalPortalContext.Provider value={portalContainer}>
-            <div className="flex items-start justify-between gap-4 px-5 pt-5 pb-4 border-b border-subtle flex-shrink-0">
+            <div className="flex items-start justify-between gap-4 px-5 pt-5 pb-4 border-b border-subtle shrink-0">
               <div className="min-w-0">
                 <h2
                   id={titleId}
@@ -145,7 +145,7 @@ export function ModalShell({
                   type="button"
                   onClick={onClose}
                   aria-label="Close dialog"
-                  className="-mr-2 -mt-1.5 flex h-11 w-11 min-h-[44px] min-w-[44px] flex-shrink-0 items-center justify-center rounded-[8px] text-sub hover:bg-subtle hover:text-main transition-colors"
+                  className="-mr-2 -mt-1.5 flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-[8px] text-sub hover:bg-subtle hover:text-main transition-colors"
                 >
                   <X className="h-4 w-4" aria-hidden="true" />
                 </button>
@@ -155,7 +155,7 @@ export function ModalShell({
             <div className="flex-1 overflow-y-auto px-5 pt-4 pb-6">{children}</div>
 
             {footer ? (
-              <div className="flex flex-wrap items-center justify-end gap-2 px-5 py-3.5 border-t border-subtle bg-main/40 flex-shrink-0">
+              <div className="flex flex-wrap items-center justify-end gap-2 px-5 py-3.5 border-t border-subtle bg-main/40 shrink-0">
                 {footer}
               </div>
             ) : null}

@@ -4,17 +4,12 @@ import React, { createContext, useContext, useEffect, useState } from 'react';
 
 export type Theme = 'light' | 'dark';
 export type AccentId = 'terracotta' | 'forest' | 'ochre' | 'slate' | 'plum';
-/** @deprecated Use AccentId instead. Kept for backward compatibility. */
-export type GruvboxAccent = AccentId;
-
-type LegacyTheme = 'gruvbox-light' | 'gruvbox-dark' | 'oled';
-type LegacyAccent = 'orange' | 'aqua' | 'yellow' | 'green' | 'blue';
 
 interface ThemeContextType {
   theme: Theme;
   accent: AccentId;
-  setTheme: (theme: Theme | LegacyTheme) => void;
-  setAccent: (accent: AccentId | LegacyAccent) => void;
+  setTheme: (theme: Theme) => void;
+  setAccent: (accent: AccentId) => void;
   toggleTheme: () => void;
 }
 
@@ -86,7 +81,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     document.documentElement.setAttribute('data-accent', accent);
   }, [theme, accent]);
 
-  const setTheme = (newTheme: Theme | LegacyTheme) => {
+  const setTheme = (newTheme: Theme) => {
     const resolved = normalizeTheme(newTheme) ?? 'light';
     setThemeState(resolved);
     const root = document.documentElement;
@@ -103,7 +98,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const setAccent = (newAccent: AccentId | LegacyAccent) => {
+  const setAccent = (newAccent: AccentId) => {
     const resolved = normalizeAccent(newAccent);
     setAccentState(resolved);
     document.documentElement.setAttribute('data-accent', resolved);

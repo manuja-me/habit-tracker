@@ -1,24 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
-import { sanitizeRedirectPath } from '@/lib/auth/validation';
-
-const LOOPBACK_HOST_RE = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
+import { parseConfiguredAppOrigin, sanitizeRedirectPath } from '@/lib/auth/validation';
 
 function resolveRedirectOrigin(request: NextRequest): string {
-  const configured = process.env.NEXT_PUBLIC_APP_URL?.trim();
-  if (configured) {
-    try {
-      const parsed = new URL(configured);
-      const isLocal = parsed.protocol === 'http:' && LOOPBACK_HOST_RE.test(parsed.host);
-      if ((isLocal || parsed.protocol === 'https:') && !parsed.username && !parsed.password) {
-        return parsed.origin;
-      }
-    } catch {
-      // Fall back to request origin below
-    }
-  }
-
-  return request.nextUrl.origin;
+  return parseConfiguredAppOrigin(process.env.NEXT_PUBLIC_APP_URL) ?? request.nextUrl.origin;
 }
 
 export async function GET(request: NextRequest) {

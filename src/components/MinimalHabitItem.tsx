@@ -243,7 +243,7 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
         <div className="flex items-start sm:items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
           {isDraggable && (
             <div
-              className="hidden sm:flex items-center justify-center w-5 h-11 text-muted/60 hover:text-sub cursor-grab active:cursor-grabbing flex-shrink-0"
+              className="hidden sm:flex items-center justify-center w-5 h-11 text-muted/60 hover:text-sub cursor-grab active:cursor-grabbing shrink-0"
               title="Drag to reorder"
               aria-hidden="true"
             >
@@ -270,7 +270,7 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
                     ? `Mark ${habit.title} incomplete`
                     : `Mark ${habit.title} complete`
             }
-            className="flex-shrink-0 w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-[8px] hover:bg-subtle/60 transition-colors touch-manipulation"
+            className="shrink-0 w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-[8px] hover:bg-subtle/60 transition-colors touch-manipulation"
           >
             <span
               className={`w-6 h-6 rounded-[6px] flex items-center justify-center border transition-colors ${
@@ -301,7 +301,7 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
 
           {/* Subtle Category Icon */}
           <div
-            className="hidden sm:flex flex-shrink-0 w-7 h-7 rounded-[6px] items-center justify-center bg-subtle/70 text-sub"
+            className="hidden sm:flex shrink-0 w-7 h-7 rounded-[6px] items-center justify-center bg-subtle/70 text-sub"
             aria-hidden="true"
           >
             <HabitIconDisplay iconName={habit.icon} className="w-3.5 h-3.5" />
@@ -313,7 +313,7 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
               <button
                 type="button"
                 onClick={handleToggleClick}
-                className={`text-left text-[15px] font-sans font-medium leading-snug break-words transition-colors ${
+                className={`text-left text-[15px] font-sans font-medium leading-snug wrap-break-word transition-colors ${
                   isSkipped
                     ? 'text-sub'
                     : isDont
@@ -387,7 +387,7 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
         </div>
 
         {/* Right: Always-reachable Edit, Archive & Delete Actions */}
-        <div className="flex items-center gap-0.5 flex-shrink-0">
+        <div className="flex items-center gap-0.5 shrink-0">
           {isConfirmingDelete ? (
             <div className="flex items-center gap-1.5 rounded-[8px] border border-[var(--destructive)]/40 bg-destructive-soft px-2 py-1">
               <span className="text-xs font-medium text-destructive">Delete?</span>

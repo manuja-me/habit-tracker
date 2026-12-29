@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { Calendar, Check, ShieldAlert, ShieldCheck, SkipForward } from 'lucide-react';
 import { Habit, HabitLog, HabitLogStatus } from '../lib/types';
 import {
