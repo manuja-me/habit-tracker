@@ -59,7 +59,7 @@ registerHooks({
     }
     if (specifier === './server/actions') {
       return {
-        url: 'data:text/javascript,export const getHabitsAndLogsAction = (...a) => globalThis.__testActions.getHabitsAndLogsAction(...a); export const getHistoricalHabitLogsAction = (...a) => globalThis.__testActions.getHistoricalHabitLogsAction(...a); export const saveHabitAction = (...a) => globalThis.__testActions.saveHabitAction(...a); export const deleteHabitAction = (...a) => globalThis.__testActions.deleteHabitAction(...a); export const saveHabitLogAction = (...a) => globalThis.__testActions.saveHabitLogAction(...a); export const saveHabitLogsBatchAction = async () => ({ success: true }); export const reorderHabitsAction = (...a) => globalThis.__testActions.reorderHabitsAction(...a); export const saveDayNoteAction = (...a) => globalThis.__testActions.saveDayNoteAction(...a);',
+        url: 'data:text/javascript,export const getHabitsAndLogsAction = (...a) => globalThis.__testActions.getHabitsAndLogsAction(...a); export const getHistoricalHabitLogsAction = (...a) => globalThis.__testActions.getHistoricalHabitLogsAction(...a); export const saveHabitAction = (...a) => globalThis.__testActions.saveHabitAction(...a); export const deleteHabitAction = (...a) => globalThis.__testActions.deleteHabitAction(...a); export const saveHabitLogAction = (...a) => globalThis.__testActions.saveHabitLogAction(...a); export const saveHabitLogsBatchAction = async () => ({ success: true }); export const reorderHabitsAction = (...a) => globalThis.__testActions.reorderHabitsAction(...a); export const saveDayNoteAction = (...a) => globalThis.__testActions.saveDayNoteAction(...a); export const savePausePeriodsAction = async () => ({ success: true });',
         shortCircuit: true,
       };
     }
@@ -552,7 +552,7 @@ test('no-op toggleHabit and saveHabitLogsBatch preserve logs reference identity 
   assert.equal(useHabitStore().logs[key]?.value, 0);
 });
 
-test('loadHistoricalLogs emits zero notifications before resolution or on failed fetches, and one notification when isHistoryLoaded becomes true', async () => {
+test('loadHistoricalLogs emits one notification on start and one on completion/failure, and zero when already loaded', async () => {
   clearLocalUserData();
   storage.clear();
 
@@ -594,11 +594,12 @@ test('loadHistoricalLogs emits zero notifications before resolution or on failed
   });
   await initialSync;
 
-  assert.equal('isLoadingHistory' in useHabitStore(), false);
+  assert.equal(useHabitStore().isLoadingHistory, false);
+  assert.equal(useHabitStore().historyError, null);
   assert.equal(useHabitStore().isHistoryLoaded, false);
 
   try {
-    // 1. Failed fetch (success: false) triggers zero notifications before and after resolution
+    // 1. Failed fetch (success: false) notifies on start and once on failure with historyError
     let resolveHistory = null;
     historicalLogsHandler = () =>
       new Promise((resolve) => {
@@ -609,19 +610,22 @@ test('loadHistoricalLogs emits zero notifications before resolution or on failed
     const failedLoad = useHabitStore().loadHistoricalLogs();
     assert.equal(
       subscriberNotifications,
-      0,
-      'starting loadHistoricalLogs must not notify subscribers'
+      1,
+      'starting loadHistoricalLogs must emit one notification for isLoadingHistory=true'
     );
+    assert.equal(useHabitStore().isLoadingHistory, true);
     resolveHistory({ success: false, isConfigured: true, logs: {} });
     await failedLoad;
     assert.equal(
       subscriberNotifications,
-      0,
-      'failed loadHistoricalLogs must not notify subscribers'
+      2,
+      'failed loadHistoricalLogs must emit one completion notification'
     );
+    assert.equal(useHabitStore().isLoadingHistory, false);
     assert.equal(useHabitStore().isHistoryLoaded, false);
+    assert.ok(useHabitStore().historyError);
 
-    // 2. Unconfigured fetch (isConfigured: false) triggers zero notifications
+    // 2. Unconfigured fetch (isConfigured: false) notifies on start and once on completion
     historicalLogsHandler = () =>
       new Promise((resolve) => {
         resolveHistory = resolve;
@@ -629,17 +633,20 @@ test('loadHistoricalLogs emits zero notifications before resolution or on failed
 
     subscriberNotifications = 0;
     const unconfiguredLoad = useHabitStore().loadHistoricalLogs();
-    assert.equal(subscriberNotifications, 0);
+    assert.equal(subscriberNotifications, 1);
+    assert.equal(useHabitStore().historyError, null);
     resolveHistory({ success: true, isConfigured: false, logs: {} });
     await unconfiguredLoad;
     assert.equal(
       subscriberNotifications,
-      0,
-      'unconfigured loadHistoricalLogs must not notify subscribers'
+      2,
+      'unconfigured loadHistoricalLogs must emit one completion notification'
     );
+    assert.equal(useHabitStore().isLoadingHistory, false);
     assert.equal(useHabitStore().isHistoryLoaded, false);
+    assert.ok(useHabitStore().historyError);
 
-    // 3. Rejected fetch triggers zero notifications
+    // 3. Rejected fetch notifies on start and once on rejection
     let rejectHistory = null;
     historicalLogsHandler = () =>
       new Promise((_, reject) => {
@@ -648,17 +655,19 @@ test('loadHistoricalLogs emits zero notifications before resolution or on failed
 
     subscriberNotifications = 0;
     const rejectedLoad = useHabitStore().loadHistoricalLogs();
-    assert.equal(subscriberNotifications, 0);
+    assert.equal(subscriberNotifications, 1);
     rejectHistory(new Error('network error'));
     await rejectedLoad;
     assert.equal(
       subscriberNotifications,
-      0,
-      'rejected loadHistoricalLogs must not notify subscribers'
+      2,
+      'rejected loadHistoricalLogs must emit one completion notification'
     );
+    assert.equal(useHabitStore().isLoadingHistory, false);
     assert.equal(useHabitStore().isHistoryLoaded, false);
+    assert.ok(useHabitStore().historyError);
 
-    // 4. Successful fetch emits zero notifications before resolution and exactly one on completion
+    // 4. Successful fetch emits one notification on start and one on completion
     historicalLogsHandler = () =>
       new Promise((resolve) => {
         resolveHistory = resolve;
@@ -668,16 +677,18 @@ test('loadHistoricalLogs emits zero notifications before resolution or on failed
     const successLoad = useHabitStore().loadHistoricalLogs();
     assert.equal(
       subscriberNotifications,
-      0,
-      'in-flight loadHistoricalLogs must not notify subscribers before resolution'
+      1,
+      'in-flight loadHistoricalLogs must emit one notification for isLoadingHistory=true'
     );
     resolveHistory({ success: true, isConfigured: true, logs: {} });
     await successLoad;
     assert.equal(
       subscriberNotifications,
-      1,
-      'successful loadHistoricalLogs must emit exactly one notification when isHistoryLoaded becomes true'
+      2,
+      'successful loadHistoricalLogs must emit exactly one completion notification'
     );
+    assert.equal(useHabitStore().isLoadingHistory, false);
+    assert.equal(useHabitStore().historyError, null);
     assert.equal(useHabitStore().isHistoryLoaded, true);
 
     // 5. Subsequent call once loaded is a no-op with zero notifications

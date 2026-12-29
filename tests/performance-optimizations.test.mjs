@@ -764,6 +764,56 @@ test('saveHabitLogsBatchAction bulk upserts directly in 2 total hops and maps 42
     assert.equal(projectNoGroupErr.error, 'Failed to save project');
   }
 
+  // When a mixed batch hits 23503/42501, partitions owned vs. unowned habits and upserts owned logs
+  const unownedMock = createMockSupabase({
+    query(state) {
+      if (state.table === 'habit_logs' && state.op === 'upsert') {
+        if (state.payload.some((row) => row.habit_id !== HABIT_1)) {
+          return { data: null, error: { code: '23503', message: 'fk violation' } };
+        }
+        return { data: null, error: null };
+      }
+      if (state.table === 'habits' && state.op === 'select') {
+        return { data: [{ id: HABIT_1 }], error: null };
+      }
+      return { data: null, error: null };
+    },
+  });
+  harness.supabaseClient = unownedMock;
+  const partial = await saveHabitLogsBatchAction(
+    [
+      {
+        id: 'a',
+        habit_id: HABIT_1,
+        date: '2026-12-24',
+        completed: true,
+        value: 1,
+        created_at: '2026-12-25T00:00:00.000Z',
+        updated_at: '2026-12-25T00:00:00.000Z',
+      },
+      {
+        id: 'b',
+        habit_id: HABIT_2,
+        date: '2026-12-24',
+        completed: true,
+        value: 1,
+        created_at: '2026-12-25T00:00:00.000Z',
+        updated_at: '2026-12-25T00:00:00.000Z',
+      },
+    ],
+    USER_ID
+  );
+  assert.equal(partial.success, true);
+  assert.deepEqual(partial.missingHabitIds, [HABIT_2]);
+  const logUpserts = unownedMock.calls.filter((c) => c.table === 'habit_logs');
+  assert.equal(
+    logUpserts.length,
+    2,
+    'Initial batch upsert fails with 23503, then owned subset succeeds'
+  );
+  assert.equal(logUpserts[1].payload.length, 1);
+  assert.equal(logUpserts[1].payload[0].habit_id, HABIT_1);
+
   // Unmapped DB error codes fall back to the action's generic default error message
   harness.supabaseClient = createMockSupabase({
     query() {

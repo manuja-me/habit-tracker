@@ -69,6 +69,7 @@ export interface HandleAppShortcutOptions {
   displayedDailyHabits: Habit[];
   safeFocusedIndex: number;
   onNavigateHabit: (nextIndex: number) => void;
+  onReorderFocusedHabit?: (habitId: string, delta: -1 | 1) => void;
   logs: Record<string, HabitLog>;
   selectedDate: string;
   setSelectedDate: (date: string) => void;
@@ -77,6 +78,8 @@ export interface HandleAppShortcutOptions {
   onOpenSettingsModal: () => void;
   onOpenShortcutsModal: () => void;
   setActiveTab: (tab: ActiveTab) => void;
+  isDesktopViewport?: boolean;
+  onFocusPlannerSidebar?: () => void;
   onUndo?: () => boolean | void;
   hasAriaModal?: () => boolean;
 }
@@ -133,13 +136,13 @@ export function handleAppShortcutKeyDown(
     return true;
   }
 
-  if (e.ctrlKey || e.metaKey || e.altKey) {
+  if (e.ctrlKey || e.metaKey) {
     return false;
   }
 
   if (
     isEditableTarget ||
-    (isElement && e.key === ' ' && target.closest(NATIVE_SPACE_TARGET_SELECTOR))
+    (isElement && e.key === ' ' && !e.altKey && target.closest(NATIVE_SPACE_TARGET_SELECTOR))
   ) {
     return false;
   }
@@ -148,6 +151,22 @@ export function handleAppShortcutKeyDown(
       ? options.displayedDailyHabits[options.safeFocusedIndex]
       : undefined;
   const isInsideHabitList = isElement && Boolean(target.closest(HABIT_LIST_CONTAINER_SELECTOR));
+
+  // Alt+ArrowUp / Alt+ArrowDown reorders the focused habit within its section
+  if (e.altKey) {
+    if (
+      habit &&
+      isInsideHabitList &&
+      options.onReorderFocusedHabit &&
+      (key === 'arrowdown' || key === 'arrowup')
+    ) {
+      e.preventDefault();
+      const delta: -1 | 1 = key === 'arrowdown' ? 1 : -1;
+      options.onReorderFocusedHabit(habit.id, delta);
+      return true;
+    }
+    return false;
+  }
 
   // ArrowUp, ArrowDown, and Space are scoped to the habit list container so normal page scrolling works elsewhere
   if (habit && isInsideHabitList && (key === 'arrowdown' || key === 'arrowup')) {
@@ -213,7 +232,12 @@ export function handleAppShortcutKeyDown(
   const targetTab = NUMERIC_TAB_SHORTCUTS.get(e.key);
   if (targetTab) {
     e.preventDefault();
-    options.setActiveTab(targetTab);
+    if (targetTab === 'planner' && options.isDesktopViewport) {
+      options.setActiveTab('today');
+      options.onFocusPlannerSidebar?.();
+    } else {
+      options.setActiveTab(targetTab);
+    }
     return true;
   }
 
