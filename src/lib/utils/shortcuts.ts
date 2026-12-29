@@ -57,6 +57,7 @@ export interface ShortcutKeyEventLike {
   ctrlKey: boolean;
   metaKey: boolean;
   altKey: boolean;
+  shiftKey?: boolean;
   target: EventTarget | ShortcutTargetLike | null;
   preventDefault: () => void;
 }
@@ -76,6 +77,7 @@ export interface HandleAppShortcutOptions {
   onOpenSettingsModal: () => void;
   onOpenShortcutsModal: () => void;
   setActiveTab: (tab: ActiveTab) => void;
+  onUndo?: () => boolean | void;
   hasAriaModal?: () => boolean;
 }
 
@@ -104,32 +106,43 @@ export function handleAppShortcutKeyDown(
   e: ShortcutKeyEventLike,
   options: HandleAppShortcutOptions
 ): boolean {
-  if (
-    options.hasOpenModal ||
-    e.defaultPrevented ||
-    e.isComposing ||
-    e.ctrlKey ||
-    e.metaKey ||
-    e.altKey
-  ) {
+  if (options.hasOpenModal || e.defaultPrevented || e.isComposing) {
     return false;
   }
 
   const target = e.target;
   const isElement = isTargetElement(target);
-  if (
-    isElement &&
-    (target.closest(EDITABLE_TARGET_SELECTOR) ||
-      (e.key === ' ' && target.closest(NATIVE_SPACE_TARGET_SELECTOR)))
-  ) {
-    return false;
-  }
+  const isEditableTarget = isElement && Boolean(target.closest(EDITABLE_TARGET_SELECTOR));
 
   if (options.hasAriaModal?.()) {
     return false;
   }
 
   const key = e.key.toLowerCase();
+
+  // Ctrl+Z / Cmd+Z (without Alt or Shift) triggers undo even when single-key shortcuts are disabled
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && key === 'z') {
+    if (isEditableTarget || !options.onUndo) {
+      return false;
+    }
+    const didUndo = options.onUndo();
+    if (didUndo === false) {
+      return false;
+    }
+    e.preventDefault();
+    return true;
+  }
+
+  if (e.ctrlKey || e.metaKey || e.altKey) {
+    return false;
+  }
+
+  if (
+    isEditableTarget ||
+    (isElement && e.key === ' ' && target.closest(NATIVE_SPACE_TARGET_SELECTOR))
+  ) {
+    return false;
+  }
   const habit =
     options.activeTab === 'today'
       ? options.displayedDailyHabits[options.safeFocusedIndex]

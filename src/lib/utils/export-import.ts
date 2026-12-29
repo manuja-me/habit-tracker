@@ -1343,35 +1343,3 @@ export function planTwoPassHabitImport(
 
   return { passOneHabits, passTwoLinks };
 }
-
-/**
- * Applies Skip or Overwrite duplicate resolution for habit logs.
- */
-export function resolveLogDuplicates(
-  incomingLogs: HabitLog[],
-  existingLogKeys: Set<string>,
-  mode: ImportDuplicateMode
-): {
-  logsToWrite: HabitLog[];
-  skippedCount: number;
-  overwrittenCount: number;
-} {
-  const logsToWrite: HabitLog[] = [];
-  let skippedCount = 0;
-  let overwrittenCount = 0;
-
-  for (const log of incomingLogs) {
-    const key = `${log.habit_id}_${log.date}`;
-    const isDuplicate = existingLogKeys.has(key);
-    if (isDuplicate && mode === 'skip') {
-      skippedCount++;
-      continue;
-    }
-    if (isDuplicate && mode === 'overwrite') {
-      overwrittenCount++;
-    }
-    logsToWrite.push(log);
-  }
-
-  return { logsToWrite, skippedCount, overwrittenCount };
-}

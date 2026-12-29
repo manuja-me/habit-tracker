@@ -54,7 +54,6 @@ const {
   previewJsonImport,
   previewCsvImport,
   planTwoPassHabitImport,
-  resolveLogDuplicates,
 } = await import('../src/lib/utils/export-import.ts');
 
 const { calculateHabitStats } = await import('../src/lib/utils/streaks.ts');
@@ -438,17 +437,6 @@ test('previewCsvImport creates missing habits, matches existing habits, flags ma
   // CSV import must not overwrite existing matched habit metadata
   assert.equal(res.preview.habitsToImport.length, 1);
   assert.equal(res.preview.habitsToImport[0].title, 'Read Books');
-
-  // Duplicate resolution: skip vs overwrite
-  const existingKeys = new Set(Object.keys(existingLogs));
-  const skipped = resolveLogDuplicates(res.preview.logsToImport, existingKeys, 'skip');
-  assert.equal(skipped.skippedCount, 1);
-  assert.equal(skipped.logsToWrite.length, 3);
-
-  const overwritten = resolveLogDuplicates(res.preview.logsToImport, existingKeys, 'overwrite');
-  assert.equal(overwritten.skippedCount, 0);
-  assert.equal(overwritten.overwrittenCount, 1);
-  assert.equal(overwritten.logsToWrite.length, 4);
 });
 
 test('planTwoPassHabitImport clears replacement_habit_id in Pass 1 and links only valid owned targets in Pass 2', () => {

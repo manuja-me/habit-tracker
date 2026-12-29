@@ -13,6 +13,19 @@ export function isValidEmail(email: string | null | undefined): boolean {
   return trimmed.length >= 5 && trimmed.length <= 254 && EMAIL_RE.test(trimmed);
 }
 
+export function validateEmail(
+  email: string
+): { valid: true; email: string } | { valid: false; error: string } {
+  if (typeof email !== 'string') {
+    return { valid: false, error: 'Please enter a valid email address.' };
+  }
+  const normalized = email.trim().toLowerCase();
+  if (!isValidEmail(normalized)) {
+    return { valid: false, error: 'Please enter a valid email address.' };
+  }
+  return { valid: true, email: normalized };
+}
+
 export function validatePassword(password: string): { valid: boolean; error?: string } {
   if (typeof password !== 'string') {
     return { valid: false, error: 'Password is required.' };
