@@ -3,7 +3,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, Flame, LucideIcon, Share2 } from 'lucide-react';
 import { loadHistoricalLogs, shallowEqual, useHabitStoreSelector } from '../lib/store';
-import { Habit, HabitLog, HabitStats, HeatmapCalendarDay, HeatmapDay } from '../lib/types';
+import {
+  Habit,
+  HabitLog,
+  HabitStats,
+  HeatmapCalendarDay,
+  HeatmapDay,
+  PausePeriod,
+} from '../lib/types';
 import { getRecentHistoryWindowStartDate, hasHabitsOlderThanRecentWindow } from '../lib/utils/date';
 import { getHabitIcon } from '../lib/utils/icons';
 import {
@@ -19,6 +26,7 @@ interface MinimalHeatmapProps {
   habits: Habit[];
   logs: Record<string, HabitLog>;
   statsMap?: Record<string, HabitStats>;
+  pausePeriods?: PausePeriod[];
   onOpenShareModal?: () => void;
   onOpenAddModal?: (nature?: 'do' | 'dont') => void;
   onOpenImportModal?: () => void;
@@ -364,6 +372,7 @@ interface HabitHeatmapRowProps {
   stats: HabitStats;
   habitLogs: Record<string, HabitLog>;
   calendarWindow: HeatmapCalendarDay[];
+  pausePeriods?: PausePeriod[];
   selectedDate: string | null;
   isIntersecting: boolean;
   onSelectDay: (day: HeatmapDay, scopeLabel: string) => void;
@@ -383,6 +392,7 @@ function areHabitHeatmapRowPropsEqual(
     prev.icon === next.icon &&
     prev.habitLogs === next.habitLogs &&
     prev.calendarWindow === next.calendarWindow &&
+    prev.pausePeriods === next.pausePeriods &&
     prev.selectedDate === next.selectedDate &&
     prev.isIntersecting === next.isIntersecting &&
     prev.onSelectDay === next.onSelectDay &&
@@ -404,6 +414,7 @@ const HabitHeatmapRow = React.memo(function HabitHeatmapRow({
   stats,
   habitLogs,
   calendarWindow,
+  pausePeriods,
   selectedDate,
   isIntersecting,
   onSelectDay,
@@ -420,8 +431,8 @@ const HabitHeatmapRow = React.memo(function HabitHeatmapRow({
     if (!shouldMountGrid) {
       return null;
     }
-    return generateHeatmapData([habit], habitLogs, 364, habit.id, calendarWindow);
-  }, [shouldMountGrid, habit, habitLogs, calendarWindow]);
+    return generateHeatmapData([habit], habitLogs, 364, habit.id, calendarWindow, pausePeriods);
+  }, [shouldMountGrid, habit, habitLogs, calendarWindow, pausePeriods]);
 
   const rowRefCallback = useCallback(
     (node: HTMLDivElement | null) => {
@@ -532,6 +543,7 @@ export function MinimalHeatmap({
   habits,
   logs,
   statsMap,
+  pausePeriods,
   onOpenShareModal,
   onOpenAddModal,
   onOpenImportModal,
@@ -570,13 +582,26 @@ export function MinimalHeatmap({
   const resolvedStatsByHabit = useMemo(() => {
     const map = new Map<string, HabitStats>();
     for (const habit of activeHabits) {
-      map.set(habit.id, statsMap?.[habit.id] ?? calculateHabitStats(habit, logs));
+      map.set(
+        habit.id,
+        pausePeriods?.length
+          ? (statsMap?.[habit.id] ??
+              calculateHabitStats(habit, logs, undefined, undefined, pausePeriods))
+          : (statsMap?.[habit.id] ?? calculateHabitStats(habit, logs))
+      );
     }
     return map;
-  }, [activeHabits, logs, statsMap]);
+  }, [activeHabits, logs, statsMap, pausePeriods]);
 
   const { overallHeatmapData, activeDays, totalCheckins } = useMemo(() => {
-    const overall = generateHeatmapData(activeHabits, logs, 364, undefined, calendarWindow);
+    const overall = generateHeatmapData(
+      activeHabits,
+      logs,
+      364,
+      undefined,
+      calendarWindow,
+      pausePeriods
+    );
 
     let activeDaysCount = 0;
     let totalCheckinsCount = 0;
@@ -592,7 +617,7 @@ export function MinimalHeatmap({
       activeDays: activeDaysCount,
       totalCheckins: totalCheckinsCount,
     };
-  }, [activeHabits, logs, calendarWindow]);
+  }, [activeHabits, logs, calendarWindow, pausePeriods]);
 
   const [rowVisibility, setRowVisibility] = useState<ReadonlyMap<string, boolean>>(() => new Map());
   const observerRef = useRef<IntersectionObserver | null>(null);
@@ -883,6 +908,7 @@ export function MinimalHeatmap({
                   stats={stats}
                   habitLogs={habitLogs}
                   calendarWindow={calendarWindow}
+                  pausePeriods={pausePeriods}
                   selectedDate={activeDetail?.scopeLabel === habit.title ? activeDetail.date : null}
                   isIntersecting={isIntersecting}
                   onSelectDay={handleSelectDay}

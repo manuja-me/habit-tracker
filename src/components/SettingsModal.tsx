@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Archive,
   Bell,
@@ -8,17 +8,20 @@ import {
   ChevronRight,
   Clock,
   Download,
+  Edit3,
   ExternalLink,
   FileJson,
   FileSpreadsheet,
   Loader2,
   LogOut,
+  Luggage,
   RotateCcw,
   Share2,
   Trash2,
   Upload,
   User,
 } from 'lucide-react';
+import { addDays } from 'date-fns';
 import { GithubIcon } from './ui/GithubIcon';
 import { ModalShell } from './ui/ModalShell';
 import { InlineConfirm } from './ui/InlineConfirm';
@@ -30,6 +33,18 @@ import { validateDisplayName, validatePassword } from '../lib/auth/validation';
 import { changePasswordAction, updateProfileAction, type AppUser } from '../lib/server/auth';
 import { exportFullHistoryAction } from '../lib/server/actions';
 import { buildCsvExport, buildJsonBackup, getExportFilename } from '../lib/utils/export-import';
+import { formatDate, getTodayDateString, parseDate } from '../lib/utils/date';
+import {
+  formatPauseDateRange,
+  getActivePausePeriod,
+  getPauseDurationDays,
+  MAX_PAUSE_LABEL_LENGTH,
+  MAX_PAUSE_PERIODS,
+  sortPausePeriods,
+  validatePausePeriodInput,
+  validatePausePeriodsList,
+} from '../lib/utils/pause-periods';
+import type { PausePeriod } from '../lib/types';
 
 export type SettingsTab = 'preferences' | 'data' | 'account';
 
@@ -48,6 +63,7 @@ export interface SettingsModalProps {
   onTriggerAbsenceCheck?: () => void;
   onSignOut: () => void | Promise<void>;
   onProfileUpdated?: (user: AppUser) => void;
+  initialSection?: 'vacation' | null;
 }
 
 const SETTINGS_TABS: { id: SettingsTab; label: string }[] = [
@@ -96,14 +112,18 @@ function SettingsModalDialog({
   onTriggerAbsenceCheck,
   onSignOut,
   onProfileUpdated,
+  initialSection = null,
 }: SettingsModalProps) {
   const {
     allHabits,
     logs,
     dayNotes,
+    pausePeriods,
     archivedHabits,
     restoreHabit,
     deleteHabit,
+    savePausePeriods,
+    resumeEarly,
     isCloudReady,
     currentUser,
   } = useHabitStore();
@@ -114,6 +134,112 @@ function SettingsModalDialog({
   const archivedHeadingRef = useRef<HTMLHeadingElement>(null);
   const archivedDeleteTriggerRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const archivedRestoreButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const vacationSectionRef = useRef<HTMLElement>(null);
+
+  const todayStr = getTodayDateString();
+  const defaultEndDate = formatDate(addDays(parseDate(todayStr), 6));
+  const [pauseStartDate, setPauseStartDate] = useState(todayStr);
+  const [pauseEndDate, setPauseEndDate] = useState(defaultEndDate);
+  const [pauseLabel, setPauseLabel] = useState('');
+  const [editingPauseId, setEditingPauseId] = useState<string | null>(null);
+  const [isSavingPause, setIsSavingPause] = useState(false);
+  const [pauseMsg, setPauseMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  const activeTodayPause = getActivePausePeriod(todayStr, pausePeriods);
+  const sortedPausePeriods = sortPausePeriods(pausePeriods);
+
+  useEffect(() => {
+    if (initialSection === 'vacation' && currentTab === 'preferences') {
+      vacationSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, [initialSection, currentTab]);
+
+  const resetPauseForm = () => {
+    setEditingPauseId(null);
+    setPauseStartDate(todayStr);
+    setPauseEndDate(defaultEndDate);
+    setPauseLabel('');
+  };
+
+  const handleSavePauseSubmit = (e: React.SubmitEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (isSavingPause) return;
+    setPauseMsg(null);
+
+    const validated = validatePausePeriodInput({
+      id:
+        editingPauseId ??
+        (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `pause-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`),
+      start_date: pauseStartDate,
+      end_date: pauseEndDate,
+      label: pauseLabel,
+    });
+
+    if (!validated.valid) {
+      setPauseMsg({ type: 'err', text: validated.error || 'Enter a valid pause date range.' });
+      return;
+    }
+
+    const nextPeriods: PausePeriod[] = editingPauseId
+      ? pausePeriods.map((p) => (p.id === editingPauseId ? validated.period : p))
+      : [...pausePeriods, validated.period];
+
+    const listCheck = validatePausePeriodsList(nextPeriods);
+    if (!listCheck.valid) {
+      setPauseMsg({ type: 'err', text: listCheck.error || 'Could not save pause period.' });
+      return;
+    }
+
+    setIsSavingPause(true);
+    try {
+      savePausePeriods(listCheck.periods);
+      setPauseMsg({
+        type: 'ok',
+        text: editingPauseId ? 'Pause period updated.' : 'Vacation pause saved.',
+      });
+      resetPauseForm();
+    } finally {
+      setIsSavingPause(false);
+    }
+  };
+
+  const handleEditPausePeriod = (period: PausePeriod) => {
+    setEditingPauseId(period.id);
+    setPauseStartDate(period.start_date);
+    setPauseEndDate(period.end_date);
+    setPauseLabel(period.label ?? '');
+    setPauseMsg(null);
+  };
+
+  const handleDeletePausePeriod = (periodId: string) => {
+    if (isSavingPause) return;
+    setIsSavingPause(true);
+    setPauseMsg(null);
+    try {
+      const next = pausePeriods.filter((p) => p.id !== periodId);
+      savePausePeriods(next);
+      if (editingPauseId === periodId) {
+        resetPauseForm();
+      }
+      setPauseMsg({ type: 'ok', text: 'Pause period removed.' });
+    } finally {
+      setIsSavingPause(false);
+    }
+  };
+
+  const handleResumeEarlyClick = () => {
+    if (isSavingPause) return;
+    setIsSavingPause(true);
+    setPauseMsg(null);
+    try {
+      resumeEarly(todayStr);
+      setPauseMsg({ type: 'ok', text: 'Vacation mode ended. Habits resumed for today.' });
+    } finally {
+      setIsSavingPause(false);
+    }
+  };
 
   const selectTab = (tab: SettingsTab) => {
     setUncontrolledTab(tab);
@@ -248,6 +374,7 @@ function SettingsModalDialog({
       let exportHabits = allHabits;
       let exportLogs = Object.values(logs);
       let exportNotes = dayNotes;
+      let exportPausePeriods = pausePeriods;
       let usedLocalFallback = !isCloudReady;
 
       if (isCloudReady && currentUser?.id) {
@@ -256,6 +383,7 @@ function SettingsModalDialog({
           exportHabits = res.habits;
           exportLogs = res.logs;
           exportNotes = res.dayNotes || {};
+          exportPausePeriods = res.pausePeriods ?? pausePeriods;
         } else if (!res.isConfigured) {
           usedLocalFallback = true;
         } else {
@@ -273,6 +401,7 @@ function SettingsModalDialog({
           habits: exportHabits,
           logs: exportLogs,
           dayNotes: exportNotes,
+          pausePeriods: exportPausePeriods,
         });
         triggerFileDownload(
           JSON.stringify(backup, null, 2),
@@ -422,6 +551,224 @@ function SettingsModalDialog({
                     </button>
                   );
                 })}
+              </div>
+            </section>
+
+            {/* Vacation Mode */}
+            <section ref={vacationSectionRef} className="space-y-3 py-5">
+              <div className="flex items-baseline justify-between gap-2">
+                <h3 className="text-sm font-medium text-main">Vacation mode</h3>
+                {sortedPausePeriods.length > 0 ? (
+                  <span className="font-mono text-xs tabular-nums text-muted">
+                    {sortedPausePeriods.length}/{MAX_PAUSE_PERIODS}
+                  </span>
+                ) : null}
+              </div>
+
+              <div className="space-y-4 rounded-[8px] border border-subtle bg-main/60 p-3.5">
+                <div className="flex items-start gap-2.5">
+                  <Luggage className="mt-0.5 h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-medium text-main">
+                      Pause all habits for travel or rest
+                    </div>
+                    <p className="text-xs text-sub leading-relaxed">
+                      Freeze build, quit, and weekly streaks across a date range and mute daily
+                      reminders without breaking your history.
+                    </p>
+                  </div>
+                </div>
+
+                {activeTodayPause ? (
+                  <div className="flex flex-col gap-2.5 rounded-[8px] border border-dashed border-main bg-subtle/50 p-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium text-main">Active pause today</div>
+                      <div className="font-mono text-xs tabular-nums text-sub">
+                        {formatPauseDateRange(
+                          activeTodayPause.start_date,
+                          activeTodayPause.end_date
+                        )}
+                        {activeTodayPause.label ? ` · ${activeTodayPause.label}` : ''}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isSavingPause}
+                      onClick={handleResumeEarlyClick}
+                      className="min-h-[40px] shrink-0 rounded-[8px] bg-(--text-main) px-3.5 text-xs font-medium text-(--bg-main) transition-opacity hover:opacity-90 disabled:opacity-50"
+                    >
+                      Resume early
+                    </button>
+                  </div>
+                ) : null}
+
+                <form onSubmit={handleSavePauseSubmit} className="space-y-3" noValidate>
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <div>
+                      <label
+                        htmlFor="vacation-start-date"
+                        className="mb-1 block text-xs font-medium text-sub"
+                      >
+                        Start date
+                      </label>
+                      <input
+                        id="vacation-start-date"
+                        type="date"
+                        value={pauseStartDate}
+                        onChange={(e) => {
+                          setPauseStartDate(e.target.value);
+                          if (pauseMsg) setPauseMsg(null);
+                        }}
+                        className="input-editorial font-mono text-xs tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="vacation-end-date"
+                        className="mb-1 block text-xs font-medium text-sub"
+                      >
+                        End date
+                      </label>
+                      <input
+                        id="vacation-end-date"
+                        type="date"
+                        min={pauseStartDate || undefined}
+                        value={pauseEndDate}
+                        onChange={(e) => {
+                          setPauseEndDate(e.target.value);
+                          if (pauseMsg) setPauseMsg(null);
+                        }}
+                        className="input-editorial font-mono text-xs tabular-nums"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="vacation-label"
+                      className="mb-1 block text-xs font-medium text-sub"
+                    >
+                      Label (optional)
+                    </label>
+                    <input
+                      id="vacation-label"
+                      type="text"
+                      maxLength={MAX_PAUSE_LABEL_LENGTH}
+                      placeholder="Holiday travel, recovery week..."
+                      value={pauseLabel}
+                      onChange={(e) => {
+                        setPauseLabel(e.target.value);
+                        if (pauseMsg) setPauseMsg(null);
+                      }}
+                      className="input-editorial text-sm"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="submit"
+                      disabled={
+                        isSavingPause ||
+                        (!editingPauseId && sortedPausePeriods.length >= MAX_PAUSE_PERIODS)
+                      }
+                      className="btn-primary min-h-[40px] px-4 text-xs"
+                    >
+                      {isSavingPause ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      ) : null}
+                      <span>{editingPauseId ? 'Save changes' : 'Schedule pause'}</span>
+                    </button>
+                    {editingPauseId ? (
+                      <button
+                        type="button"
+                        onClick={resetPauseForm}
+                        className="btn-secondary min-h-[40px] px-3 text-xs"
+                      >
+                        Cancel
+                      </button>
+                    ) : null}
+                  </div>
+
+                  {pauseMsg ? (
+                    <p
+                      role={pauseMsg.type === 'err' ? 'alert' : 'status'}
+                      aria-live="polite"
+                      className={`text-xs font-medium ${
+                        pauseMsg.type === 'ok' ? 'text-positive' : 'text-destructive'
+                      }`}
+                    >
+                      {pauseMsg.text}
+                    </p>
+                  ) : null}
+                </form>
+
+                {sortedPausePeriods.length > 0 ? (
+                  <div
+                    role="list"
+                    aria-label="Scheduled pause periods"
+                    className="divide-y divide-(--border-subtle) rounded-[8px] border border-subtle bg-card"
+                  >
+                    {sortedPausePeriods.map((period) => {
+                      const status =
+                        period.start_date <= todayStr && period.end_date >= todayStr
+                          ? 'Active'
+                          : period.start_date > todayStr
+                            ? 'Upcoming'
+                            : 'Past';
+                      const durationDays = getPauseDurationDays(period.start_date, period.end_date);
+                      return (
+                        <div
+                          key={period.id}
+                          role="listitem"
+                          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-mono text-xs font-medium tabular-nums text-main">
+                                {formatPauseDateRange(period.start_date, period.end_date)}
+                              </span>
+                              <span
+                                className={`inline-flex items-center rounded-[4px] px-1.5 py-0.5 text-[11px] font-medium ${
+                                  status === 'Active'
+                                    ? 'bg-accent-soft text-accent'
+                                    : status === 'Upcoming'
+                                      ? 'bg-subtle text-sub'
+                                      : 'bg-subtle/60 text-muted'
+                                }`}
+                              >
+                                {status}
+                              </span>
+                            </div>
+                            <div className="text-xs text-sub">
+                              {period.label ? `${period.label} · ` : ''}
+                              {durationDays} {durationDays === 1 ? 'day' : 'days'}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleEditPausePeriod(period)}
+                              aria-label={`Edit pause period ${formatPauseDateRange(period.start_date, period.end_date)}`}
+                              className="flex h-9 w-9 items-center justify-center rounded-[8px] text-muted transition-colors hover:bg-subtle hover:text-main"
+                            >
+                              <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isSavingPause}
+                              onClick={() => void handleDeletePausePeriod(period.id)}
+                              aria-label={`Remove pause period ${formatPauseDateRange(period.start_date, period.end_date)}`}
+                              className="flex h-9 w-9 items-center justify-center rounded-[8px] text-muted transition-colors hover:bg-destructive-soft hover:text-destructive disabled:opacity-45"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : null}
               </div>
             </section>
 

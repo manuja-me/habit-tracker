@@ -12,7 +12,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { Habit, HabitLog, HabitLogStatus, HabitTimeOfDay } from '../lib/types';
+import { Habit, HabitLog, HabitLogStatus, HabitTimeOfDay, PausePeriod } from '../lib/types';
 import { isWeeklyQuotaHabit } from '../lib/utils/date';
 import { calculateHabitStats, getWeeklyQuotaProgress, isDaySuccessful } from '../lib/utils/streaks';
 import { calculateWeaningStatusMap } from '../lib/utils/tapering';
@@ -38,6 +38,7 @@ import {
   type CollapsedSectionsMap,
 } from '../lib/utils/time-of-day';
 import { MinimalHabitItem } from './MinimalHabitItem';
+import { VacationModeBanner } from './VacationModeBanner';
 import type { HabitFormData } from './HabitModal';
 import type { FocusTarget } from './ui/focusManagement';
 
@@ -148,6 +149,10 @@ interface DailyHabitsListProps {
   onDeleteHabit: (habitId: string) => void;
   onReorderHabits: (habits: Habit[]) => void;
   onOpenAddModal: (nature?: 'do' | 'dont') => void;
+  activePausePeriod?: PausePeriod | null;
+  pausePeriods?: PausePeriod[];
+  onEditPauseDates?: () => void;
+  onResumeEarly?: () => void;
   archivedHabits?: Habit[];
   showArchived?: boolean;
   onRestoreHabit?: (habitId: string) => void;
@@ -213,6 +218,10 @@ export function DailyHabitsList({
   onDeleteHabit,
   onReorderHabits,
   onOpenAddModal,
+  activePausePeriod = null,
+  pausePeriods,
+  onEditPauseDates,
+  onResumeEarly,
   archivedHabits = [],
   showArchived,
   onRestoreHabit,
@@ -376,11 +385,18 @@ export function DailyHabitsList({
     const map: Record<string, ReturnType<typeof getWeeklyQuotaProgress>> = {};
     for (const habit of displayedDailyHabits) {
       if (isWeeklyQuotaHabit(habit)) {
-        map[habit.id] = getWeeklyQuotaProgress(habit, logs, selectedDate);
+        map[habit.id] = getWeeklyQuotaProgress(
+          habit,
+          logs,
+          selectedDate,
+          undefined,
+          undefined,
+          pausePeriods
+        );
       }
     }
     return map;
-  }, [displayedDailyHabits, logs, selectedDate]);
+  }, [displayedDailyHabits, logs, selectedDate, pausePeriods]);
 
   const habitIndexMap = useMemo(() => {
     const map = new Map<string, number>();
@@ -766,6 +782,8 @@ export function DailyHabitsList({
             replacementHabit={replacementHabit}
             isReplacementCompleted={isReplacementCompleted}
             dateStr={selectedDate}
+            isPaused={Boolean(activePausePeriod)}
+            pausePeriods={pausePeriods}
             isFocused={globalIdx === safeFocusedIndex}
             isDraggable={true}
             isDragging={isDragging}
@@ -890,6 +908,14 @@ export function DailyHabitsList({
       <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
         {activeAnnouncement}
       </div>
+      {activePausePeriod && onResumeEarly && (
+        <VacationModeBanner
+          pausePeriod={activePausePeriod}
+          onEditDates={onEditPauseDates}
+          onResumeEarly={onResumeEarly}
+        />
+      )}
+
       {/* Composable Filter Bar & Inline Search (hidden when zero habits exist) */}
       {!isFirstRun && (
         <div className="space-y-3">

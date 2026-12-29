@@ -97,6 +97,7 @@ test('actions.ts enforces requireAuth via requireExpectedAccount and scopes ever
     'recordAccountVisitAction',
     'reorderHabitsAction',
     'saveDayNoteAction',
+    'savePausePeriodsAction',
     'getProjectsAction',
   ];
 

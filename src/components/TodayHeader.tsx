@@ -11,6 +11,7 @@ interface TodayHeaderProps {
   onSelectDate: (date: string) => void;
   completedCount: number;
   totalCount: number;
+  isPaused?: boolean;
 }
 
 export function TodayHeader({
@@ -18,6 +19,7 @@ export function TodayHeader({
   onSelectDate,
   completedCount,
   totalCount,
+  isPaused = false,
 }: TodayHeaderProps) {
   const isHydrated = useIsHydrated();
   const todayStr = isHydrated ? getTodayDateString() : selectedDate;
@@ -74,9 +76,13 @@ export function TodayHeader({
       <div className="w-full sm:w-64 space-y-1.5 shrink-0">
         <div className="flex items-center justify-between gap-3 text-xs">
           <span className="font-mono text-sub tabular-nums">
-            {totalCount === 0
-              ? 'No habits scheduled'
-              : `${completedCount} of ${totalCount} completed`}
+            {isPaused
+              ? totalCount === 0
+                ? 'Paused · 0 due'
+                : `Paused · ${completedCount} logged`
+              : totalCount === 0
+                ? 'No habits scheduled'
+                : `${completedCount} of ${totalCount} completed`}
           </span>
         </div>
 

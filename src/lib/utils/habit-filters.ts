@@ -1,4 +1,4 @@
-import type { Habit, HabitCategory, HabitLog } from '../types';
+import type { Habit, HabitCategory, HabitLog, PausePeriod } from '../types';
 import { getHabitCategoryLabel, HABIT_CATEGORIES, type HabitCategoryOption } from './categories';
 import { evaluateHabitDayState } from './streaks';
 import {
@@ -29,7 +29,8 @@ export function filterDailyHabits(
   categoryFilter: HabitCategoryFilter,
   selectedDate: string,
   logs: Record<string, HabitLog>,
-  searchQuery = ''
+  searchQuery = '',
+  pausePeriods?: readonly PausePeriod[]
 ): Habit[] {
   const trimmedQuery = searchQuery.trim().toLowerCase();
 
@@ -45,10 +46,30 @@ export function filterDailyHabits(
       }
     }
     if (statusFilter === 'completed') {
-      return evaluateHabitDayState(habit, selectedDate, logs) === 'completed';
+      return (
+        evaluateHabitDayState(
+          habit,
+          selectedDate,
+          logs,
+          undefined,
+          undefined,
+          undefined,
+          pausePeriods
+        ) === 'completed'
+      );
     }
     if (statusFilter === 'pending') {
-      return evaluateHabitDayState(habit, selectedDate, logs) === 'pending';
+      return (
+        evaluateHabitDayState(
+          habit,
+          selectedDate,
+          logs,
+          undefined,
+          undefined,
+          undefined,
+          pausePeriods
+        ) === 'pending'
+      );
     }
     return true;
   });

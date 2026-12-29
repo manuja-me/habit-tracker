@@ -34,6 +34,7 @@ CREATE TABLE public.profiles (
     display_name TEXT NOT NULL DEFAULT '',
     avatar_url TEXT,
     last_seen_at TIMESTAMPTZ,
+    pause_periods JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(pause_periods) = 'array'),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT profiles_display_name_len CHECK (char_length(display_name) <= 80),

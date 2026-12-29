@@ -6,11 +6,14 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Luggage,
   ShieldAlert,
   ShieldCheck,
   SkipForward,
 } from 'lucide-react';
-import { Habit, HabitLog, HabitLogStatus } from '../lib/types';
+import { Habit, HabitLog, HabitLogStatus, PausePeriod } from '../lib/types';
+import { getActivePausePeriod, isDateInPausePeriod } from '../lib/utils/pause-periods';
+import { VacationModeBanner } from './VacationModeBanner';
 import {
   formatDate,
   formatDayName,
@@ -44,6 +47,9 @@ interface WeeklyGridProps {
     value?: number,
     status?: HabitLogStatus
   ) => void;
+  pausePeriods?: PausePeriod[];
+  onEditPauseDates?: () => void;
+  onResumeEarly?: () => void;
   onOpenAddModal?: (nature?: 'do' | 'dont') => void;
   onOpenImportModal?: () => void;
 }
@@ -54,12 +60,23 @@ export function WeeklyGrid({
   selectedDate,
   onSelectDate,
   onToggle,
+  pausePeriods,
+  onEditPauseDates,
+  onResumeEarly,
   onOpenAddModal,
   onOpenImportModal,
 }: WeeklyGridProps) {
   const [isSkipMode, setIsSkipMode] = useState(false);
   const weekDays = useMemo(() => getWeekDays(selectedDate), [selectedDate]);
   const todayStr = getTodayDateString();
+  const activePausePeriod = useMemo(
+    () => getActivePausePeriod(selectedDate, pausePeriods),
+    [selectedDate, pausePeriods]
+  );
+  const hasPausedDayInWeek = useMemo(
+    () => weekDays.some((dStr) => isDateInPausePeriod(dStr, pausePeriods)),
+    [weekDays, pausePeriods]
+  );
 
   const handlePrevWeek = () => {
     onSelectDate(formatDate(subDays(parseDate(selectedDate), 7)));
@@ -79,7 +96,7 @@ export function WeeklyGrid({
     const isDont = habit.nature === 'dont';
     const isWeekly = isWeeklyQuotaHabit(habit);
     const weeklyProgress = isWeekly
-      ? getWeeklyQuotaProgress(habit, logs, weekDays[0], todayStr)
+      ? getWeeklyQuotaProgress(habit, logs, weekDays[0], todayStr, undefined, pausePeriods)
       : null;
     const IconComponent = getHabitIcon(habit.icon);
 
@@ -144,6 +161,8 @@ export function WeeklyGrid({
           const isSkipped = isHabitSkipped(log);
           const isCompleted = isHabitChecked(habit, log);
           const isSlippedUp = isHabitSlipped(habit, log);
+          const isDatePaused = isDateInPausePeriod(dStr, pausePeriods);
+          const isPausedCell = Boolean(isDatePaused && !isSkipped && (isDont || !isCompleted));
 
           const toggleSkip = () => {
             if (!canSkipDate) return;
@@ -180,6 +199,33 @@ export function WeeklyGrid({
           };
 
           const isDisabledInSkipMode = isSkipMode && !canSkipDate;
+
+          if (isPausedCell) {
+            return (
+              <td key={dStr} className={`py-2 px-1 text-center align-middle ${todayCellClass}`}>
+                <button
+                  type="button"
+                  disabled={isDont || isDisabledInSkipMode}
+                  onClick={handleCellClick}
+                  onContextMenu={handleCellContextMenu}
+                  aria-pressed={false}
+                  aria-label={
+                    isDont
+                      ? `${habit.title} on ${dayLabel}: paused for vacation`
+                      : `${habit.title} on ${dayLabel}: paused for vacation. Mark complete voluntarily`
+                  }
+                  title={
+                    isDont
+                      ? 'Paused for vacation (streak protected)'
+                      : 'Paused for vacation (streak protected). Click to log voluntarily'
+                  }
+                  className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-[8px] inline-flex items-center justify-center transition-[background-color,border-color,color,transform] duration-150 touch-manipulation border border-dashed border-strong bg-subtle/70 text-muted hover:border-accent hover:text-sub disabled:cursor-default disabled:hover:border-strong disabled:hover:text-muted"
+                >
+                  <Luggage className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </td>
+            );
+          }
 
           if (isSkipped) {
             return (
@@ -298,8 +344,17 @@ export function WeeklyGrid({
   return (
     <section
       aria-labelledby="weekly-overview-heading"
-      className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6"
+      className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6 space-y-4"
     >
+      {activePausePeriod && onResumeEarly && (
+        <VacationModeBanner
+          pausePeriod={activePausePeriod}
+          onEditDates={onEditPauseDates}
+          onResumeEarly={onResumeEarly}
+          compact={true}
+        />
+      )}
+
       <div className="bg-card border border-main rounded-[12px] p-4 sm:p-6 overflow-hidden">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-4 border-b border-subtle">
           <div>
@@ -500,6 +555,17 @@ export function WeeklyGrid({
                   </span>
                   <span>Skipped</span>
                 </span>
+                {hasPausedDayInWeek && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span
+                      className="w-3.5 h-3.5 rounded-[4px] bg-subtle/70 border border-dashed border-strong inline-flex items-center justify-center text-muted"
+                      aria-hidden="true"
+                    >
+                      <Luggage className="w-2.5 h-2.5" />
+                    </span>
+                    <span>Paused</span>
+                  </span>
+                )}
               </div>
             </div>
           </>
