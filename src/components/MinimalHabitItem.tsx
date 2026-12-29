@@ -42,6 +42,8 @@ import { calculateWeaningStatus, type WeaningStatus } from '../lib/utils/taperin
 import type { ReorderDirection } from '../lib/utils/habit-reorder';
 import { ActionMenu, type ActionMenuItem } from './ui/ActionMenu';
 import { Progress } from './ui/progress';
+import { InlineConfirm } from './ui/InlineConfirm';
+import type { FocusTarget } from './ui/focusManagement';
 
 const UrgeSurferModal = dynamic(
   () => import('./UrgeSurferModal').then((mod) => mod.UrgeSurferModal),
@@ -85,6 +87,7 @@ export interface MinimalHabitItemProps {
   onEdit: (habit: Habit) => void;
   onArchive?: (habitId: string) => void;
   onDelete: (habitId: string) => void;
+  getDeleteFocusFallback?: (habitId: string) => FocusTarget[];
   onDragStart?: (habitId: string, e: React.DragEvent<HTMLDivElement>) => void;
   onDragOver?: (e: React.DragEvent<HTMLDivElement>) => void;
   onDrop?: (habitId: string, e: React.DragEvent<HTMLDivElement>) => void;
@@ -114,6 +117,7 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
   onEdit,
   onArchive,
   onDelete,
+  getDeleteFocusFallback,
   onDragStart,
   onDragOver,
   onDrop,
@@ -130,6 +134,8 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
   const notePopoverRef = useRef<HTMLDivElement | null>(null);
   const noteTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
+  const rowRef = useRef<HTMLDivElement>(null);
+  const deleteTriggerRef = useRef<HTMLButtonElement>(null);
   const didDragRef = useRef(false);
 
   const isNoteOpen = openNoteDate === dateStr;
@@ -360,6 +366,7 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
 
   return (
     <div
+      ref={rowRef}
       role="listitem"
       draggable={isDraggable && !isNoteOpen}
       onFocusCapture={onFocusRow ? handleFocusCapture : undefined}
@@ -531,23 +538,36 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
         {/* Right: Always-reachable Edit, Archive & Delete Actions */}
         <div className="flex items-center gap-0.5 shrink-0">
           {isConfirmingDelete ? (
-            <div className="flex items-center gap-1.5 rounded-[8px] border border-[var(--destructive)]/40 bg-destructive-soft px-2 py-1">
-              <span className="text-xs font-medium text-destructive">Delete?</span>
-              <button
-                type="button"
-                onClick={() => onDelete(habit.id)}
-                className="min-h-[32px] px-2 rounded-[6px] text-xs font-medium bg-destructive text-[var(--destructive-fg)] hover:opacity-90 transition-opacity"
-              >
-                Delete
-              </button>
-              <button
-                type="button"
-                onClick={() => setIsConfirmingDelete(false)}
-                className="min-h-[32px] px-2 rounded-[6px] text-xs font-medium text-sub hover:text-main hover:bg-subtle transition-colors"
-              >
-                Cancel
-              </button>
-            </div>
+            <InlineConfirm
+              prompt="Delete?"
+              confirmLabel="Delete"
+              cancelLabel="Cancel"
+              confirmAriaLabel={`Confirm delete ${habit.title}`}
+              cancelAriaLabel={`Cancel deleting ${habit.title}`}
+              onConfirm={() => onDelete(habit.id)}
+              onCancel={() => setIsConfirmingDelete(false)}
+              returnFocusTo={deleteTriggerRef}
+              afterConfirmFocus={
+                getDeleteFocusFallback
+                  ? getDeleteFocusFallback(habit.id)
+                  : [
+                      () => {
+                        const row = rowRef.current;
+                        const nextRow = row?.nextElementSibling as HTMLElement | null;
+                        return nextRow?.querySelector<HTMLElement>('button') ?? null;
+                      },
+                      () => {
+                        const row = rowRef.current;
+                        const prevRow = row?.previousElementSibling as HTMLElement | null;
+                        return prevRow?.querySelector<HTMLElement>('button') ?? null;
+                      },
+                      () =>
+                        rowRef.current?.closest<HTMLElement>('[data-habit-list-container]') ??
+                        rowRef.current?.closest<HTMLElement>('[role="list"]') ??
+                        null,
+                    ]
+              }
+            />
           ) : (
             <>
               <button
@@ -707,6 +727,7 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
                 </button>
               )}
               <button
+                ref={deleteTriggerRef}
                 type="button"
                 onClick={() => setIsConfirmingDelete(true)}
                 aria-label={`Delete ${habit.title}`}

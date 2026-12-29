@@ -5,7 +5,10 @@ import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { Award, X } from 'lucide-react';
 import {
-  useHabitStore,
+  useHabitStoreSelector,
+  useHabitStoreActions,
+  shallowEqual,
+  loadHistoricalLogs,
   broadcastSignOut,
   clearLocalUserData,
   createHabitStoreSnapshot,
@@ -168,7 +171,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
   const [isVaultReady, setIsVaultReady] = useState<boolean>(true);
 
   const {
-    habits,
+    activeHabits: habits,
     logs,
     habitLogVersions,
     currentUser,
@@ -176,6 +179,22 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     isInitialSyncDone,
     isHistoryLoaded,
     syncError,
+  } = useHabitStoreSelector(
+    (state) => ({
+      activeHabits: state.activeHabits,
+      logs: state.logs,
+      habitLogVersions: state.habitLogVersions,
+      currentUser: state.currentUser,
+      lastAccountActiveAt: state.lastAccountActiveAt,
+      isInitialSyncDone: state.isInitialSyncDone,
+      isHistoryLoaded: state.isHistoryLoaded,
+      syncError: state.syncError,
+    }),
+    shallowEqual,
+    initialSnapshot
+  );
+
+  const {
     toggleHabit,
     saveHabitLogsBatch,
     saveHabitLogNote,
@@ -184,8 +203,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     archiveHabit,
     deleteHabit,
     reorderHabits,
-    loadHistoricalLogs,
-  } = useHabitStore(initialSnapshot);
+  } = useHabitStoreActions();
 
   const [selectedDate, setSelectedDate] = useState<string>(initialData.initialDate);
   const [activeTab, setActiveTab] = useState<ActiveTab>(initialData.initialTab);
@@ -345,7 +363,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
       void loadHistoricalLogs();
     }, 1500);
     return () => window.clearTimeout(timer);
-  }, [isUnlocked, isInitialSyncDone, isHistoryLoaded, habits, loadHistoricalLogs]);
+  }, [isUnlocked, isInitialSyncDone, isHistoryLoaded, habits]);
 
   const handleSessionExpired = useCallback(() => {
     clearLocalUserData();

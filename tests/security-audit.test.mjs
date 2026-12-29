@@ -152,8 +152,13 @@ test('proxy.ts enforces nonce CSP, strict security headers, auth redirects, and 
     )
   );
   assert.ok(
-    proxySource.includes('supabase.auth.getUser()'),
-    'proxy.ts must validate session via getUser()'
+    proxySource.includes('supabase.auth.getClaims('),
+    'proxy.ts must validate session via getClaims()'
+  );
+  assert.equal(
+    proxySource.includes('supabase.auth.getUser('),
+    false,
+    'proxy.ts must not call supabase.auth.getUser() directly'
   );
   assert.equal(
     proxySource.includes('getSession('),
@@ -162,7 +167,7 @@ test('proxy.ts enforces nonce CSP, strict security headers, auth redirects, and 
   );
   assert.match(
     proxySource,
-    /if \(!hasUser && pathname === '\/'\)[\s\S]*?loginUrl\.pathname = '\/login'/
+    /if \(!hasUser && pathname === '\/'\)[\s\S]*?redirectWithResponseCookies\([^)]*'\/login'/
   );
   assert.match(
     proxySource,

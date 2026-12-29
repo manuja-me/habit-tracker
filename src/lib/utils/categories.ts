@@ -32,7 +32,7 @@ const HABIT_CATEGORY_LABELS: Record<HabitCategory, string> = {
 };
 
 export function isHabitCategory(value: string): value is HabitCategory {
-  return Object.prototype.hasOwnProperty.call(HABIT_CATEGORY_LABELS, value);
+  return Object.hasOwn(HABIT_CATEGORY_LABELS, value);
 }
 
 export function getHabitCategoryLabel(category: string): string {

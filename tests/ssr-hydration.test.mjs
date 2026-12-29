@@ -10,7 +10,7 @@ let lastSyncOptions = undefined;
 let logWriteCalls = 0;
 let noteWriteCalls = 0;
 const callOrder = [];
-let proxyGetUserCalls = 0;
+let proxyGetClaimsCalls = 0;
 let proxyAuthUser = null;
 let mockServerSupabase = null;
 
@@ -65,9 +65,11 @@ globalThis.__ssrTestHooks = {
   },
   createServerClient: () => ({
     auth: {
-      getUser: async () => {
-        proxyGetUserCalls++;
-        return { data: { user: proxyAuthUser }, error: null };
+      getClaims: async () => {
+        proxyGetClaimsCalls++;
+        return proxyAuthUser
+          ? { data: { claims: { sub: proxyAuthUser.id } }, error: null }
+          : { data: null, error: null };
       },
     },
   }),
@@ -77,7 +79,7 @@ registerHooks({
   resolve(specifier, context, nextResolve) {
     if (specifier === 'react') {
       return {
-        url: 'data:text/javascript,export const useEffect = () => {}, useCallback = fn => fn, useSyncExternalStore = (_, snapshot) => snapshot();',
+        url: 'data:text/javascript,export const useEffect = () => {}, useCallback = fn => fn, useSyncExternalStore = (subscribe, snapshot, serverSnapshot) => globalThis.__ssrTestHooks.useSyncExternalStore ? globalThis.__ssrTestHooks.useSyncExternalStore(subscribe, snapshot, serverSnapshot) : snapshot();',
         shortCircuit: true,
       };
     }
@@ -122,6 +124,7 @@ const {
   createHabitStoreSnapshot,
 } = await import('../src/lib/store.ts');
 const { getTodayDateString } = await import('../src/lib/utils/date.ts');
+const { useIsHydrated } = await import('../src/lib/hooks/useIsHydrated.ts');
 const { loadInitialHabitData } = await import('../src/lib/server/habit-data.ts');
 const { proxy } = await import('../src/proxy.ts');
 const { NextRequest } = await import('next/server');
@@ -270,44 +273,48 @@ test('reconcileHydratedLocalData preserves pending local edits and flushes them 
   assert.ok(noteIndex >= 0 && noteIndex < readIndex, 'pending note must flush before server read');
 });
 
-test('proxy skips supabase.auth.getUser() for Server Action next-action requests while guarding GET navigation', async () => {
+test('proxy skips supabase.auth.getClaims() for Server Action next-action requests while guarding GET navigation', async () => {
   const prevUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const prevKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   process.env.NEXT_PUBLIC_SUPABASE_URL = 'http://127.0.0.1:54321';
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'test-anon-key';
 
   try {
-    // 1. Server Action POST with next-action header must skip getUser()
-    proxyGetUserCalls = 0;
+    // 1. Server Action POST with next-action header must skip getClaims()
+    proxyGetClaimsCalls = 0;
     proxyAuthUser = null;
     const actionReq = new NextRequest('http://127.0.0.1:3000/', {
       method: 'POST',
       headers: { 'next-action': 'deadbeef1234' },
     });
     const actionRes = await proxy(actionReq);
-    assert.equal(proxyGetUserCalls, 0, 'proxy must skip getUser() when next-action header is set');
+    assert.equal(
+      proxyGetClaimsCalls,
+      0,
+      'proxy must skip getClaims() when next-action header is set'
+    );
     assert.equal(actionRes.status, 200);
     assert.ok(actionRes.headers.get('Content-Security-Policy'));
     assert.equal(actionRes.headers.get('X-Content-Type-Options'), 'nosniff');
 
-    // 2. Unauthenticated GET / must still call getUser() and redirect to /login
-    proxyGetUserCalls = 0;
+    // 2. Unauthenticated GET / must still call getClaims() and redirect to /login
+    proxyGetClaimsCalls = 0;
     proxyAuthUser = null;
     const unauthGet = new NextRequest('http://127.0.0.1:3000/', { method: 'GET' });
     const unauthRes = await proxy(unauthGet);
-    assert.equal(proxyGetUserCalls, 1, 'proxy must call getUser() on GET /');
+    assert.equal(proxyGetClaimsCalls, 1, 'proxy must call getClaims() on GET /');
     assert.equal(unauthRes.status, 307);
     assert.equal(new URL(unauthRes.headers.get('location')).pathname, '/login');
 
-    // 3. Authenticated GET /login must still call getUser() and redirect to /
-    proxyGetUserCalls = 0;
+    // 3. Authenticated GET /login must still call getClaims() and redirect to /
+    proxyGetClaimsCalls = 0;
     proxyAuthUser = { id: USER_ID };
     const authLoginGet = new NextRequest('http://127.0.0.1:3000/login', {
       method: 'GET',
       headers: { cookie: 'sb-test-auth-token=session-token' },
     });
     const authLoginRes = await proxy(authLoginGet);
-    assert.equal(proxyGetUserCalls, 1, 'proxy must call getUser() on GET /login');
+    assert.equal(proxyGetClaimsCalls, 1, 'proxy must call getClaims() on GET /login');
     assert.equal(authLoginRes.status, 307);
     assert.equal(new URL(authLoginRes.headers.get('location')).pathname, '/');
   } finally {
@@ -667,5 +674,36 @@ test('loadInitialHabitData reuses fetchActiveHabitLogs keyset pagination and pre
     assert.deepEqual(fallback.logs, {});
   } finally {
     console.error = origConsoleError;
+  }
+});
+
+test('useIsHydrated returns true for client snapshots and false for server snapshots', () => {
+  const hookSource = readFileSync(
+    new URL('../src/lib/hooks/useIsHydrated.ts', import.meta.url),
+    'utf8'
+  );
+  assert.ok(
+    hookSource.startsWith("'use client';"),
+    'src/lib/hooks/useIsHydrated.ts must start with the use client directive'
+  );
+
+  try {
+    let unsubscribeResult;
+    globalThis.__ssrTestHooks.useSyncExternalStore = (subscribe, getSnapshot) => {
+      unsubscribeResult = subscribe(() => {});
+      return getSnapshot();
+    };
+    assert.equal(useIsHydrated(), true, 'client snapshot must return true');
+    assert.equal(typeof unsubscribeResult, 'function', 'subscribe must return an unsubscribe fn');
+    unsubscribeResult();
+
+    globalThis.__ssrTestHooks.useSyncExternalStore = (
+      _subscribe,
+      _getSnapshot,
+      getServerSnapshot
+    ) => getServerSnapshot();
+    assert.equal(useIsHydrated(), false, 'server snapshot must return false');
+  } finally {
+    globalThis.__ssrTestHooks.useSyncExternalStore = undefined;
   }
 });
