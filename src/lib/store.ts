@@ -67,7 +67,6 @@ export interface HabitStoreState {
   isInitialSyncDone: boolean;
   isSyncing: boolean;
   isHistoryLoaded: boolean;
-  isLoadingHistory: boolean;
   syncError: string | null;
   isCloudReady: boolean;
 }
@@ -90,7 +89,6 @@ export function createHabitStoreSnapshot(data: InitialHabitStoreData): HabitStor
     isInitialSyncDone: true,
     isSyncing: false,
     isHistoryLoaded: false,
-    isLoadingHistory: false,
     syncError: null,
     isCloudReady: data.isConfigured,
   };
@@ -106,7 +104,6 @@ let globalLastAccountActiveAt: string | null = null;
 let globalLogsWatermark: string | null = null;
 let globalWindowStartDate: string | null = null;
 let globalIsHistoryLoaded = false;
-let globalIsLoadingHistory = false;
 let globalIsCloudReady = true;
 let globalIsSyncing = false;
 let globalSyncError: string | null = null;
@@ -233,7 +230,6 @@ const INITIAL_STATE: HabitStoreState = {
   isInitialSyncDone: false,
   isSyncing: false,
   isHistoryLoaded: false,
-  isLoadingHistory: false,
   syncError: null,
   isCloudReady: true,
 };
@@ -324,7 +320,6 @@ function updateStoreSnapshot() {
     storeSnapshot.isInitialSyncDone === isInitialSyncDone &&
     storeSnapshot.isSyncing === globalIsSyncing &&
     storeSnapshot.isHistoryLoaded === globalIsHistoryLoaded &&
-    storeSnapshot.isLoadingHistory === globalIsLoadingHistory &&
     storeSnapshot.syncError === globalSyncError &&
     storeSnapshot.isCloudReady === globalIsCloudReady
   ) {
@@ -344,7 +339,6 @@ function updateStoreSnapshot() {
     isInitialSyncDone,
     isSyncing: globalIsSyncing,
     isHistoryLoaded: globalIsHistoryLoaded,
-    isLoadingHistory: globalIsLoadingHistory,
     syncError: globalSyncError,
     isCloudReady: globalIsCloudReady,
   };
@@ -874,7 +868,6 @@ export function clearLocalUserData() {
   globalIsCloudReady = true;
   globalIsSyncing = false;
   globalIsHistoryLoaded = false;
-  globalIsLoadingHistory = false;
   globalLogsWatermark = null;
   globalWindowStartDate = null;
   globalSyncError = null;
@@ -905,6 +898,7 @@ export function clearLocalUserData() {
           `zenith_last_ack_absence_at_${prevUserId}`,
           `zenith_pending_keys_${prevUserId}`,
           'zenith_player_level',
+          'zenith_last_celebrated_date',
         ];
         for (const key of keysToPurge) {
           localStorage.removeItem(key);
@@ -981,7 +975,6 @@ export function hydrateHabitStore(data: InitialHabitStoreData): void {
   globalLogsWatermark = normalizeValidWatermark(data.syncedAt);
   globalWindowStartDate = data.windowStartDate ?? null;
   globalIsHistoryLoaded = false;
-  globalIsLoadingHistory = false;
   globalIsCloudReady = data.isConfigured;
   globalIsSyncing = false;
   globalSyncError = null;
@@ -1001,7 +994,6 @@ export function hydrateHabitStore(data: InitialHabitStoreData): void {
     isInitialSyncDone: true,
     isSyncing: false,
     isHistoryLoaded: globalIsHistoryLoaded,
-    isLoadingHistory: globalIsLoadingHistory,
     syncError: null,
     isCloudReady: globalIsCloudReady,
   };
@@ -1137,8 +1129,6 @@ async function executeHistoricalLogLoad(): Promise<void> {
 
   const generation = sessionGeneration;
   activeHistoryPromise = (async () => {
-    globalIsLoadingHistory = true;
-    updateStoreSnapshot();
     try {
       const res = await getHistoricalHabitLogsAction(user.id, globalWindowStartDate ?? undefined);
       if (generation !== sessionGeneration || !isUnlocked()) return;
@@ -1176,13 +1166,9 @@ async function executeHistoricalLogLoad(): Promise<void> {
         schedulePersistLocalData(globalHabits, globalLogs, user.id);
         broadcastLogDelta(deltaLogs);
       }
+      updateStoreSnapshot();
     } catch {
       // Leave globalIsHistoryLoaded false so subsequent attempts can retry
-    } finally {
-      if (generation === sessionGeneration) {
-        globalIsLoadingHistory = false;
-        updateStoreSnapshot();
-      }
     }
   })().finally(() => {
     if (generation === sessionGeneration) activeHistoryPromise = null;
@@ -1879,7 +1865,6 @@ export function useHabitStore(initialSnapshot?: HabitStoreState) {
     isInitialSyncDone: store.isInitialSyncDone,
     isSyncing: store.isSyncing,
     isHistoryLoaded: store.isHistoryLoaded,
-    isLoadingHistory: store.isLoadingHistory,
     syncError: store.syncError,
     isCloudReady: store.isCloudReady,
     ...actions,

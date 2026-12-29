@@ -93,14 +93,14 @@ export function InlineConfirm({
       ref={containerRef}
       role="group"
       aria-label={prompt}
-      className={`flex items-center gap-1.5 rounded-[8px] border border-[var(--destructive)]/40 bg-destructive-soft px-2 py-1 ${className}`.trim()}
+      className={`flex items-center gap-1.5 rounded-[8px] border border-(--destructive)/40 bg-destructive-soft px-2 py-1 ${className}`.trim()}
     >
       <span className="text-xs font-medium text-destructive">{prompt}</span>
       <button
         type="button"
         onClick={handleConfirm}
         aria-label={confirmAriaLabel}
-        className="min-h-[32px] rounded-[6px] bg-destructive px-2 text-xs font-medium text-[var(--destructive-fg)] transition-opacity hover:opacity-90"
+        className="min-h-[32px] rounded-[6px] bg-destructive px-2 text-xs font-medium text-(--destructive-fg) transition-opacity hover:opacity-90"
       >
         {confirmLabel}
       </button>
