@@ -37,6 +37,8 @@ const {
   isDaySkipped,
   isDaySuccessful,
   calculateHabitStats,
+  calculateHabitDetailAnalytics,
+  buildHabitMonthCalendar,
   buildHeatmapCalendarWindow,
   generateHeatmapData,
   getWeeklyQuotaProgress,
@@ -819,4 +821,187 @@ test('Heatmap benchmark: 20 active habits share one 364-day window and require z
   assert.equal(heatmapSource.includes('parseISO'), false);
   assert.equal(heatmapSource.includes('React.memo'), true);
   assert.equal(heatmapSource.includes('useCallback'), true);
+});
+
+test('Habit Strength: grows smoothly over 30 completions, decays gradually on a single miss, and freezes on skipped days', () => {
+  const now = new Date('2026-12-20T12:00:00');
+  const created31DaysAgo = format(subDays(now, 31), 'yyyy-MM-dd');
+  const habit = makeHabit({ id: 'h-strength', title: 'Read 30m', created_at: created31DaysAgo });
+
+  // 30 consecutive completions (subDays 31..2)
+  const logs30 = {};
+  for (let i = 2; i <= 31; i++) {
+    const dStr = format(subDays(now, i), 'yyyy-MM-dd');
+    logs30[`h-strength_${dStr}`] = makeCompletedLog('h-strength', dStr);
+  }
+
+  // Evaluate right at the end of the 30-day streak (subDays 2)
+  const at30Day = subDays(now, 2);
+  const statsAt30 = calculateHabitStats(habit, logs30, at30Day);
+  assert.equal(statsAt30.currentStreak, 30);
+  assert.ok(
+    statsAt30.habitStrength >= 75 && statsAt30.habitStrength <= 85,
+    `Expected ~80% strength after 30 consecutive completions, got ${statsAt30.habitStrength}`
+  );
+
+  // One missed day (subDays 1 is unskipped miss), evaluated on `now` (today pending):
+  // currentStreak drops to 0, but habitStrength decays gradually instead of dropping to 0%
+  const statsAfterOneMiss = calculateHabitStats(habit, logs30, now);
+  assert.equal(statsAfterOneMiss.currentStreak, 0);
+  assert.ok(
+    statsAfterOneMiss.habitStrength > 65 &&
+      statsAfterOneMiss.habitStrength < statsAt30.habitStrength,
+    `Expected smooth decay from ${statsAt30.habitStrength}%, got ${statsAfterOneMiss.habitStrength}%`
+  );
+
+  // Marking the missed day (subDays 1) as skipped freezes habitStrength identical to the prior day
+  const yesterdayStr = format(subDays(now, 1), 'yyyy-MM-dd');
+  const logsWithSkip = {
+    ...logs30,
+    [`h-strength_${yesterdayStr}`]: {
+      id: 'log-skip-yday',
+      habit_id: 'h-strength',
+      date: yesterdayStr,
+      completed: false,
+      status: 'skipped',
+      value: 0,
+      created_at: yesterdayStr,
+      updated_at: yesterdayStr,
+    },
+  };
+  const statsWithSkip = calculateHabitStats(habit, logsWithSkip, now);
+  assert.equal(statsWithSkip.currentStreak, 30);
+  assert.equal(
+    statsWithSkip.habitStrength,
+    statsAt30.habitStrength,
+    'Skipping a due day must keep habitStrength identical to the prior day'
+  );
+});
+
+test('Habit Strength: weekly-quota habits grow on met weeks, decay smoothly on missed weeks, and freeze on skipped weeks', () => {
+  // 8 full weeks: Mon 2026-10-26 .. Sun 2026-12-20
+  const start = new Date('2026-10-26T12:00:00');
+  const habit = makeHabit({
+    id: 'h-weekly-str',
+    title: 'Workout',
+    frequency: 'weekly',
+    weekly_target: 3,
+    created_at: '2026-10-26',
+  });
+
+  const logs = {};
+  for (let w = 0; w < 8; w++) {
+    for (const dayOffset of [0, 2, 4]) {
+      const dStr = format(addDays(start, w * 7 + dayOffset), 'yyyy-MM-dd');
+      logs[`h-weekly-str_${dStr}`] = makeCompletedLog('h-weekly-str', dStr);
+    }
+  }
+
+  const endOfWeek8 = new Date('2026-12-20T12:00:00');
+  const stats8Weeks = calculateHabitStats(habit, logs, endOfWeek8);
+  assert.equal(stats8Weeks.currentStreak, 8);
+  assert.ok(
+    stats8Weeks.habitStrength >= 70 && stats8Weeks.habitStrength <= 80,
+    `Expected ~75% weekly strength after 8 met weeks, got ${stats8Weeks.habitStrength}`
+  );
+
+  // Miss week 9 entirely -> evaluated Monday of week 10 (2026-12-28)
+  const mondayWeek10 = new Date('2026-12-28T12:00:00');
+  const statsAfterMissedWeek = calculateHabitStats(habit, logs, mondayWeek10);
+  assert.equal(statsAfterMissedWeek.currentStreak, 0);
+  assert.ok(
+    statsAfterMissedWeek.habitStrength >= 55 &&
+      statsAfterMissedWeek.habitStrength < stats8Weeks.habitStrength,
+    `Expected gradual decay after 1 missed week, got ${statsAfterMissedWeek.habitStrength}`
+  );
+
+  // Skip all 7 days of week 9 (2026-12-21..2026-12-27) -> strength stays identical to week 8
+  const logsSkippedWeek9 = { ...logs };
+  for (let d = 21; d <= 27; d++) {
+    const dStr = `2026-12-${d}`;
+    logsSkippedWeek9[`h-weekly-str_${dStr}`] = {
+      id: `skip-${dStr}`,
+      habit_id: 'h-weekly-str',
+      date: dStr,
+      completed: false,
+      status: 'skipped',
+      value: 0,
+      created_at: dStr,
+      updated_at: dStr,
+    };
+  }
+  const statsSkippedWeek9 = calculateHabitStats(habit, logsSkippedWeek9, mondayWeek10);
+  assert.equal(statsSkippedWeek9.currentStreak, 8);
+  assert.equal(statsSkippedWeek9.habitStrength, stats8Weeks.habitStrength);
+});
+
+test('Detail Analytics: calculateHabitDetailAnalytics and buildHabitMonthCalendar compute weekday rates, numeric summary, and calendar states', () => {
+  const now = new Date('2026-12-10T12:00:00'); // Thursday
+  const habit = makeHabit({
+    id: 'h-read-num',
+    title: 'Read 30 minutes',
+    type: 'number',
+    target_value: 30,
+    target_unit: 'min',
+    frequency: 'daily',
+    created_at: '2026-12-01',
+  });
+
+  const logs = {};
+  // Dec 1, 2, 3, 5, 6, 8, 9, 10 completed with 30 min; Dec 4 missed (0); Dec 7 skipped
+  for (const day of [1, 2, 3, 5, 6, 8, 9, 10]) {
+    const dStr = `2026-12-${String(day).padStart(2, '0')}`;
+    logs[`h-read-num_${dStr}`] = {
+      id: `l-${dStr}`,
+      habit_id: 'h-read-num',
+      date: dStr,
+      completed: true,
+      value: 30,
+      created_at: dStr,
+      updated_at: dStr,
+    };
+  }
+  logs['h-read-num_2026-12-07'] = {
+    id: 'l-2026-12-07',
+    habit_id: 'h-read-num',
+    date: '2026-12-07',
+    completed: false,
+    status: 'skipped',
+    value: 0,
+    created_at: '2026-12-07',
+    updated_at: '2026-12-07',
+  };
+
+  const detail = calculateHabitDetailAnalytics(habit, logs, now);
+  assert.equal(detail.completedIn30Days, 8);
+  assert.equal(detail.dueIn30Days, 9); // 10 days minus 1 skipped day
+  assert.equal(detail.weekdayRates90Days.length, 7);
+  const thu = detail.weekdayRates90Days[4];
+  assert.equal(thu.day, 'Thu');
+  assert.equal(thu.isToday, true);
+  assert.equal(thu.rate, 100);
+
+  assert.ok(detail.numericSummary);
+  assert.equal(detail.numericSummary.totalLogged, 240);
+  assert.equal(detail.numericSummary.unit, 'min');
+  assert.equal(detail.numericSummary.dailyAverage, 26.7); // 240 / 9 active non-skipped due days
+  assert.equal(detail.numericSummary.trend30Days.length, 30);
+  assert.equal(detail.numericSummary.trend30Days[29].date, '2026-12-10');
+  assert.equal(detail.numericSummary.trend30Days[29].value, 30);
+
+  const cal = buildHabitMonthCalendar(habit, logs, 2026, 11, now); // December 2026
+  assert.equal(cal.monthLabel, 'December 2026');
+  assert.equal(cal.leadingEmptyCells, 2); // Dec 1, 2026 is Tuesday
+  assert.equal(cal.days.length, 31);
+  assert.equal(cal.canGoNext, false);
+  assert.equal(cal.days[0].status, 'completed'); // Dec 1
+  assert.equal(cal.days[3].status, 'missed'); // Dec 4
+  assert.equal(cal.days[6].status, 'skipped'); // Dec 7
+  assert.equal(cal.days[9].status, 'completed'); // Dec 10
+  assert.equal(cal.days[9].isToday, true);
+  assert.equal(cal.days[10].status, 'future'); // Dec 11
+
+  const prevCal = buildHabitMonthCalendar(habit, logs, 2026, 10, now); // November 2026
+  assert.equal(prevCal.canGoNext, true);
+  assert.equal(prevCal.days[29].status, 'before_creation');
 });

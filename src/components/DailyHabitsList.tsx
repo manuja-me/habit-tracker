@@ -28,6 +28,7 @@ interface DailyHabitsListProps {
     value?: number,
     status?: HabitLogStatus
   ) => void;
+  onInspectHabit?: (habit: Habit) => void;
   onEditHabit: (habit: Habit) => void;
   onArchiveHabit: (habitId: string) => void;
   onDeleteHabit: (habitId: string) => void;
@@ -46,6 +47,7 @@ const EMPTY_STATS = {
   longestStreak: 0,
   totalCompletions: 0,
   completionRate30Days: 0,
+  habitStrength: 0,
   isCompletedToday: false,
   todayValue: 0,
 };
@@ -64,6 +66,7 @@ export function DailyHabitsList({
   focusRequestId = 0,
   onFocusIndex,
   onToggleHabit,
+  onInspectHabit,
   onEditHabit,
   onArchiveHabit,
   onDeleteHabit,
@@ -237,6 +240,7 @@ export function DailyHabitsList({
               onRegisterToggleButton={registerToggleButton}
               onFocusRow={handleFocusRow}
               onToggle={onToggleHabit}
+              onInspect={onInspectHabit}
               onEdit={onEditHabit}
               onArchive={onArchiveHabit}
               onDelete={onDeleteHabit}

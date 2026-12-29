@@ -53,6 +53,7 @@ export interface HabitStats {
   longestStreak: number;
   totalCompletions: number;
   completionRate30Days: number;
+  habitStrength: number;
   isCompletedToday: boolean;
   todayValue: number;
 }

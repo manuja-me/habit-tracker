@@ -1,9 +1,10 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Flame, LucideIcon } from 'lucide-react';
+import { ChevronRight, Flame, LucideIcon } from 'lucide-react';
 import { useHabitStore } from '../lib/store';
 import { Habit, HabitLog, HabitStats, HeatmapDay } from '../lib/types';
+import { isWeeklyQuotaHabit } from '../lib/utils/date';
 import { getHabitIcon } from '../lib/utils/icons';
 import {
   buildHeatmapCalendarWindow,
@@ -15,6 +16,7 @@ interface MinimalHeatmapProps {
   habits: Habit[];
   logs: Record<string, HabitLog>;
   statsMap?: Record<string, HabitStats>;
+  onInspectHabit?: (habit: Habit) => void;
 }
 
 interface SelectedDayDetail {
@@ -211,6 +213,7 @@ interface HabitHeatmapRowProps {
   days: HeatmapDay[];
   selectedDate: string | null;
   onSelectDay: (day: HeatmapDay, scopeLabel: string) => void;
+  onInspectHabit?: (habit: Habit) => void;
 }
 
 const HabitHeatmapRow = React.memo(function HabitHeatmapRow({
@@ -220,36 +223,59 @@ const HabitHeatmapRow = React.memo(function HabitHeatmapRow({
   days,
   selectedDate,
   onSelectDay,
+  onInspectHabit,
 }: HabitHeatmapRowProps) {
+  const streakUnit = isWeeklyQuotaHabit(habit) ? 'w' : 'd';
+
+  const headerContent = (
+    <>
+      <div className="flex items-center gap-2.5 min-w-0">
+        <span
+          className={`w-7 h-7 rounded-[6px] flex items-center justify-center shrink-0 ${
+            habit.nature === 'dont' ? 'bg-destructive-soft text-destructive' : 'bg-subtle text-sub'
+          }`}
+          aria-hidden="true"
+        >
+          <IconComp className="w-3.5 h-3.5" />
+        </span>
+        <span className="text-sm font-medium text-main truncate">{habit.title}</span>
+        <span className="text-xs text-muted px-2 py-0.5 rounded-[4px] bg-subtle shrink-0">
+          {habit.category}
+        </span>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-3 text-xs font-mono tabular-nums text-sub shrink-0">
+        <span className="inline-flex items-center gap-1 text-accent font-medium">
+          <Flame className="w-3.5 h-3.5" aria-hidden="true" />
+          {stats.currentStreak}
+          {streakUnit} streak
+        </span>
+        <span className="text-positive font-medium">{stats.habitStrength}% strength</span>
+        <span className="text-sub">{stats.completionRate30Days}% (30d)</span>
+        <span className="text-muted">
+          {stats.totalCompletions} {habit.nature === 'dont' ? 'clean' : 'logged'}
+        </span>
+        {onInspectHabit && <ChevronRight className="w-3.5 h-3.5 text-muted" aria-hidden="true" />}
+      </div>
+    </>
+  );
+
   return (
     <div className="py-5 first:pt-4 last:pb-1 space-y-3">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <span
-            className={`w-7 h-7 rounded-[6px] flex items-center justify-center shrink-0 ${
-              habit.nature === 'dont'
-                ? 'bg-destructive-soft text-destructive'
-                : 'bg-subtle text-sub'
-            }`}
-            aria-hidden="true"
-          >
-            <IconComp className="w-3.5 h-3.5" />
-          </span>
-          <span className="text-sm font-medium text-main truncate">{habit.title}</span>
-          <span className="text-xs text-muted px-2 py-0.5 rounded-[4px] bg-subtle shrink-0">
-            {habit.category}
-          </span>
+      {onInspectHabit ? (
+        <button
+          type="button"
+          onClick={() => onInspectHabit(habit)}
+          aria-label={`Inspect ${habit.title} details`}
+          className="w-full flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-left rounded-[8px] px-2 py-1.5 -mx-2 hover:bg-subtle/50 transition-colors"
+        >
+          {headerContent}
+        </button>
+      ) : (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          {headerContent}
         </div>
-
-        <div className="flex flex-wrap items-center gap-3 text-xs font-mono tabular-nums text-sub shrink-0">
-          <span className="inline-flex items-center gap-1 text-accent font-medium">
-            <Flame className="w-3.5 h-3.5" aria-hidden="true" />
-            {stats.currentStreak}d streak
-          </span>
-          <span className="text-positive font-medium">{stats.completionRate30Days}% (30d)</span>
-          <span className="text-muted">{stats.totalCompletions} logged</span>
-        </div>
-      </div>
+      )}
 
       <HeatmapGrid
         days={days}
@@ -264,7 +290,7 @@ const HabitHeatmapRow = React.memo(function HabitHeatmapRow({
   );
 });
 
-export function MinimalHeatmap({ habits, logs, statsMap }: MinimalHeatmapProps) {
+export function MinimalHeatmap({ habits, logs, statsMap, onInspectHabit }: MinimalHeatmapProps) {
   const { loadHistoricalLogs } = useHabitStore();
 
   useEffect(() => {
@@ -474,6 +500,7 @@ export function MinimalHeatmap({ habits, logs, statsMap }: MinimalHeatmapProps) 
                 days={days}
                 selectedDate={activeDetail?.scopeLabel === habit.title ? activeDetail.date : null}
                 onSelectDay={handleSelectDay}
+                onInspectHabit={onInspectHabit}
               />
             ))}
           </div>

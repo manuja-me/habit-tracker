@@ -4,7 +4,12 @@ import { useMemo, useState } from 'react';
 import { Check, Copy, Download } from 'lucide-react';
 import { Habit, HabitLog } from '../lib/types';
 import { calculateHabitStats, isDaySuccessful } from '../lib/utils/streaks';
-import { formatDisplayDate, formatShortDate, getTodayDateString } from '../lib/utils/date';
+import {
+  formatDisplayDate,
+  formatShortDate,
+  getTodayDateString,
+  isWeeklyQuotaHabit,
+} from '../lib/utils/date';
 import { calculateGamificationProfile, GamificationProfile } from '../lib/utils/gamification';
 import { ModalShell } from './ui/ModalShell';
 
@@ -64,8 +69,9 @@ function ShareStreakModalDialog({
       lines.push('');
       activeHabits.slice(0, 5).forEach((h) => {
         const s = statsList.find((x) => x.habit.id === h.id)?.stats;
+        const unit = isWeeklyQuotaHabit(h) ? 'w' : 'd';
         lines.push(
-          `- ${h.title}: ${s?.currentStreak || 0}d streak (${s?.completionRate30Days || 0}%)`
+          `- ${h.title}: ${s?.currentStreak || 0}${unit} streak (${s?.completionRate30Days || 0}%)`
         );
       });
     }
@@ -217,7 +223,11 @@ function ShareStreakModalDialog({
           ctx.fillStyle = positive;
           ctx.font = '500 16px monospace';
           ctx.textAlign = 'right';
-          ctx.fillText(`${s?.currentStreak || 0}d streak`, 980, y + 25);
+          ctx.fillText(
+            `${s?.currentStreak || 0}${isWeeklyQuotaHabit(h) ? 'w' : 'd'} streak`,
+            980,
+            y + 25
+          );
 
           ctx.fillStyle = textSub;
           ctx.fillText(`${s?.completionRate30Days || 0}%`, 1128, y + 25);
@@ -346,7 +356,8 @@ function ShareStreakModalDialog({
                       <span className="truncate">{h.title}</span>
                     </span>
                     <span className="shrink-0 font-mono text-xs text-positive tabular-nums">
-                      {s?.currentStreak || 0}d ({s?.completionRate30Days || 0}%)
+                      {s?.currentStreak || 0}
+                      {isWeeklyQuotaHabit(h) ? 'w' : 'd'} ({s?.completionRate30Days || 0}%)
                     </span>
                   </li>
                 );
