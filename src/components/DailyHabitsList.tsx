@@ -1,17 +1,18 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Plus, Upload } from 'lucide-react';
+import { Check, ChevronDown, Plus, RotateCcw, Trash2, Upload, X } from 'lucide-react';
 import { Habit, HabitLog, HabitLogStatus } from '../lib/types';
 import { isWeeklyQuotaHabit } from '../lib/utils/date';
 import { calculateHabitStats, getWeeklyQuotaProgress } from '../lib/utils/streaks';
 import { calculateWeaningStatusMap } from '../lib/utils/tapering';
+import { DEFAULT_HABIT_COLOR, getHabitCategoryLabel } from '../lib/utils/categories';
 import {
-  DEFAULT_HABIT_COLOR,
-  getHabitCategoryLabel,
-  HABIT_CATEGORIES,
-  isHabitCategory,
-} from '../lib/utils/categories';
+  getActiveHabitCategories,
+  getDailyEmptyState,
+  type HabitCategoryFilter,
+  type HabitStatusFilter,
+} from '../lib/utils/habit-filters';
 import {
   getHabitSection,
   moveHabitToTargetInSection,
@@ -99,8 +100,11 @@ interface DailyHabitsListProps {
   displayedDailyHabits: Habit[];
   doHabits: Habit[];
   dontHabits: Habit[];
-  filterCategory: string;
-  onSelectFilterCategory: (category: string) => void;
+  statusFilter?: HabitStatusFilter;
+  categoryFilter?: HabitCategoryFilter;
+  onSelectStatusFilter?: (status: HabitStatusFilter) => void;
+  onSelectCategoryFilter?: (category: HabitCategoryFilter) => void;
+  onResetFilters?: () => void;
   logs: Record<string, HabitLog>;
   statsMap: Record<string, ReturnType<typeof calculateHabitStats>>;
   selectedDate: string;
@@ -122,15 +126,20 @@ interface DailyHabitsListProps {
   onDeleteHabit: (habitId: string) => void;
   onReorderHabits: (habits: Habit[]) => void;
   onOpenAddModal: (nature?: 'do' | 'dont') => void;
+  archivedHabits?: Habit[];
+  showArchived?: boolean;
+  onRestoreHabit?: (habitId: string) => void;
   onOpenImportModal?: () => void;
   onQuickAddHabit?: (data: HabitFormData) => void;
 }
 
-const FILTER_OPTIONS = [
+const STATUS_FILTER_OPTIONS: readonly { id: HabitStatusFilter; label: string }[] = [
   { id: 'all', label: 'All' },
   { id: 'pending', label: 'Pending' },
   { id: 'completed', label: 'Completed' },
-] as const;
+];
+
+const CATEGORY_POPOVER_ID = 'daily-category-filter-popover';
 
 const EMPTY_STATS = {
   currentStreak: 0,
@@ -147,8 +156,11 @@ export function DailyHabitsList({
   displayedDailyHabits,
   doHabits,
   dontHabits,
-  filterCategory,
-  onSelectFilterCategory,
+  statusFilter = 'all',
+  categoryFilter = 'all',
+  onSelectStatusFilter,
+  onSelectCategoryFilter,
+  onResetFilters,
   logs,
   statsMap,
   selectedDate,
@@ -164,6 +176,9 @@ export function DailyHabitsList({
   onDeleteHabit,
   onReorderHabits,
   onOpenAddModal,
+  archivedHabits = [],
+  showArchived,
+  onRestoreHabit,
   onOpenImportModal,
   onQuickAddHabit,
 }: DailyHabitsListProps) {
@@ -176,6 +191,12 @@ export function DailyHabitsList({
   const emptyStateActionRef = useRef<HTMLButtonElement>(null);
   const displayedHabitsRef = useRef<Habit[]>(displayedDailyHabits);
   const lastHandledFocusRequestIdRef = useRef<number>(0);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [isShowingArchived, setIsShowingArchived] = useState(false);
+  const [isCategoryMenuOpen, setIsCategoryMenuOpen] = useState(false);
+  const categoryContainerRef = useRef<HTMLDivElement>(null);
+  const categoryTriggerRef = useRef<HTMLButtonElement>(null);
+  const categoryMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     displayedHabitsRef.current = displayedDailyHabits;
@@ -194,6 +215,84 @@ export function DailyHabitsList({
       listContainerRef,
     ];
   }, []);
+
+  const closeCategoryMenu = useCallback((returnFocus = false) => {
+    setIsCategoryMenuOpen(false);
+    if (returnFocus) {
+      categoryTriggerRef.current?.focus();
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isCategoryMenuOpen) return;
+
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (!target || categoryContainerRef.current?.contains(target)) return;
+      closeCategoryMenu(false);
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        closeCategoryMenu(true);
+      }
+    };
+
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown, true);
+    };
+  }, [isCategoryMenuOpen, closeCategoryMenu]);
+
+  useEffect(() => {
+    if (!isCategoryMenuOpen) return;
+    const selectedItem =
+      categoryMenuRef.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]');
+    const firstItem = categoryMenuRef.current?.querySelector<HTMLButtonElement>(
+      '[role="menuitemradio"], [role="menuitem"]'
+    );
+    (selectedItem ?? firstItem)?.focus();
+  }, [isCategoryMenuOpen]);
+
+  const handleCategoryMenuKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLDivElement>) => {
+      if (event.key === 'Tab') {
+        closeCategoryMenu(false);
+        return;
+      }
+
+      const items = Array.from(
+        categoryMenuRef.current?.querySelectorAll<HTMLButtonElement>(
+          '[role="menuitemradio"], [role="menuitem"]'
+        ) ?? []
+      );
+      if (items.length === 0) return;
+
+      const currentIndex = items.findIndex((item) => item === document.activeElement);
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        event.stopPropagation();
+        items[(currentIndex + 1 + items.length) % items.length]?.focus();
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        event.stopPropagation();
+        items[(currentIndex - 1 + items.length) % items.length]?.focus();
+      } else if (event.key === 'Home') {
+        event.preventDefault();
+        event.stopPropagation();
+        items[0]?.focus();
+      } else if (event.key === 'End') {
+        event.preventDefault();
+        event.stopPropagation();
+        items[items.length - 1]?.focus();
+      }
+    },
+    [closeCategoryMenu]
+  );
 
   const registerToggleButton = useCallback((habitId: string, el: HTMLButtonElement | null) => {
     if (el) {
@@ -492,50 +591,44 @@ export function DailyHabitsList({
     [habits, doHabits, dontHabits, onReorderHabits]
   );
 
-  const isFirstRun = habits.length === 0;
-  const isCategoryFilter = isHabitCategory(filterCategory);
-  const activeCategoryLabel = isCategoryFilter ? getHabitCategoryLabel(filterCategory) : null;
-  const isFilteredEmpty = !isFirstRun && filterCategory !== 'all';
+  const activeCategories = useMemo(() => getActiveHabitCategories(habits), [habits]);
 
-  const emptyState = isFirstRun
-    ? {
-        title: 'No habits yet',
-        body: 'Pick a starter routine below, add a custom habit, or import existing data to start today’s ledger.',
-        actionLabel: 'Add habit',
-        onAction: () => onOpenAddModal('do'),
-        primary: true,
+  const popoverCategories = useMemo(() => {
+    if (
+      categoryFilter !== 'all' &&
+      !activeCategories.some((category) => category.id === categoryFilter)
+    ) {
+      return [
+        ...activeCategories,
+        { id: categoryFilter, label: getHabitCategoryLabel(categoryFilter) },
+      ];
+    }
+    return activeCategories;
+  }, [activeCategories, categoryFilter]);
+
+  const isArchivedFilter = (showArchived ?? isShowingArchived) && archivedHabits.length > 0;
+  const isFirstRun = habits.length === 0 && !isArchivedFilter;
+  const activeCategoryLabel =
+    categoryFilter !== 'all' ? getHabitCategoryLabel(categoryFilter) : null;
+
+  const emptyStateData = getDailyEmptyState({
+    totalHabitsCount: habits.length,
+    statusFilter,
+    categoryFilter,
+  });
+
+  const handleEmptyStateAction = () => {
+    if (emptyStateData.isFilteredEmpty) {
+      if (onResetFilters) {
+        onResetFilters();
+      } else {
+        onSelectStatusFilter?.('all');
+        onSelectCategoryFilter?.('all');
       }
-    : filterCategory === 'completed'
-      ? {
-          title: 'No completed habits',
-          body: 'Nothing scheduled for this date is marked complete yet.',
-          actionLabel: 'Show all habits',
-          onAction: () => onSelectFilterCategory('all'),
-          primary: false,
-        }
-      : filterCategory === 'pending'
-        ? {
-            title: 'Nothing pending',
-            body: 'All habits scheduled for this date are already complete.',
-            actionLabel: 'Show all habits',
-            onAction: () => onSelectFilterCategory('all'),
-            primary: false,
-          }
-        : activeCategoryLabel
-          ? {
-              title: `No ${activeCategoryLabel.toLowerCase()} habits due`,
-              body: `No ${activeCategoryLabel.toLowerCase()} habits are scheduled for this date.`,
-              actionLabel: 'Show all habits',
-              onAction: () => onSelectFilterCategory('all'),
-              primary: false,
-            }
-          : {
-              title: 'Nothing scheduled for today',
-              body: 'Your existing habits are scheduled for other days of the week.',
-              actionLabel: 'Add habit',
-              onAction: () => onOpenAddModal('do'),
-              primary: false,
-            };
+      return;
+    }
+    onOpenAddModal('do');
+  };
 
   const renderLedgerSection = (
     sectionHabits: Habit[],
@@ -611,79 +704,248 @@ export function DailyHabitsList({
   );
 
   return (
-    <div
-      ref={listContainerRef}
-      tabIndex={-1}
-      className="xl:col-span-7 space-y-5 focus:outline-none"
-    >
+    <div ref={listContainerRef} tabIndex={-1} className="space-y-5 focus:outline-none">
       <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
         {activeAnnouncement}
       </div>
-      {/* Filter Controls & Count */}
-      <div className="space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-subtle pb-1">
+
+      {/* Single-line Composable Filter Bar (hidden when zero habits exist) */}
+      {!isFirstRun && (
+        <div className="flex items-center justify-between gap-2 border-b border-subtle pb-1">
           <div
             role="group"
             aria-label="Filter habits by status"
-            className="flex items-center gap-1"
+            className="flex items-center gap-0.5 sm:gap-1 min-w-0"
           >
-            {FILTER_OPTIONS.map((option) => {
-              const active = filterCategory === option.id;
+            {STATUS_FILTER_OPTIONS.map((option) => {
+              const active = !isArchivedFilter && statusFilter === option.id;
               return (
                 <button
                   key={option.id}
                   type="button"
                   aria-pressed={active}
-                  onClick={() => onSelectFilterCategory(option.id)}
-                  className={`relative min-h-[44px] sm:min-h-[38px] px-3 text-sm font-sans font-medium rounded-t-[6px] transition-colors ${
+                  onClick={() => {
+                    setIsShowingArchived(false);
+                    onSelectStatusFilter?.(option.id);
+                  }}
+                  className={`relative min-h-[44px] min-w-[44px] px-2 sm:px-3 text-[13px] sm:text-sm font-sans font-medium whitespace-nowrap transition-colors touch-manipulation -mb-[5px] border-b-2 ${
                     active
-                      ? 'text-main bg-subtle/60 border-b-2 border-accent'
-                      : 'text-sub hover:text-main hover:bg-subtle/40 border-b-2 border-transparent'
+                      ? 'text-accent border-accent'
+                      : 'text-sub hover:text-main border-transparent'
                   }`}
                 >
                   {option.label}
                 </button>
               );
             })}
+            {archivedHabits.length > 0 ? (
+              <button
+                type="button"
+                aria-pressed={isArchivedFilter}
+                onClick={() => setIsShowingArchived(true)}
+                className={`relative inline-flex items-center gap-1.5 min-h-[44px] min-w-[44px] px-2 sm:px-3 text-[13px] sm:text-sm font-sans font-medium whitespace-nowrap transition-colors touch-manipulation -mb-[5px] border-b-2 ${
+                  isArchivedFilter
+                    ? 'text-accent border-accent'
+                    : 'text-sub hover:text-main border-transparent'
+                }`}
+              >
+                <span>Archived</span>
+                <span className="font-mono text-xs tabular-nums text-muted">
+                  {archivedHabits.length}
+                </span>
+              </button>
+            ) : null}
           </div>
 
-          <span className="font-mono text-xs tabular-nums text-muted pr-1">
-            {displayedDailyHabits.length} {displayedDailyHabits.length === 1 ? 'habit' : 'habits'}
-          </span>
-        </div>
-
-        <div
-          role="group"
-          aria-label="Filter habits by category"
-          className="flex flex-wrap items-center gap-1.5"
-        >
-          {HABIT_CATEGORIES.map((category) => {
-            const active = filterCategory === category.id;
-            return (
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            <div ref={categoryContainerRef} className="relative">
               <button
-                key={category.id}
+                ref={categoryTriggerRef}
                 type="button"
-                aria-pressed={active}
-                onClick={() => onSelectFilterCategory(active ? 'all' : category.id)}
-                className={`min-h-[44px] sm:min-h-[32px] rounded-[8px] border px-3 text-xs font-medium transition-colors ${
-                  active
-                    ? 'border-accent bg-accent text-(--accent-fg)'
+                aria-haspopup="menu"
+                aria-expanded={isCategoryMenuOpen}
+                aria-controls={isCategoryMenuOpen ? CATEGORY_POPOVER_ID : undefined}
+                aria-label={
+                  activeCategoryLabel
+                    ? `Category: ${activeCategoryLabel}. Change category filter`
+                    : 'Filter habits by category'
+                }
+                onClick={() => setIsCategoryMenuOpen((open) => !open)}
+                className={`inline-flex min-h-[44px] min-w-[44px] items-center gap-1 rounded-full border px-2.5 sm:px-3 text-xs font-medium whitespace-nowrap transition-colors touch-manipulation ${
+                  activeCategoryLabel
+                    ? 'border-accent bg-accent-soft text-accent'
                     : 'border-control bg-card text-sub hover:border-strong hover:text-main'
                 }`}
               >
-                {category.label}
+                {activeCategoryLabel ? (
+                  <>
+                    <span className="hidden sm:inline">Category: </span>
+                    <span className="max-w-[78px] sm:max-w-none truncate">
+                      {activeCategoryLabel}
+                    </span>
+                  </>
+                ) : (
+                  <span>Category</span>
+                )}
+                <ChevronDown
+                  className={`w-3.5 h-3.5 shrink-0 transition-transform ${
+                    isCategoryMenuOpen ? 'rotate-180' : ''
+                  }`}
+                  aria-hidden="true"
+                />
               </button>
-            );
-          })}
-        </div>
-      </div>
 
-      {/* Empty States or Editorial Ledger */}
-      {displayedDailyHabits.length === 0 ? (
+              {isCategoryMenuOpen && (
+                <div
+                  ref={categoryMenuRef}
+                  id={CATEGORY_POPOVER_ID}
+                  role="menu"
+                  aria-label="Filter habits by category"
+                  onKeyDown={handleCategoryMenuKeyDown}
+                  className="absolute right-0 top-12 z-30 w-52 rounded-[12px] border border-main bg-card py-1 shadow-dialog dialog-panel-in"
+                >
+                  {popoverCategories.map((category) => {
+                    const isSelected = categoryFilter === category.id;
+                    return (
+                      <button
+                        key={category.id}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={isSelected}
+                        onClick={() => {
+                          onSelectCategoryFilter?.(isSelected ? 'all' : category.id);
+                          closeCategoryMenu(true);
+                        }}
+                        className={`flex w-full min-h-[44px] items-center justify-between gap-2 px-3.5 text-left text-sm transition-colors touch-manipulation ${
+                          isSelected
+                            ? 'bg-accent-soft font-medium text-accent'
+                            : 'text-main hover:bg-subtle'
+                        }`}
+                      >
+                        <span className="truncate">{category.label}</span>
+                        {isSelected && <Check className="w-4 h-4 shrink-0" aria-hidden="true" />}
+                      </button>
+                    );
+                  })}
+
+                  {categoryFilter !== 'all' && (
+                    <>
+                      <div role="separator" className="my-1 border-t border-subtle" />
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          onSelectCategoryFilter?.('all');
+                          closeCategoryMenu(true);
+                        }}
+                        className="flex w-full min-h-[44px] items-center justify-between gap-2 px-3.5 text-left text-sm font-medium text-accent hover:bg-subtle transition-colors touch-manipulation"
+                      >
+                        <span>Clear</span>
+                        <X className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <span className="font-mono text-[11px] sm:text-xs tabular-nums text-muted whitespace-nowrap">
+              {displayedDailyHabits.length} {displayedDailyHabits.length === 1 ? 'habit' : 'habits'}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* Archived View, Empty States, or Editorial Ledger */}
+      {isArchivedFilter && archivedHabits.length > 0 ? (
+        <section aria-labelledby="habits-section-archived" className="space-y-2">
+          <div className="flex items-baseline justify-between gap-2 px-0.5">
+            <h2
+              id="habits-section-archived"
+              className="font-serif text-lg font-medium tracking-[-0.01em] text-main"
+            >
+              Archived
+            </h2>
+            <span className="font-mono text-xs tabular-nums text-muted">
+              {archivedHabits.length}
+            </span>
+          </div>
+
+          <div
+            role="list"
+            className="divide-y divide-(--border-subtle) border-t border-b border-main bg-card"
+          >
+            {archivedHabits.map((habit) => {
+              const isConfirming = confirmDeleteId === habit.id;
+              const natureLabel = habit.nature === 'dont' ? 'Quit' : 'Build';
+              return (
+                <div
+                  key={habit.id}
+                  role="listitem"
+                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-medium text-main">{habit.title}</div>
+                    <div className="text-xs capitalize text-sub">
+                      {natureLabel} · {habit.category}
+                    </div>
+                  </div>
+
+                  {isConfirming ? (
+                    <div className="flex items-center gap-1.5 rounded-[8px] border border-(--destructive)/40 bg-destructive-soft px-2.5 py-1">
+                      <span className="text-xs font-medium text-destructive">Delete?</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onDeleteHabit(habit.id);
+                          setConfirmDeleteId(null);
+                        }}
+                        className="min-h-[44px] rounded-[6px] bg-destructive px-3 text-xs font-medium text-(--destructive-fg) transition-opacity hover:opacity-90"
+                      >
+                        Delete
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="min-h-[44px] rounded-[6px] px-3 text-xs font-medium text-sub transition-colors hover:bg-subtle hover:text-main"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {onRestoreHabit ? (
+                        <button
+                          type="button"
+                          onClick={() => onRestoreHabit(habit.id)}
+                          aria-label={`Restore ${habit.title}`}
+                          className="btn-secondary min-h-[44px] px-3 text-xs"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Restore</span>
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(habit.id)}
+                        aria-label={`Delete ${habit.title}`}
+                        title={`Delete ${habit.title}`}
+                        className="flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-[8px] text-muted transition-colors hover:bg-destructive-soft hover:text-destructive"
+                      >
+                        <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      ) : displayedDailyHabits.length === 0 ? (
         <div className="border-t border-b border-main bg-card px-6 py-12 text-center">
-          <h2 className="font-serif text-xl font-medium text-main">{emptyState.title}</h2>
+          <h2 className="font-serif text-xl font-medium text-main">{emptyStateData.title}</h2>
           <p className="mt-2 text-sm text-sub max-w-md mx-auto leading-relaxed">
-            {emptyState.body}
+            {emptyStateData.body}
           </p>
           {isFirstRun ? (
             <div
@@ -696,7 +958,14 @@ export function DailyHabitsList({
                   key={starter.title}
                   type="button"
                   onClick={() => {
-                    if (filterCategory !== 'all') onSelectFilterCategory('all');
+                    if (statusFilter !== 'all' || categoryFilter !== 'all') {
+                      if (onResetFilters) {
+                        onResetFilters();
+                      } else {
+                        onSelectStatusFilter?.('all');
+                        onSelectCategoryFilter?.('all');
+                      }
+                    }
                     onQuickAddHabit?.(starter);
                   }}
                   className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 rounded-[8px] border border-control bg-input text-sm font-medium text-main hover:border-strong hover:bg-subtle transition-colors"
@@ -711,13 +980,13 @@ export function DailyHabitsList({
             <button
               ref={emptyStateActionRef}
               type="button"
-              onClick={emptyState.onAction}
+              onClick={handleEmptyStateAction}
               className={
-                emptyState.primary ? 'btn-primary min-h-[44px]' : 'btn-secondary min-h-[44px]'
+                emptyStateData.primary ? 'btn-primary min-h-[44px]' : 'btn-secondary min-h-[44px]'
               }
             >
-              {!isFilteredEmpty && <Plus className="w-4 h-4" aria-hidden="true" />}
-              <span>{emptyState.actionLabel}</span>
+              {!emptyStateData.isFilteredEmpty && <Plus className="w-4 h-4" aria-hidden="true" />}
+              <span>{emptyStateData.actionLabel}</span>
             </button>
             {isFirstRun ? (
               <button

@@ -12,6 +12,7 @@ import {
   Edit3,
   Trash2,
   Minus,
+  MoreHorizontal,
   Plus,
   GripVertical,
   ShieldCheck,
@@ -136,6 +137,7 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
   onReorderPointerUp,
   onReorderPointerCancel,
 }: MinimalHabitItemProps) {
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
   const [isUrgeSurferOpen, setIsUrgeSurferOpen] = useState(false);
   const [numericDraft, setNumericDraft] = useState<string | null>(null);
@@ -149,6 +151,88 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const rowRef = useRef<HTMLDivElement>(null);
   const deleteTriggerRef = useRef<HTMLButtonElement>(null);
+  const menuContainerRef = useRef<HTMLDivElement>(null);
+  const moreButtonRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const menuId = `habit-actions-menu-${habit.id}`;
+
+  const closeMenu = useCallback((returnFocus = false) => {
+    setIsMenuOpen(false);
+    setIsConfirmingDelete(false);
+    if (returnFocus) {
+      moreButtonRef.current?.focus();
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isMenuOpen) return;
+
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (!target || menuContainerRef.current?.contains(target)) return;
+      closeMenu(false);
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !isConfirmingDelete) {
+        event.preventDefault();
+        event.stopPropagation();
+        closeMenu(true);
+      }
+    };
+
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown, true);
+    };
+  }, [isMenuOpen, isConfirmingDelete, closeMenu]);
+
+  useEffect(() => {
+    if (!isMenuOpen || isConfirmingDelete) return;
+    const firstEnabled = menuRef.current?.querySelector<HTMLButtonElement>(
+      '[role="menuitem"]:not(:disabled)'
+    );
+    firstEnabled?.focus();
+  }, [isMenuOpen, isConfirmingDelete]);
+
+  const handleMenuKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLDivElement>) => {
+      if (event.key === 'Tab') {
+        closeMenu(false);
+        return;
+      }
+
+      if (isConfirmingDelete) return;
+
+      const items = Array.from(
+        menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ??
+          []
+      );
+      if (items.length === 0) return;
+
+      const currentIndex = items.findIndex((item) => item === document.activeElement);
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        event.stopPropagation();
+        items[(currentIndex + 1 + items.length) % items.length]?.focus();
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        event.stopPropagation();
+        items[(currentIndex - 1 + items.length) % items.length]?.focus();
+      } else if (event.key === 'Home') {
+        event.preventDefault();
+        event.stopPropagation();
+        items[0]?.focus();
+      } else if (event.key === 'End') {
+        event.preventDefault();
+        event.stopPropagation();
+        items[items.length - 1]?.focus();
+      }
+    },
+    [closeMenu, isConfirmingDelete]
+  );
 
   const isNoteOpen = openNoteDate === dateStr;
   const savedNote = typeof log?.note === 'string' && log.note.trim().length > 0 ? log.note : '';
@@ -383,6 +467,8 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
       data-dragging={isDragging ? 'true' : undefined}
       onFocusCapture={onFocusRow ? handleFocusCapture : undefined}
       className={`group relative px-2.5 sm:px-3.5 py-2.5 sm:py-3 transition-colors ${
+        isMenuOpen ? 'z-20' : ''
+      } ${
         isDragging
           ? 'opacity-60 bg-subtle/70'
           : isFocused
@@ -559,220 +645,270 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
           </div>
         </div>
 
-        {/* Right: Always-reachable Edit, Archive & Delete Actions */}
-        <div className="flex items-center gap-0.5 shrink-0">
-          {isConfirmingDelete ? (
-            <InlineConfirm
-              prompt="Delete?"
-              confirmLabel="Delete"
-              cancelLabel="Cancel"
-              confirmAriaLabel={`Confirm delete ${habit.title}`}
-              cancelAriaLabel={`Cancel deleting ${habit.title}`}
-              onConfirm={() => onDelete(habit.id)}
-              onCancel={() => setIsConfirmingDelete(false)}
-              returnFocusTo={deleteTriggerRef}
-              afterConfirmFocus={
-                getDeleteFocusFallback
-                  ? getDeleteFocusFallback(habit.id)
-                  : [
-                      () => {
-                        const row = rowRef.current;
-                        const nextRow = row?.nextElementSibling as HTMLElement | null;
-                        return nextRow?.querySelector<HTMLElement>('button') ?? null;
-                      },
-                      () => {
-                        const row = rowRef.current;
-                        const prevRow = row?.previousElementSibling as HTMLElement | null;
-                        return prevRow?.querySelector<HTMLElement>('button') ?? null;
-                      },
-                      () =>
-                        rowRef.current?.closest<HTMLElement>('[data-habit-list-container]') ??
-                        rowRef.current?.closest<HTMLElement>('[role="list"]') ??
-                        null,
-                    ]
-              }
-            />
-          ) : (
-            <>
+        {/* Right: Inline Check-in Note Trigger + Overflow Action Menu */}
+        <div className="flex items-center gap-1 shrink-0">
+          {onSaveNote && (
+            <div className="relative">
               <button
+                ref={noteButtonRef}
                 type="button"
-                disabled={!canSkipDate}
-                onClick={handleSkipClick}
-                aria-pressed={isSkipped}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (isNoteOpen) {
+                    closeNotePopover(false);
+                  } else {
+                    setIsMenuOpen(false);
+                    openNotePopover(e.currentTarget);
+                  }
+                }}
+                aria-expanded={isNoteOpen}
+                aria-haspopup="dialog"
+                aria-controls={isNoteOpen ? notePopoverId : undefined}
                 aria-label={
-                  isSkipped
-                    ? `Clear skipped status for ${habit.title}`
-                    : `Skip ${habit.title} for ${dateStr}`
+                  hasNote
+                    ? `Edit check-in note for ${habit.title}`
+                    : `Add check-in note for ${habit.title}`
                 }
-                title={
-                  !canSkipDate
-                    ? 'Only due dates on or before today can be skipped'
-                    : isSkipped
-                      ? 'Clear skipped status'
-                      : 'Skip day (preserves streak)'
-                }
-                className={`h-10 min-w-[40px] min-h-[40px] px-2.5 flex items-center justify-center gap-1.5 rounded-[8px] border text-xs font-medium transition-colors touch-manipulation disabled:opacity-40 ${
-                  isSkipped
-                    ? 'bg-subtle border-dashed border-strong text-main hover:border-accent'
-                    : 'border-transparent text-muted hover:text-main hover:bg-subtle hover:border-control'
-                }`}
+                title={hasNote ? `Check-in note: ${savedNote.slice(0, 120)}` : 'Add check-in note'}
+                className={`w-10 h-10 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-[8px] border transition-colors touch-manipulation ${
+                  hasNote || isNoteOpen
+                    ? 'text-accent bg-accent-soft border-accent-soft hover:border-accent'
+                    : 'border-transparent text-muted hover:text-main hover:bg-subtle'
+                } ${isNoteOpen ? 'ring-1 ring-(--accent-border)' : ''}`}
               >
-                <SkipForward className="w-3.5 h-3.5" aria-hidden="true" />
-                <span className="hidden sm:inline">{isSkipped ? 'Skipped' : 'Skip'}</span>
+                <StickyNote className="w-4 h-4" aria-hidden="true" />
               </button>
-              {onSaveNote && (
-                <div className="relative">
-                  <button
-                    ref={noteButtonRef}
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (isNoteOpen) {
-                        closeNotePopover(false);
-                      } else {
-                        openNotePopover(e.currentTarget);
+
+              {isNoteOpen && (
+                <div
+                  ref={notePopoverRef}
+                  id={notePopoverId}
+                  role="dialog"
+                  aria-label={`Check-in note for ${habit.title} on ${formattedShortDate}`}
+                  onClick={(e) => e.stopPropagation()}
+                  className="absolute right-0 top-full mt-2 z-30 w-[min(22rem,calc(100vw-2rem))] sm:w-96 rounded-[12px] border border-main bg-card p-4 shadow-dialog dialog-panel-in"
+                >
+                  <div className="flex items-center justify-between gap-2 mb-3">
+                    <span className="text-sm font-medium text-main">
+                      Check-in note &middot; {formattedShortDate}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => closeNotePopover(true)}
+                      aria-label="Close check-in note"
+                      className="w-8 h-8 flex items-center justify-center rounded-[8px] text-sub hover:text-main hover:bg-subtle transition-colors"
+                    >
+                      <X className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  </div>
+
+                  <label htmlFor={noteTextareaId} className="sr-only">
+                    Check-in note for {habit.title} on {formattedShortDate}
+                  </label>
+                  <textarea
+                    ref={noteTextareaRef}
+                    id={noteTextareaId}
+                    rows={3}
+                    maxLength={MAX_HABIT_LOG_NOTE_LENGTH}
+                    value={noteDraft}
+                    onChange={(e) => setNoteDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        closeNotePopover(true);
+                      } else if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                        e.preventDefault();
+                        handleSaveNote();
                       }
                     }}
-                    aria-expanded={isNoteOpen}
-                    aria-haspopup="dialog"
-                    aria-controls={isNoteOpen ? notePopoverId : undefined}
-                    aria-label={
-                      hasNote
-                        ? `Edit check-in note for ${habit.title}`
-                        : `Add check-in note for ${habit.title}`
+                    placeholder={
+                      isDont
+                        ? 'What triggered this urge or slip-up?'
+                        : 'Add a quick reflection for this check-in...'
                     }
-                    title={
-                      hasNote ? `Check-in note: ${savedNote.slice(0, 120)}` : 'Add check-in note'
-                    }
-                    className={`w-10 h-10 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-[8px] border transition-colors touch-manipulation ${
-                      hasNote || isNoteOpen
-                        ? 'text-accent bg-accent-soft border-accent-soft hover:border-accent'
-                        : 'border-transparent text-muted hover:text-main hover:bg-subtle'
-                    } ${isNoteOpen ? 'ring-1 ring-(--accent-border)' : ''}`}
-                  >
-                    <StickyNote className="w-4 h-4" aria-hidden="true" />
-                  </button>
+                    className="w-full rounded-[8px] border border-main bg-input px-3 py-2 text-sm text-main placeholder:text-muted focus:border-accent focus:outline-none resize-none leading-relaxed"
+                  />
 
-                  {isNoteOpen && (
-                    <div
-                      ref={notePopoverRef}
-                      id={notePopoverId}
-                      role="dialog"
-                      aria-label={`Check-in note for ${habit.title} on ${formattedShortDate}`}
-                      onClick={(e) => e.stopPropagation()}
-                      className="absolute right-0 top-full mt-2 z-30 w-[min(22rem,calc(100vw-2rem))] sm:w-96 rounded-[12px] border border-main bg-card p-4 shadow-dialog dialog-panel-in"
-                    >
-                      <div className="flex items-center justify-between gap-2 mb-3">
-                        <span className="text-sm font-medium text-main">
-                          Check-in note &middot; {formattedShortDate}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => closeNotePopover(true)}
-                          aria-label="Close check-in note"
-                          className="w-8 h-8 flex items-center justify-center rounded-[8px] text-sub hover:text-main hover:bg-subtle transition-colors"
-                        >
-                          <X className="w-4 h-4" aria-hidden="true" />
-                        </button>
-                      </div>
-
-                      <label htmlFor={noteTextareaId} className="sr-only">
-                        Check-in note for {habit.title} on {formattedShortDate}
-                      </label>
-                      <textarea
-                        ref={noteTextareaRef}
-                        id={noteTextareaId}
-                        rows={3}
-                        maxLength={MAX_HABIT_LOG_NOTE_LENGTH}
-                        value={noteDraft}
-                        onChange={(e) => setNoteDraft(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Escape') {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            closeNotePopover(true);
-                          } else if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                            e.preventDefault();
-                            handleSaveNote();
-                          }
-                        }}
-                        placeholder={
-                          isDont
-                            ? 'What triggered this urge or slip-up?'
-                            : 'Add a quick reflection for this check-in...'
-                        }
-                        className="w-full rounded-[8px] border border-main bg-input px-3 py-2 text-sm text-main placeholder:text-muted focus:border-accent focus:outline-none resize-none leading-relaxed"
-                      />
-
-                      <div className="mt-2.5 flex items-center justify-between gap-2">
-                        <span className="font-mono text-xs tabular-nums text-muted">
-                          {noteDraft.length} / {MAX_HABIT_LOG_NOTE_LENGTH}
-                        </span>
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            disabled={!hasNote && !noteDraft.trim()}
-                            onClick={handleClearNote}
-                            className="min-h-[34px] px-3 py-1.5 rounded-[8px] text-xs font-medium text-sub hover:text-main hover:bg-subtle disabled:opacity-40 transition-colors"
-                          >
-                            Clear
-                          </button>
-                          <button
-                            type="button"
-                            onClick={handleSaveNote}
-                            className="min-h-[34px] px-3.5 py-1.5 rounded-[8px] bg-accent text-(--accent-fg) text-xs font-medium hover:bg-(--accent-hover) transition-colors"
-                          >
-                            Save note
-                          </button>
-                        </div>
-                      </div>
+                  <div className="mt-2.5 flex items-center justify-between gap-2">
+                    <span className="font-mono text-xs tabular-nums text-muted">
+                      {noteDraft.length} / {MAX_HABIT_LOG_NOTE_LENGTH}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={!hasNote && !noteDraft.trim()}
+                        onClick={handleClearNote}
+                        className="min-h-[34px] px-3 py-1.5 rounded-[8px] text-xs font-medium text-sub hover:text-main hover:bg-subtle disabled:opacity-40 transition-colors"
+                      >
+                        Clear
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleSaveNote}
+                        className="min-h-[34px] px-3.5 py-1.5 rounded-[8px] bg-accent text-(--accent-fg) text-xs font-medium hover:bg-(--accent-hover) transition-colors"
+                      >
+                        Save note
+                      </button>
                     </div>
-                  )}
+                  </div>
                 </div>
               )}
-              {onInspect && (
-                <button
-                  type="button"
-                  onClick={() => onInspect(habit)}
-                  aria-label={`Inspect ${habit.title} stats`}
-                  title={`Inspect ${habit.title} stats`}
-                  className="w-10 h-10 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-[8px] text-muted hover:text-main hover:bg-subtle transition-colors"
-                >
-                  <BarChart2 className="w-4 h-4" aria-hidden="true" />
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => onEdit(habit)}
-                aria-label={`Edit ${habit.title}`}
-                title={`Edit ${habit.title}`}
-                className="w-10 h-10 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-[8px] text-muted hover:text-main hover:bg-subtle transition-colors"
-              >
-                <Edit3 className="w-4 h-4" aria-hidden="true" />
-              </button>
-              {onArchive && (
-                <button
-                  type="button"
-                  onClick={() => onArchive(habit.id)}
-                  aria-label={`Archive ${habit.title}`}
-                  title={`Archive ${habit.title}`}
-                  className="w-10 h-10 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-[8px] text-muted hover:text-main hover:bg-subtle transition-colors"
-                >
-                  <Archive className="w-4 h-4" aria-hidden="true" />
-                </button>
-              )}
-              <button
-                ref={deleteTriggerRef}
-                type="button"
-                onClick={() => setIsConfirmingDelete(true)}
-                aria-label={`Delete ${habit.title}`}
-                title={`Delete ${habit.title}`}
-                className="w-10 h-10 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-[8px] text-muted hover:text-destructive hover:bg-destructive-soft transition-colors"
-              >
-                <Trash2 className="w-4 h-4" aria-hidden="true" />
-              </button>
-            </>
+            </div>
           )}
+
+          <div ref={menuContainerRef} className="relative shrink-0">
+            <button
+              ref={moreButtonRef}
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (isMenuOpen) {
+                  closeMenu(false);
+                } else {
+                  if (isNoteOpen) {
+                    closeNotePopover(false);
+                  }
+                  setIsConfirmingDelete(false);
+                  setIsMenuOpen(true);
+                }
+              }}
+              aria-haspopup="menu"
+              aria-expanded={isMenuOpen}
+              aria-controls={isMenuOpen ? menuId : undefined}
+              aria-label={`More options for ${habit.title}`}
+              title={`More options for ${habit.title}`}
+              className={`w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-[8px] transition-colors touch-manipulation ${
+                isMenuOpen ? 'bg-subtle text-main' : 'text-muted hover:text-main hover:bg-subtle'
+              }`}
+            >
+              <MoreHorizontal className="w-5 h-5" aria-hidden="true" />
+            </button>
+
+            {isMenuOpen && (
+              <div
+                ref={menuRef}
+                id={menuId}
+                role="menu"
+                aria-label={`Actions for ${habit.title}`}
+                onClick={(e) => e.stopPropagation()}
+                onKeyDown={handleMenuKeyDown}
+                className="absolute right-0 top-12 z-30 w-56 rounded-[12px] border border-main bg-card py-1 shadow-dialog dialog-panel-in"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={!canSkipDate}
+                  onClick={(e) => {
+                    handleSkipClick(e);
+                    closeMenu(true);
+                  }}
+                  title={
+                    !canSkipDate
+                      ? 'Only due dates on or before today can be skipped'
+                      : isSkipped
+                        ? 'Clear skipped status'
+                        : 'Skip day (preserves streak)'
+                  }
+                  className="flex w-full min-h-[44px] items-center gap-2.5 px-3.5 text-left text-sm text-main hover:bg-subtle transition-colors disabled:opacity-40 touch-manipulation"
+                >
+                  <SkipForward className="w-4 h-4 shrink-0 text-sub" aria-hidden="true" />
+                  <span>{isSkipped ? 'Clear skip' : 'Skip today'}</span>
+                </button>
+                {onInspect && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      closeMenu(false);
+                      onInspect(habit);
+                    }}
+                    aria-label={`Inspect ${habit.title} stats`}
+                    className="flex w-full min-h-[44px] items-center gap-2.5 px-3.5 text-left text-sm text-main hover:bg-subtle transition-colors touch-manipulation"
+                  >
+                    <BarChart2 className="w-4 h-4 shrink-0 text-sub" aria-hidden="true" />
+                    <span>Inspect stats</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    closeMenu(false);
+                    onEdit(habit);
+                  }}
+                  className="flex w-full min-h-[44px] items-center gap-2.5 px-3.5 text-left text-sm text-main hover:bg-subtle transition-colors touch-manipulation"
+                >
+                  <Edit3 className="w-4 h-4 shrink-0 text-sub" aria-hidden="true" />
+                  <span>Edit habit</span>
+                </button>
+
+                {onArchive && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      closeMenu(false);
+                      onArchive(habit.id);
+                    }}
+                    className="flex w-full min-h-[44px] items-center gap-2.5 px-3.5 text-left text-sm text-main hover:bg-subtle transition-colors touch-manipulation"
+                  >
+                    <Archive className="w-4 h-4 shrink-0 text-sub" aria-hidden="true" />
+                    <span>Archive habit</span>
+                  </button>
+                )}
+                <div role="separator" className="my-1 border-t border-subtle" />
+
+                {isConfirmingDelete ? (
+                  <InlineConfirm
+                    prompt="Delete this habit?"
+                    confirmLabel="Delete"
+                    cancelLabel="Cancel"
+                    confirmAriaLabel={`Confirm delete ${habit.title}`}
+                    cancelAriaLabel={`Cancel deleting ${habit.title}`}
+                    onConfirm={() => {
+                      closeMenu(false);
+                      onDelete(habit.id);
+                    }}
+                    onCancel={() => setIsConfirmingDelete(false)}
+                    returnFocusTo={deleteTriggerRef}
+                    afterConfirmFocus={
+                      getDeleteFocusFallback
+                        ? getDeleteFocusFallback(habit.id)
+                        : [
+                            () => {
+                              const row = rowRef.current;
+                              const nextRow = row?.nextElementSibling as HTMLElement | null;
+                              return nextRow?.querySelector<HTMLElement>('button') ?? null;
+                            },
+                            () => {
+                              const row = rowRef.current;
+                              const prevRow = row?.previousElementSibling as HTMLElement | null;
+                              return prevRow?.querySelector<HTMLElement>('button') ?? null;
+                            },
+                            () =>
+                              rowRef.current?.closest<HTMLElement>('[data-habit-list-container]') ??
+                              rowRef.current?.closest<HTMLElement>('[role="list"]') ??
+                              null,
+                          ]
+                    }
+                    className="mx-2 my-1.5 flex-wrap px-2.5 py-2"
+                  />
+                ) : (
+                  <button
+                    ref={deleteTriggerRef}
+                    type="button"
+                    role="menuitem"
+                    onClick={() => setIsConfirmingDelete(true)}
+                    className="flex w-full min-h-[44px] items-center gap-2.5 px-3.5 text-left text-sm text-destructive hover:bg-destructive-soft transition-colors touch-manipulation"
+                  >
+                    <Trash2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Delete habit</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 

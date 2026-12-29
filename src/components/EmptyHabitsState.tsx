@@ -8,7 +8,7 @@ export interface EmptyHabitsStateProps {
   description: string;
   onOpenAddModal?: (nature?: 'do' | 'dont') => void;
   onOpenImportModal?: () => void;
-  headingLevel?: 'h2' | 'h3';
+  headingLevel?: 'h1' | 'h2' | 'h3';
   className?: string;
 }
 
@@ -22,7 +22,7 @@ export function EmptyHabitsState({
 }: EmptyHabitsStateProps) {
   const Heading = headingLevel;
   const headingClassName =
-    headingLevel === 'h2'
+    headingLevel === 'h1' || headingLevel === 'h2'
       ? 'font-serif text-2xl font-medium tracking-[-0.02em] text-main'
       : 'font-serif text-xl font-medium text-main';
 
