@@ -72,24 +72,29 @@ test('actions.ts enforces requireAuth via requireExpectedAccount and scopes ever
   const upsertHelperBody = extractInternalFunction(actionsSource, 'upsertOwnedRecord');
   assert.match(
     upsertHelperBody,
-    /\.select\('id'\)[\s\S]*?\.eq\('id',\s*id\)[\s\S]*?\.eq\('user_id',\s*userId\)[\s\S]*?\.maybeSingle\(\)/,
-    'upsertOwnedRecord must scope existence lookup to userId'
+    /\.upsert\(\{\s*\.\.\.payload,\s*(?:id,\s*)?user_id:\s*userId\s*\},\s*\{\s*onConflict:\s*'id'\s*\}\)/,
+    'upsertOwnedRecord must perform a user-scoped .upsert(..., { onConflict: "id" })'
   );
-  assert.match(
-    upsertHelperBody,
-    /\.update\(payload\)[\s\S]*?\.eq\('id',\s*id\)[\s\S]*?\.eq\('user_id',\s*userId\)/,
-    'upsertOwnedRecord must scope update to userId'
+  assert.equal(
+    upsertHelperBody.includes('.select('),
+    false,
+    'upsertOwnedRecord must not run a pre-write .select() query'
   );
-  assert.ok(
-    upsertHelperBody.includes('.insert(payload)'),
-    'upsertOwnedRecord must insert payload when record does not exist'
+  assert.equal(
+    upsertHelperBody.includes('.update('),
+    false,
+    'upsertOwnedRecord must use .upsert() rather than separate .update()'
+  );
+  assert.equal(
+    upsertHelperBody.includes('.insert('),
+    false,
+    'upsertOwnedRecord must use .upsert() rather than separate .insert()'
   );
 
   const directlyScopedActions = [
     'getHabitsAndLogsAction',
     'getHistoricalHabitLogsAction',
     'recordAccountVisitAction',
-    'saveHabitLogAction',
     'reorderHabitsAction',
     'saveDayNoteAction',
     'getProjectsAction',
@@ -104,6 +109,29 @@ test('actions.ts enforces requireAuth via requireExpectedAccount and scopes ever
     const hasUserScope =
       body.includes(".eq('user_id', user.id)") || body.includes(".eq('id', user.id)");
     assert.ok(hasUserScope, `${name} must scope DB operations to user.id`);
+  }
+
+  for (const name of ['saveHabitLogAction', 'saveHabitLogsBatchAction']) {
+    const body = extractExportedFunction(actionsSource, name);
+    assert.ok(
+      body.includes('await requireExpectedAccount(expectedUserId)'),
+      `${name} must enforce requireExpectedAccount`
+    );
+    assert.match(
+      body,
+      /buildHabitLogUpsertRow\([^)]*user\.id/,
+      `${name} must scope upserted habit_logs rows to user.id`
+    );
+    assert.match(
+      body,
+      /\.from\('habit_logs'\)[\s\S]*?\.upsert\([\s\S]*?onConflict:\s*'habit_id,date'/,
+      `${name} must upsert directly into habit_logs on (habit_id,date)`
+    );
+    assert.equal(
+      body.includes('.select('),
+      false,
+      `${name} must not run a pre-write .select() query`
+    );
   }
 
   const upsertDelegatedActions = [
@@ -122,6 +150,11 @@ test('actions.ts enforces requireAuth via requireExpectedAccount and scopes ever
       body,
       new RegExp(`await upsertOwnedRecord\\(supabase,\\s*'${table}',\\s*[^,]+,\\s*user\\.id,`),
       `${name} must delegate user-scoped upsert to upsertOwnedRecord`
+    );
+    assert.equal(
+      body.includes('.select('),
+      false,
+      `${name} must not run a pre-write .select() query`
     );
     assert.equal(body.includes('.update('), false, `${name} must not duplicate .update()`);
     assert.equal(body.includes('.insert('), false, `${name} must not duplicate .insert()`);
@@ -173,10 +206,10 @@ test('actions.ts validates UUIDs, numeric bounds, cross-row ownership, and suppr
     saveHabit.includes('validateHabitFields(habit,'),
     'saveHabitAction must delegate validation to validateHabitFields'
   );
-  assert.match(
-    saveHabit,
-    /\.from\('habits'\)[\s\S]*?\.eq\('id',\s*replacementId\)[\s\S]*?\.eq\('user_id',\s*user\.id\)/,
-    'saveHabitAction must verify replacement_habit_id belongs to user.id'
+  assert.ok(
+    saveHabit.includes('getWriteErrorMessage(') &&
+      saveHabit.includes("'Replacement habit not found.'"),
+    'saveHabitAction must map RLS/FK violations to safe replacement-habit error'
   );
 
   const saveLog = extractExportedFunction(actionsSource, 'saveHabitLogAction');
@@ -188,10 +221,9 @@ test('actions.ts validates UUIDs, numeric bounds, cross-row ownership, and suppr
     saveLog.includes('buildHabitLogUpsertRow('),
     'saveHabitLogAction must delegate row normalization to buildHabitLogUpsertRow'
   );
-  assert.match(
-    saveLog,
-    /\.from\('habits'\)[\s\S]*?\.eq\('id',\s*log\.habit_id\)[\s\S]*?\.eq\('user_id',\s*user\.id\)/,
-    'saveHabitLogAction must verify parent habit belongs to user.id'
+  assert.ok(
+    saveLog.includes('getWriteErrorMessage(') && saveLog.includes("'Habit not found.'"),
+    'saveHabitLogAction must map RLS/FK violations to safe habit-not-found error'
   );
 
   const saveLogsBatch = extractExportedFunction(actionsSource, 'saveHabitLogsBatchAction');
@@ -202,6 +234,10 @@ test('actions.ts validates UUIDs, numeric bounds, cross-row ownership, and suppr
   assert.ok(
     saveLogsBatch.includes('buildHabitLogUpsertRow('),
     'saveHabitLogsBatchAction must delegate row normalization to buildHabitLogUpsertRow'
+  );
+  assert.ok(
+    saveLogsBatch.includes('getWriteErrorMessage(') && saveLogsBatch.includes("'Habit not found.'"),
+    'saveHabitLogsBatchAction must map RLS/FK violations to safe habit-not-found error'
   );
 
   const bulkImport = extractExportedFunction(actionsSource, 'bulkImportDataAction');
@@ -243,10 +279,8 @@ test('actions.ts validates UUIDs, numeric bounds, cross-row ownership, and suppr
     'utf8'
   );
   assert.ok(
-    habitDataSource.includes(
-      "select('id, habit_id, date, completed, value, status, note, created_at, updated_at')"
-    ),
-    'habit-data.ts must select status and note columns from habit_logs'
+    habitDataSource.includes('fetchActiveHabitLogs('),
+    'habit-data.ts must load habit_logs via fetchActiveHabitLogs (which selects status and note columns)'
   );
 
   const reorder = extractExportedFunction(actionsSource, 'reorderHabitsAction');
@@ -256,10 +290,10 @@ test('actions.ts validates UUIDs, numeric bounds, cross-row ownership, and suppr
   const saveProject = extractExportedFunction(actionsSource, 'saveProjectAction');
   assert.ok(saveProject.includes('isValidUuid(project?.id)'));
   assert.ok(saveProject.includes('isValidUuid(groupId)'));
-  assert.match(
-    saveProject,
-    /\.from\('project_groups'\)[\s\S]*?\.eq\('id',\s*groupId\)[\s\S]*?\.eq\('user_id',\s*user\.id\)/,
-    'saveProjectAction must verify group_id belongs to user.id'
+  assert.ok(
+    saveProject.includes('getWriteErrorMessage(') &&
+      saveProject.includes("'Organization / person not found.'"),
+    'saveProjectAction must map RLS/FK violations to safe organization-not-found error'
   );
 
   const saveProjectGroup = extractExportedFunction(actionsSource, 'saveProjectGroupAction');
@@ -276,6 +310,15 @@ test('actions.ts validates UUIDs, numeric bounds, cross-row ownership, and suppr
   const errorHelper = actionsSource.match(/function getErrorMessage[\s\S]*?\n\}/)?.[0] ?? '';
   assert.ok(errorHelper.includes('SAFE_CLIENT_ERRORS.has(err.message)'));
   assert.ok(errorHelper.includes('return defaultMessage;'));
+  const writeErrorHelper = extractInternalFunction(actionsSource, 'getWriteErrorMessage');
+  assert.ok(
+    actionsSource.includes("'42501'") && actionsSource.includes("'23503'"),
+    'actions.ts must map SQLSTATE 42501 and 23503 ownership/FK violations'
+  );
+  assert.ok(
+    writeErrorHelper.includes('return getErrorMessage(err, defaultMessage);'),
+    'getWriteErrorMessage must fall back to getErrorMessage for unmapped errors'
+  );
   assert.equal(
     /\breturn\s+\{[^}]*error:\s*error\.message\b/.test(actionsSource),
     false,
