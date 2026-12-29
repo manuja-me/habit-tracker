@@ -35,6 +35,7 @@ import { Header } from './Header';
 import { ViewTabs, ActiveTab, getViewTabId, getViewTabPanelId } from './ViewTabs';
 import { DailyHabitsList } from './DailyHabitsList';
 import type { HabitFormData } from './HabitModal';
+import type { SettingsTab } from './SettingsModal';
 import { LoadingScreen } from './LoadingScreen';
 import { AppFooter } from './AppFooter';
 import {
@@ -167,6 +168,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
 
   const {
     habits,
+    archivedHabits,
     logs,
     currentUser,
     lastAccountActiveAt,
@@ -177,6 +179,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     addHabit,
     updateHabit,
     archiveHabit,
+    restoreHabit,
     deleteHabit,
     reorderHabits,
     loadHistoricalLogs,
@@ -188,6 +191,8 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
   const [isHabitModalOpen, setIsHabitModalOpen] = useState(false);
   const [editingHabit, setEditingHabit] = useState<Habit | null>(null);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('preferences');
+  const [returnToSettingsTab, setReturnToSettingsTab] = useState<SettingsTab | null>(null);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [isShortcutsModalOpen, setIsShortcutsModalOpen] = useState(false);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
@@ -257,6 +262,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
           currentUser?.id
         );
         if (result.wasAway && (result.missedDates.length > 0 || result.hoursAway >= 24)) {
+          setReturnToSettingsTab(null);
           setAbsenceInfo(result);
           setIsAbsenceModalOpen(true);
         } else {
@@ -506,6 +512,53 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     }
   };
 
+  const handleOpenSettingsModal = useCallback(() => {
+    setReturnToSettingsTab(null);
+    setSettingsTab('preferences');
+    setIsSettingsModalOpen(true);
+  }, []);
+
+  const handleCloseSettingsModal = useCallback(() => {
+    setReturnToSettingsTab(null);
+    setIsSettingsModalOpen(false);
+  }, []);
+
+  const launchSubModalFromSettings = useCallback(
+    (openSubModal: () => void) => {
+      setReturnToSettingsTab(settingsTab);
+      setIsSettingsModalOpen(false);
+      openSubModal();
+    },
+    [settingsTab]
+  );
+
+  const closeSubModal = useCallback(
+    (setSubModalOpen: (open: boolean) => void) => {
+      setSubModalOpen(false);
+      if (returnToSettingsTab) {
+        setSettingsTab(returnToSettingsTab);
+        setReturnToSettingsTab(null);
+        setIsSettingsModalOpen(true);
+      }
+    },
+    [returnToSettingsTab]
+  );
+
+  const handleOpenImportModalInline = useCallback(() => {
+    setReturnToSettingsTab(null);
+    setIsImportModalOpen(true);
+  }, []);
+
+  const handleOpenShareModalInline = useCallback(() => {
+    setReturnToSettingsTab(null);
+    setIsShareModalOpen(true);
+  }, []);
+
+  const handleOpenShortcutsModalInline = useCallback(() => {
+    setReturnToSettingsTab(null);
+    setIsShortcutsModalOpen(true);
+  }, []);
+
   const handleToggleSingleKeyShortcuts = useCallback((enabled: boolean) => {
     setEnableSingleKeyShortcuts(enabled);
     writeSingleKeyShortcutsEnabled(enabled);
@@ -539,8 +592,8 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     setSelectedDate,
     toggleHabit,
     onOpenAddModal: () => handleOpenAddModal('do'),
-    onOpenSettingsModal: () => setIsSettingsModalOpen(true),
-    onOpenShortcutsModal: () => setIsShortcutsModalOpen(true),
+    onOpenSettingsModal: handleOpenSettingsModal,
+    onOpenShortcutsModal: handleOpenShortcutsModalInline,
     setActiveTab,
   });
 
@@ -557,7 +610,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
         selectedDate={selectedDate}
         onSelectDate={setSelectedDate}
         onOpenAddModal={() => handleOpenAddModal('do')}
-        onOpenSettingsModal={() => setIsSettingsModalOpen(true)}
+        onOpenSettingsModal={handleOpenSettingsModal}
         completedCount={completedCount}
         totalCount={totalCount}
         playerLevel={gamificationProfile.level}
@@ -606,9 +659,12 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
                   onToggleHabit={toggleHabit}
                   onEditHabit={handleEditHabit}
                   onArchiveHabit={archiveHabit}
+                  onRestoreHabit={restoreHabit}
                   onDeleteHabit={deleteHabit}
                   onReorderHabits={reorderHabits}
                   onOpenAddModal={handleOpenAddModal}
+                  archivedHabits={archivedHabits}
+                  onOpenImportModal={handleOpenImportModalInline}
                 />
 
                 {/* Right Column: Desktop Daily Planner Sidebar separated by hairline */}
@@ -659,7 +715,12 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
           )}
 
           {activeTab === 'heatmap' && (
-            <MinimalHeatmap habits={habits} logs={logs} statsMap={statsMap} />
+            <MinimalHeatmap
+              habits={habits}
+              logs={logs}
+              statsMap={statsMap}
+              onOpenShareModal={handleOpenShareModalInline}
+            />
           )}
 
           {activeTab === 'analytics' && (
@@ -668,6 +729,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
               logs={logs}
               profile={gamificationProfile}
               statsMap={statsMap}
+              onOpenShareModal={handleOpenShareModalInline}
             />
           )}
         </div>
@@ -675,21 +737,24 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
 
       {/* Minimal Footer */}
       <div className="pb-20 md:pb-0">
-        <AppFooter onOpenShortcutsModal={() => setIsShortcutsModalOpen(true)} />
+        <AppFooter onOpenShortcutsModal={handleOpenShortcutsModalInline} />
       </div>
 
       {/* Main Single Settings Modal */}
       {isSettingsModalOpen && (
         <SettingsModal
           isOpen={isSettingsModalOpen}
-          onClose={() => setIsSettingsModalOpen(false)}
-          onOpenShortcutsModal={() => setIsShortcutsModalOpen(true)}
+          onClose={handleCloseSettingsModal}
+          activeTab={settingsTab}
+          onTabChange={setSettingsTab}
           enableSingleKeyShortcuts={enableSingleKeyShortcuts}
           onToggleSingleKeyShortcuts={handleToggleSingleKeyShortcuts}
-          onOpenShareModal={() => setIsShareModalOpen(true)}
-          onOpenNotificationModal={() => setIsNotificationModalOpen(true)}
-          onOpenImportModal={() => setIsImportModalOpen(true)}
-          onTriggerAbsenceCheck={handleTriggerAudit}
+          onOpenShareModal={() => launchSubModalFromSettings(() => setIsShareModalOpen(true))}
+          onOpenNotificationModal={() =>
+            launchSubModalFromSettings(() => setIsNotificationModalOpen(true))
+          }
+          onOpenImportModal={() => launchSubModalFromSettings(() => setIsImportModalOpen(true))}
+          onTriggerAbsenceCheck={() => launchSubModalFromSettings(handleTriggerAudit)}
           onSignOut={handleSignOut}
           onProfileUpdated={handleProfileUpdated}
         />
@@ -697,7 +762,10 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
 
       {/* Import Habit Data Modal */}
       {isImportModalOpen && (
-        <ImportDataModal isOpen={isImportModalOpen} onClose={() => setIsImportModalOpen(false)} />
+        <ImportDataModal
+          isOpen={isImportModalOpen}
+          onClose={() => closeSubModal(setIsImportModalOpen)}
+        />
       )}
 
       {/* Habit Create / Edit Modal */}
@@ -726,7 +794,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
       {isShareModalOpen && (
         <ShareStreakModal
           isOpen={isShareModalOpen}
-          onClose={() => setIsShareModalOpen(false)}
+          onClose={() => closeSubModal(setIsShareModalOpen)}
           habits={habits}
           logs={logs}
           profile={gamificationProfile}
@@ -737,7 +805,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
       {isNotificationModalOpen && (
         <NotificationModal
           isOpen={isNotificationModalOpen}
-          onClose={() => setIsNotificationModalOpen(false)}
+          onClose={() => closeSubModal(setIsNotificationModalOpen)}
         />
       )}
 
@@ -749,7 +817,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
           absence={absenceInfo}
           habits={habits}
           logs={logs}
-          onClose={() => setIsAbsenceModalOpen(false)}
+          onClose={() => closeSubModal(setIsAbsenceModalOpen)}
           onSaveLogs={handleSaveAbsenceLogs}
         />
       )}

@@ -1,43 +1,41 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   Archive,
   Bell,
   Check,
+  ChevronRight,
   Clock,
-  Cloud,
-  CloudOff,
   Download,
   ExternalLink,
   FileJson,
   FileSpreadsheet,
-  Keyboard,
   Loader2,
   LogOut,
-  Moon,
-  RefreshCw,
   RotateCcw,
   Share2,
-  Sun,
-  Upload,
   Trash2,
+  Upload,
   User,
 } from 'lucide-react';
 import { GithubIcon } from './ui/GithubIcon';
 import { ModalShell } from './ui/ModalShell';
 import { useHabitStore } from '../lib/store';
-import { AccentId, Theme, useTheme } from '../lib/theme';
+import { AccentId, useTheme } from '../lib/theme';
 import { formatLastVisitReadable, getLastVisitKey } from '../lib/utils/presence';
 import { validateDisplayName, validatePassword } from '../lib/auth/validation';
 import { changePasswordAction, updateProfileAction, type AppUser } from '../lib/server/auth';
 import { exportFullHistoryAction } from '../lib/server/actions';
 import { buildCsvExport, buildJsonBackup, getExportFilename } from '../lib/utils/export-import';
 
+export type SettingsTab = 'preferences' | 'data' | 'account';
+
 export interface SettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onOpenShortcutsModal?: () => void;
+  activeTab?: SettingsTab;
+  onTabChange?: (tab: SettingsTab) => void;
   enableSingleKeyShortcuts?: boolean;
   onToggleSingleKeyShortcuts?: (enabled: boolean) => void;
   onOpenShareModal?: () => void;
@@ -48,9 +46,10 @@ export interface SettingsModalProps {
   onProfileUpdated?: (user: AppUser) => void;
 }
 
-const THEMES: { id: Theme; label: string; desc: string; icon: typeof Sun }[] = [
-  { id: 'light', label: 'Paper', desc: 'Warm light surface', icon: Sun },
-  { id: 'dark', label: 'Evening', desc: 'Warm dark surface', icon: Moon },
+const SETTINGS_TABS: { id: SettingsTab; label: string }[] = [
+  { id: 'preferences', label: 'Preferences' },
+  { id: 'data', label: 'Data & Archive' },
+  { id: 'account', label: 'Account' },
 ];
 
 const ACCENTS: { id: AccentId; label: string; light: string; dark: string }[] = [
@@ -81,7 +80,8 @@ function triggerFileDownload(content: string, filename: string, mimeType: string
 function SettingsModalDialog({
   isOpen,
   onClose,
-  onOpenShortcutsModal,
+  activeTab: controlledTab,
+  onTabChange,
   enableSingleKeyShortcuts = true,
   onToggleSingleKeyShortcuts,
   onOpenShareModal,
@@ -98,18 +98,39 @@ function SettingsModalDialog({
     archivedHabits,
     restoreHabit,
     deleteHabit,
-    isSyncing,
     isCloudReady,
     currentUser,
-    syncWithCloud,
-    syncError,
   } = useHabitStore();
-  const { theme, setTheme, accent, setAccent } = useTheme();
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [justSynced, setJustSynced] = useState(false);
-  const showSynced = justSynced && !syncError;
-  const syncTimerRef = useRef<number | null>(null);
+  const { theme, accent, setAccent } = useTheme();
+  const [uncontrolledTab, setUncontrolledTab] = useState<SettingsTab>('preferences');
+  const currentTab = controlledTab ?? uncontrolledTab;
+  const tabRefs = useRef<Partial<Record<SettingsTab, HTMLButtonElement | null>>>({});
 
+  const selectTab = (tab: SettingsTab) => {
+    setUncontrolledTab(tab);
+    onTabChange?.(tab);
+  };
+
+  const handleTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
+    let nextIndex: number | null = null;
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+      nextIndex = (index + 1) % SETTINGS_TABS.length;
+    } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+      nextIndex = (index - 1 + SETTINGS_TABS.length) % SETTINGS_TABS.length;
+    } else if (event.key === 'Home') {
+      nextIndex = 0;
+    } else if (event.key === 'End') {
+      nextIndex = SETTINGS_TABS.length - 1;
+    }
+
+    if (nextIndex === null) return;
+    event.preventDefault();
+    const nextTab = SETTINGS_TABS[nextIndex].id;
+    selectTab(nextTab);
+    tabRefs.current[nextTab]?.focus();
+  };
+
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [exportingFormat, setExportingFormat] = useState<'json' | 'csv' | null>(null);
   const [backupMsg, setBackupMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
@@ -119,6 +140,16 @@ function SettingsModalDialog({
       return formatLastVisitReadable(stored);
     }
     return 'First recorded session';
+  });
+
+  const [reminderTimeDisplay] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      if (localStorage.getItem('zenith_reminder_enabled') === 'true') {
+        return localStorage.getItem('zenith_reminder_time') || '20:30';
+      }
+    } catch {}
+    return null;
   });
 
   const [displayNameInput, setDisplayNameInput] = useState(currentUser?.username || '');
@@ -135,20 +166,6 @@ function SettingsModalDialog({
 
   const isEmailProvider = currentUser?.provider === 'email';
   const providerLabel = currentUser?.provider === 'google' ? 'Google' : 'Email';
-
-  useEffect(() => {
-    return () => {
-      if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
-    };
-  }, []);
-
-  const handleSyncClick = async () => {
-    if (isSyncing) return;
-    await syncWithCloud();
-    setJustSynced(true);
-    if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
-    syncTimerRef.current = window.setTimeout(() => setJustSynced(false), 2000);
-  };
 
   const handleProfileSubmit = async (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -285,9 +302,10 @@ function SettingsModalDialog({
     <ModalShell
       isOpen={isOpen}
       onClose={onClose}
-      maxWidth="lg"
+      maxWidth="2xl"
       title="Settings"
-      description="Appearance, cloud sync, data backup, reminders, and account settings."
+      description="Preferences, data, and account"
+      bodyClassName="p-0 flex flex-col sm:flex-row min-h-[380px] overflow-hidden"
       footer={
         <div className="flex w-full items-center justify-between gap-3">
           <a
@@ -306,449 +324,393 @@ function SettingsModalDialog({
         </div>
       }
     >
-      <div className="space-y-6">
-        {/* Appearance */}
-        <section className="space-y-4">
-          <h3 className="text-xs font-medium text-sub">Appearance</h3>
+      {/* Left Rail (desktop) / Horizontal Tab Bar (mobile) */}
+      <div
+        role="tablist"
+        aria-label="Settings sections"
+        className="flex shrink-0 overflow-x-auto border-b border-subtle bg-main/40 sm:w-[190px] sm:flex-col sm:overflow-x-visible sm:border-b-0 sm:border-r sm:py-3"
+      >
+        {SETTINGS_TABS.map((tab, index) => {
+          const isSelected = currentTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              ref={(el) => {
+                tabRefs.current[tab.id] = el;
+              }}
+              id={`settings-tab-${tab.id}`}
+              type="button"
+              role="tab"
+              aria-selected={isSelected}
+              aria-controls={`settings-tabpanel-${tab.id}`}
+              tabIndex={isSelected ? 0 : -1}
+              onClick={() => selectTab(tab.id)}
+              onKeyDown={(event) => handleTabKeyDown(event, index)}
+              className={`min-h-[44px] shrink-0 whitespace-nowrap px-4 py-2.5 text-left text-sm font-medium transition-colors sm:w-full ${
+                isSelected
+                  ? 'border-b-2 border-accent bg-accent-soft text-accent sm:border-b-0 sm:border-l-2'
+                  : 'border-b-2 border-transparent text-sub hover:bg-subtle/60 hover:text-main sm:border-b-0 sm:border-l-2'
+              }`}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
+      </div>
 
-          <fieldset className="space-y-2">
-            <legend className="sr-only">Color mode</legend>
-            <div className="grid grid-cols-2 gap-2.5">
-              {THEMES.map((t) => {
-                const Icon = t.icon;
-                const isSelected = theme === t.id;
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    aria-pressed={isSelected}
-                    onClick={() => setTheme(t.id)}
-                    className={`flex min-h-[60px] items-center gap-3 rounded-[8px] border px-3.5 py-2.5 text-left transition-colors ${
-                      isSelected
-                        ? 'border-accent bg-accent-soft text-main'
-                        : 'border-main bg-input text-sub hover:border-strong hover:text-main'
-                    }`}
-                  >
-                    <Icon
-                      className={`h-4 w-4 shrink-0 ${isSelected ? 'text-accent' : 'text-muted'}`}
-                      aria-hidden="true"
-                    />
+      {/* Right Content Pane */}
+      <div
+        id={`settings-tabpanel-${currentTab}`}
+        role="tabpanel"
+        aria-labelledby={`settings-tab-${currentTab}`}
+        className="flex-1 overflow-y-auto p-5 sm:p-6"
+      >
+        {currentTab === 'preferences' && (
+          <div className="divide-y divide-[var(--border-subtle)]">
+            {/* Accent color */}
+            <section className="pb-5">
+              <h3 className="text-sm font-medium text-main">Accent color</h3>
+              <p className="mt-1 text-xs text-sub">
+                Used for active states, checkmarks, and subtle highlights
+              </p>
+              <div
+                role="radiogroup"
+                aria-label="Accent color"
+                className="mt-3 flex flex-wrap items-center gap-1"
+              >
+                {ACCENTS.map((acc) => {
+                  const isSelected = accent === acc.id;
+                  const swatchColor = theme === 'dark' ? acc.dark : acc.light;
+                  return (
+                    <button
+                      key={acc.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={isSelected}
+                      aria-label={acc.label}
+                      title={acc.label}
+                      onClick={() => setAccent(acc.id)}
+                      className="flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-[8px] transition-colors hover:bg-subtle/60"
+                    >
+                      <span
+                        className={`flex h-7 w-7 items-center justify-center rounded-[6px] border border-black/15 transition-transform ${
+                          isSelected
+                            ? 'ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg-card)]'
+                            : ''
+                        }`}
+                        style={{ backgroundColor: swatchColor }}
+                        aria-hidden="true"
+                      >
+                        {isSelected ? (
+                          <Check
+                            className={`h-3.5 w-3.5 stroke-[3] ${
+                              theme === 'dark' ? 'text-[#161513]' : 'text-[#FAF8F4]'
+                            }`}
+                            aria-hidden="true"
+                          />
+                        ) : null}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* Daily reminder */}
+            {onOpenNotificationModal ? (
+              <div className="py-4">
+                <button
+                  type="button"
+                  onClick={onOpenNotificationModal}
+                  className="group -mx-2 flex min-h-[52px] w-[calc(100%+1rem)] items-center justify-between gap-3 rounded-[8px] px-2 py-2 text-left transition-colors hover:bg-subtle/60"
+                >
+                  <div className="flex items-start gap-3 min-w-0">
+                    <Bell className="mt-0.5 h-4 w-4 shrink-0 text-sub" aria-hidden="true" />
                     <div className="min-w-0">
-                      <div className="text-sm font-medium text-main">{t.label}</div>
-                      <div className="text-xs text-sub">{t.desc}</div>
+                      <div className="text-sm font-medium text-main transition-colors group-hover:text-accent">
+                        Daily reminder
+                      </div>
+                      <div className="mt-0.5 text-xs text-sub">
+                        {reminderTimeDisplay
+                          ? `Browser alert for pending habits · ${reminderTimeDisplay}`
+                          : 'Browser alert for pending habits'}
+                      </div>
                     </div>
-                  </button>
-                );
-              })}
-            </div>
-          </fieldset>
+                  </div>
+                  <ChevronRight
+                    className="h-4 w-4 shrink-0 text-muted transition-colors group-hover:text-main"
+                    aria-hidden="true"
+                  />
+                </button>
+              </div>
+            ) : null}
 
-          <fieldset className="space-y-2">
-            <legend className="text-xs font-medium text-sub">Accent color</legend>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-              {ACCENTS.map((acc) => {
-                const isSelected = accent === acc.id;
-                const swatchColor = theme === 'dark' ? acc.dark : acc.light;
-                return (
-                  <button
-                    key={acc.id}
-                    type="button"
-                    aria-pressed={isSelected}
-                    onClick={() => setAccent(acc.id)}
-                    className={`flex min-h-[44px] items-center gap-2.5 rounded-[8px] border px-3 py-2 text-left text-xs font-medium transition-colors ${
-                      isSelected
-                        ? 'border-accent bg-accent-soft text-main'
-                        : 'border-main bg-input text-sub hover:border-strong hover:text-main'
+            {/* Single-key shortcuts */}
+            {onToggleSingleKeyShortcuts ? (
+              <div className="flex items-center justify-between gap-4 py-4">
+                <div className="min-w-0 flex-1">
+                  <div
+                    id="settings-single-key-shortcuts-label"
+                    className="text-sm font-medium text-main"
+                  >
+                    Enable single-key shortcuts
+                  </div>
+                  <div id="settings-single-key-shortcuts-desc" className="mt-0.5 text-xs text-sub">
+                    {enableSingleKeyShortcuts
+                      ? 'Navigate and check off habits without modifier keys.'
+                      : 'Single-key shortcuts are turned off. Esc still closes dialogs.'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={enableSingleKeyShortcuts}
+                  aria-labelledby="settings-single-key-shortcuts-label"
+                  aria-describedby="settings-single-key-shortcuts-desc"
+                  onClick={() => onToggleSingleKeyShortcuts(!enableSingleKeyShortcuts)}
+                  className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-end gap-2 rounded-[8px] px-1.5 transition-colors hover:bg-subtle/60"
+                >
+                  <span className="text-xs font-medium text-sub">
+                    {enableSingleKeyShortcuts ? 'On' : 'Off'}
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
+                      enableSingleKeyShortcuts
+                        ? 'border-accent bg-accent'
+                        : 'border-strong bg-subtle'
                     }`}
                   >
                     <span
-                      className="flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] border border-black/15"
-                      style={{ backgroundColor: swatchColor }}
-                      aria-hidden="true"
-                    >
-                      {isSelected ? (
-                        <Check
-                          className={`h-3 w-3 stroke-[3] ${
-                            theme === 'dark' ? 'text-[#161513]' : 'text-[#FAF8F4]'
-                          }`}
-                          aria-hidden="true"
-                        />
-                      ) : null}
-                    </span>
-                    <span className="truncate">{acc.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </fieldset>
-        </section>
+                      className={`inline-block h-4 w-4 rounded-full bg-[var(--bg-card)] shadow-sm transition-transform ${
+                        enableSingleKeyShortcuts ? 'translate-x-5' : 'translate-x-1'
+                      }`}
+                    />
+                  </span>
+                </button>
+              </div>
+            ) : null}
 
-        {/* Cloud & Sync */}
-        <section className="space-y-3 border-t border-subtle pt-5">
-          <h3 className="text-xs font-medium text-sub">Cloud and sync</h3>
-          <div className="flex flex-col gap-3 rounded-[8px] border border-subtle bg-main/60 p-3.5 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-start gap-2.5">
-              {isCloudReady ? (
-                <Cloud className="mt-0.5 h-4 w-4 shrink-0 text-positive" aria-hidden="true" />
-              ) : (
-                <CloudOff className="mt-0.5 h-4 w-4 shrink-0 text-muted" aria-hidden="true" />
-              )}
-              <div>
-                <div className="text-sm font-medium text-main">
-                  {isCloudReady ? 'Cloud connected' : 'Local storage mode'}
+            {/* 24-hour absence check */}
+            <div className="flex flex-col gap-3 pt-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <Clock className="mt-0.5 h-4 w-4 shrink-0 text-sub" aria-hidden="true" />
+                <div className="min-w-0">
+                  <div className="text-sm font-medium text-main">24-hour absence check</div>
+                  <p className="mt-0.5 font-mono text-xs text-sub tabular-nums">
+                    Last visit: {lastVisitDisplay}
+                  </p>
                 </div>
-                <p className="text-xs text-sub">
-                  {isCloudReady
-                    ? 'Habits and logs sync with your account automatically.'
-                    : 'Data is saved on this device.'}
-                </p>
               </div>
+              {onTriggerAbsenceCheck ? (
+                <button
+                  type="button"
+                  onClick={onTriggerAbsenceCheck}
+                  className="btn-secondary min-h-[44px] shrink-0"
+                >
+                  Check now
+                </button>
+              ) : null}
             </div>
-
-            <button
-              type="button"
-              onClick={handleSyncClick}
-              disabled={isSyncing}
-              className="btn-secondary min-h-[44px] shrink-0"
-            >
-              {isSyncing ? (
-                <RefreshCw className="h-3.5 w-3.5 animate-spin text-accent" aria-hidden="true" />
-              ) : showSynced ? (
-                <Check className="h-3.5 w-3.5 text-positive" aria-hidden="true" />
-              ) : (
-                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-              )}
-              <span>{isSyncing ? 'Syncing...' : showSynced ? 'Synced' : 'Sync now'}</span>
-            </button>
           </div>
-          {syncError ? (
-            <p
-              role="alert"
-              className="rounded-[8px] border border-destructive/30 bg-destructive-soft px-3 py-2 text-xs text-destructive"
-            >
-              Sync error: {syncError}
-            </p>
-          ) : null}
-        </section>
+        )}
 
-        {/* Data and backup */}
-        <section className="space-y-3 border-t border-subtle pt-5">
-          <h3 className="text-xs font-medium text-sub">Data and backup</h3>
-          <div className="space-y-3 rounded-[8px] border border-subtle bg-main/60 p-3.5">
-            <div className="flex items-start gap-2.5">
-              <Download className="mt-0.5 h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
-              <div>
-                <div className="text-sm font-medium text-main">Export and import history</div>
-                <p className="text-xs text-sub">
-                  Download your complete active and archived habit history or import from Zenith
-                  JSON, Streaks, or Loop Habit Tracker CSV.
-                </p>
+        {currentTab === 'data' && (
+          <div className="space-y-6">
+            {/* Data and backup */}
+            <section className="space-y-3">
+              <div className="flex items-start gap-2.5">
+                <Download className="mt-0.5 h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
+                <div>
+                  <h3 className="text-sm font-medium text-main">Export and import history</h3>
+                  <p className="mt-0.5 text-xs text-sub">
+                    Download your complete active and archived habit history or import from Zenith
+                    JSON, Streaks, or Loop Habit Tracker CSV.
+                  </p>
+                </div>
               </div>
-            </div>
 
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                disabled={exportingFormat !== null}
-                onClick={() => handleExport('json')}
-                className="btn-secondary min-h-[44px] flex-1 sm:flex-initial"
-              >
-                {exportingFormat === 'json' ? (
-                  <Loader2 className="h-4 w-4 animate-spin text-accent" aria-hidden="true" />
-                ) : (
-                  <FileJson className="h-4 w-4 text-accent" aria-hidden="true" />
-                )}
-                <span>{exportingFormat === 'json' ? 'Exporting...' : 'Export JSON'}</span>
-              </button>
-
-              <button
-                type="button"
-                disabled={exportingFormat !== null}
-                onClick={() => handleExport('csv')}
-                className="btn-secondary min-h-[44px] flex-1 sm:flex-initial"
-              >
-                {exportingFormat === 'csv' ? (
-                  <Loader2 className="h-4 w-4 animate-spin text-accent" aria-hidden="true" />
-                ) : (
-                  <FileSpreadsheet className="h-4 w-4 text-accent" aria-hidden="true" />
-                )}
-                <span>{exportingFormat === 'csv' ? 'Exporting...' : 'Export CSV'}</span>
-              </button>
-
-              {onOpenImportModal ? (
+              <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   disabled={exportingFormat !== null}
-                  onClick={() => {
-                    onClose();
-                    onOpenImportModal();
-                  }}
+                  onClick={() => handleExport('json')}
                   className="btn-secondary min-h-[44px] flex-1 sm:flex-initial"
                 >
-                  <Upload className="h-4 w-4 text-sub" aria-hidden="true" />
-                  <span>Import data</span>
+                  {exportingFormat === 'json' ? (
+                    <Loader2 className="h-4 w-4 animate-spin text-accent" aria-hidden="true" />
+                  ) : (
+                    <FileJson className="h-4 w-4 text-accent" aria-hidden="true" />
+                  )}
+                  <span>{exportingFormat === 'json' ? 'Exporting...' : 'Export JSON'}</span>
                 </button>
-              ) : null}
-            </div>
 
-            {backupMsg ? (
-              <p
-                role={backupMsg.type === 'err' ? 'alert' : 'status'}
-                aria-live="polite"
-                className={`text-xs font-medium ${
-                  backupMsg.type === 'ok' ? 'text-positive' : 'text-destructive'
-                }`}
-              >
-                {backupMsg.text}
-              </p>
-            ) : null}
-          </div>
-        </section>
-
-        {/* Tools & Reminders */}
-        {onOpenNotificationModal ||
-        onOpenShareModal ||
-        onOpenShortcutsModal ||
-        onToggleSingleKeyShortcuts ? (
-          <section className="space-y-2 border-t border-subtle pt-5">
-            <h3 className="text-xs font-medium text-sub">Tools and reminders</h3>
-            <div className="divide-y divide-[var(--border-subtle)] rounded-[8px] border border-subtle bg-main/60">
-              {onOpenNotificationModal ? (
                 <button
                   type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenNotificationModal();
-                  }}
-                  className="flex min-h-[52px] w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-subtle"
+                  disabled={exportingFormat !== null}
+                  onClick={() => handleExport('csv')}
+                  className="btn-secondary min-h-[44px] flex-1 sm:flex-initial"
                 >
-                  <Bell className="h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
-                  <div className="min-w-0 flex-1">
-                    <div className="text-sm font-medium text-main">Daily reminder</div>
-                    <div className="text-xs text-sub">Browser alert for pending habits</div>
-                  </div>
+                  {exportingFormat === 'csv' ? (
+                    <Loader2 className="h-4 w-4 animate-spin text-accent" aria-hidden="true" />
+                  ) : (
+                    <FileSpreadsheet className="h-4 w-4 text-accent" aria-hidden="true" />
+                  )}
+                  <span>{exportingFormat === 'csv' ? 'Exporting...' : 'Export CSV'}</span>
                 </button>
-              ) : null}
 
-              {onOpenShareModal ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenShareModal();
-                  }}
-                  className="flex min-h-[52px] w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-subtle"
-                >
-                  <Share2 className="h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
-                  <div className="min-w-0 flex-1">
-                    <div className="text-sm font-medium text-main">Share summary</div>
-                    <div className="text-xs text-sub">Copy text or download a PNG card</div>
-                  </div>
-                </button>
-              ) : null}
-
-              {onToggleSingleKeyShortcuts ? (
-                <div className="flex min-h-[52px] items-center justify-between gap-3 px-3.5 py-2.5">
-                  <div className="min-w-0 flex-1">
-                    <div
-                      id="settings-single-key-shortcuts-label"
-                      className="text-sm font-medium text-main"
-                    >
-                      Enable single-key shortcuts
-                    </div>
-                    <div id="settings-single-key-shortcuts-desc" className="text-xs text-sub">
-                      {enableSingleKeyShortcuts
-                        ? 'Letter, number, and symbol shortcuts are active outside text inputs.'
-                        : 'Single-key shortcuts are turned off. Esc still closes dialogs.'}
-                    </div>
-                  </div>
+                {onOpenImportModal ? (
                   <button
                     type="button"
-                    role="switch"
-                    aria-checked={enableSingleKeyShortcuts}
-                    aria-labelledby="settings-single-key-shortcuts-label"
-                    aria-describedby="settings-single-key-shortcuts-desc"
-                    onClick={() => onToggleSingleKeyShortcuts(!enableSingleKeyShortcuts)}
-                    className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-end gap-2 rounded-[8px] px-1.5 transition-colors hover:bg-subtle"
+                    disabled={exportingFormat !== null}
+                    onClick={onOpenImportModal}
+                    className="btn-secondary min-h-[44px] flex-1 sm:flex-initial"
                   >
-                    <span className="text-xs font-medium text-sub">
-                      {enableSingleKeyShortcuts ? 'On' : 'Off'}
-                    </span>
-                    <span
-                      aria-hidden="true"
-                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
-                        enableSingleKeyShortcuts
-                          ? 'border-accent bg-accent'
-                          : 'border-strong bg-subtle'
-                      }`}
-                    >
-                      <span
-                        className={`inline-block h-4 w-4 rounded-full bg-[var(--bg-card)] shadow-sm transition-transform ${
-                          enableSingleKeyShortcuts ? 'translate-x-5' : 'translate-x-1'
-                        }`}
-                      />
-                    </span>
+                    <Upload className="h-4 w-4 text-sub" aria-hidden="true" />
+                    <span>Import data</span>
                   </button>
-                </div>
-              ) : null}
+                ) : null}
+              </div>
 
-              {onOpenShortcutsModal ? (
+              {backupMsg ? (
+                <p
+                  role={backupMsg.type === 'err' ? 'alert' : 'status'}
+                  aria-live="polite"
+                  className={`text-xs font-medium ${
+                    backupMsg.type === 'ok' ? 'text-positive' : 'text-destructive'
+                  }`}
+                >
+                  {backupMsg.text}
+                </p>
+              ) : null}
+            </section>
+
+            {/* Share summary */}
+            {onOpenShareModal ? (
+              <section className="border-t border-subtle pt-4">
                 <button
                   type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenShortcutsModal();
-                  }}
-                  className="flex min-h-[52px] w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-subtle"
+                  onClick={onOpenShareModal}
+                  className="group -mx-2 flex min-h-[52px] w-[calc(100%+1rem)] items-center justify-between gap-3 rounded-[8px] px-2 py-2 text-left transition-colors hover:bg-subtle/60"
                 >
-                  <Keyboard className="h-4 w-4 shrink-0 text-sub" aria-hidden="true" />
-                  <div className="min-w-0 flex-1">
-                    <div className="text-sm font-medium text-main">Keyboard shortcuts</div>
-                    <div className="text-xs text-sub">
-                      {enableSingleKeyShortcuts ? (
-                        <>
-                          Press{' '}
-                          <kbd className="rounded-[4px] border border-main bg-card px-1.5 py-0.5 font-mono text-[11px] text-main">
-                            ?
-                          </kbd>{' '}
-                          anytime to open · Esc always closes dialogs
-                        </>
-                      ) : (
-                        'Single-key shortcuts are disabled · Esc still closes dialogs'
-                      )}
+                  <div className="flex items-start gap-3 min-w-0">
+                    <Share2 className="mt-0.5 h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium text-main transition-colors group-hover:text-accent">
+                        Share summary
+                      </div>
+                      <div className="mt-0.5 text-xs text-sub">
+                        Copy text or download a PNG card
+                      </div>
                     </div>
                   </div>
+                  <ChevronRight
+                    className="h-4 w-4 shrink-0 text-muted transition-colors group-hover:text-main"
+                    aria-hidden="true"
+                  />
                 </button>
-              ) : null}
-            </div>
-          </section>
-        ) : null}
-
-        {/* Presence audit */}
-        <section className="space-y-2 border-t border-subtle pt-5">
-          <h3 className="text-xs font-medium text-sub">Presence and catch-up</h3>
-          <div className="flex flex-col gap-3 rounded-[8px] border border-subtle bg-main/60 p-3.5 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-start gap-2.5">
-              <Clock className="mt-0.5 h-4 w-4 shrink-0 text-sub" aria-hidden="true" />
-              <div>
-                <div className="text-sm font-medium text-main">24-hour absence check</div>
-                <p className="font-mono text-xs text-sub tabular-nums">
-                  Last visit: {lastVisitDisplay}
-                </p>
-              </div>
-            </div>
-            {onTriggerAbsenceCheck ? (
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onTriggerAbsenceCheck();
-                }}
-                className="btn-secondary min-h-[44px] shrink-0"
-              >
-                Check now
-              </button>
+              </section>
             ) : null}
-          </div>
-        </section>
 
-        {/* Archived habits */}
-        <section className="space-y-2 border-t border-subtle pt-5">
-          <div className="flex items-baseline justify-between gap-2">
-            <h3 className="text-xs font-medium text-sub">Archived habits</h3>
-            {archivedHabits.length > 0 ? (
-              <span className="font-mono text-xs tabular-nums text-muted">
-                {archivedHabits.length}
-              </span>
-            ) : null}
-          </div>
-
-          {archivedHabits.length === 0 ? (
-            <div className="flex items-start gap-2.5 rounded-[8px] border border-subtle bg-main/60 p-3.5">
-              <Archive className="mt-0.5 h-4 w-4 shrink-0 text-muted" aria-hidden="true" />
-              <div>
-                <div className="text-sm font-medium text-main">No archived habits</div>
-                <p className="text-xs text-sub">
-                  Archived habits stay hidden from active views while keeping their completion
-                  history.
-                </p>
+            {/* Archived habits */}
+            <section className="space-y-2.5 border-t border-subtle pt-4">
+              <div className="flex items-baseline justify-between gap-2">
+                <h3 className="text-sm font-medium text-main">Archived habits</h3>
+                {archivedHabits.length > 0 ? (
+                  <span className="font-mono text-xs tabular-nums text-muted">
+                    {archivedHabits.length}
+                  </span>
+                ) : null}
               </div>
-            </div>
-          ) : (
-            <div
-              role="list"
-              className="divide-y divide-[var(--border-subtle)] rounded-[8px] border border-subtle bg-main/60"
-            >
-              {archivedHabits.map((habit) => {
-                const isConfirming = confirmDeleteId === habit.id;
-                const natureLabel = habit.nature === 'dont' ? 'Quit' : 'Build';
-                return (
-                  <div
-                    key={habit.id}
-                    role="listitem"
-                    className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-medium text-main">{habit.title}</div>
-                      <div className="text-xs capitalize text-sub">
-                        {natureLabel} · {habit.category}
-                      </div>
-                    </div>
 
-                    {isConfirming ? (
-                      <div className="flex items-center gap-1.5 rounded-[8px] border border-[var(--destructive)]/40 bg-destructive-soft px-2 py-1">
-                        <span className="text-xs font-medium text-destructive">Delete?</span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            void deleteHabit(habit.id);
-                            setConfirmDeleteId(null);
-                          }}
-                          className="min-h-[32px] rounded-[6px] bg-destructive px-2 text-xs font-medium text-[var(--destructive-fg)] transition-opacity hover:opacity-90"
-                        >
-                          Delete
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(null)}
-                          className="min-h-[32px] rounded-[6px] px-2 text-xs font-medium text-sub transition-colors hover:bg-subtle hover:text-main"
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => void restoreHabit(habit.id)}
-                          aria-label={`Restore ${habit.title}`}
-                          className="btn-secondary min-h-[40px] sm:min-h-[36px] px-2.5 py-1.5 text-xs"
-                        >
-                          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Restore</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(habit.id)}
-                          aria-label={`Delete ${habit.title}`}
-                          title={`Delete ${habit.title}`}
-                          className="flex h-10 w-10 min-h-[40px] min-w-[40px] sm:h-9 sm:w-9 sm:min-h-[36px] sm:min-w-[36px] items-center justify-center rounded-[8px] text-muted transition-colors hover:bg-destructive-soft hover:text-destructive"
-                        >
-                          <Trash2 className="h-4 w-4" aria-hidden="true" />
-                        </button>
-                      </div>
-                    )}
+              {archivedHabits.length === 0 ? (
+                <div className="flex items-start gap-2.5 rounded-[8px] border border-subtle bg-main/60 p-3.5">
+                  <Archive className="mt-0.5 h-4 w-4 shrink-0 text-muted" aria-hidden="true" />
+                  <div>
+                    <div className="text-sm font-medium text-main">No archived habits</div>
+                    <p className="mt-0.5 text-xs text-sub">
+                      Archived habits stay hidden from active views while keeping their completion
+                      history.
+                    </p>
                   </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
+                </div>
+              ) : (
+                <div
+                  role="list"
+                  className="divide-y divide-[var(--border-subtle)] rounded-[8px] border border-subtle bg-main/60"
+                >
+                  {archivedHabits.map((habit) => {
+                    const isConfirming = confirmDeleteId === habit.id;
+                    const natureLabel = habit.nature === 'dont' ? 'Quit' : 'Build';
+                    return (
+                      <div
+                        key={habit.id}
+                        role="listitem"
+                        className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-sm font-medium text-main">
+                            {habit.title}
+                          </div>
+                          <div className="text-xs capitalize text-sub">
+                            {natureLabel} · {habit.category}
+                          </div>
+                        </div>
 
-        {/* Account */}
-        <section className="space-y-3 border-t border-subtle pt-5">
-          <h3 className="text-xs font-medium text-sub">Account</h3>
-          <div className="space-y-4 rounded-[8px] border border-subtle bg-main/60 p-3.5">
+                        {isConfirming ? (
+                          <div className="flex items-center gap-1.5 rounded-[8px] border border-[var(--destructive)]/40 bg-destructive-soft px-2 py-1">
+                            <span className="text-xs font-medium text-destructive">Delete?</span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void deleteHabit(habit.id);
+                                setConfirmDeleteId(null);
+                              }}
+                              className="min-h-[44px] rounded-[6px] bg-destructive px-2.5 text-xs font-medium text-[var(--destructive-fg)] transition-opacity hover:opacity-90"
+                            >
+                              Delete
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="min-h-[44px] rounded-[6px] px-2.5 text-xs font-medium text-sub transition-colors hover:bg-subtle hover:text-main"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => void restoreHabit(habit.id)}
+                              aria-label={`Restore ${habit.title}`}
+                              className="btn-secondary min-h-[44px] px-2.5 py-1.5 text-xs"
+                            >
+                              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Restore</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(habit.id)}
+                              aria-label={`Delete ${habit.title}`}
+                              title={`Delete ${habit.title}`}
+                              className="flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-[8px] text-muted transition-colors hover:bg-destructive-soft hover:text-destructive"
+                            >
+                              <Trash2 className="h-4 w-4" aria-hidden="true" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+
+        {currentTab === 'account' && (
+          <div className="space-y-5">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-start gap-2.5 min-w-0">
                 <User className="mt-0.5 h-4 w-4 shrink-0 text-sub" aria-hidden="true" />
@@ -757,11 +719,11 @@ function SettingsModalDialog({
                     <span className="truncate text-sm font-medium text-main">
                       {currentUser?.email || currentUser?.username || 'Signed in'}
                     </span>
-                    <span className="inline-flex items-center rounded-[4px] border border-subtle bg-card px-1.5 py-0.5 text-[11px] font-medium text-sub">
+                    <span className="inline-flex items-center rounded-[4px] border border-subtle bg-main/60 px-1.5 py-0.5 text-[11px] font-medium text-sub">
                       {providerLabel}
                     </span>
                   </div>
-                  <div className="text-xs text-sub">
+                  <div className="mt-0.5 text-xs text-sub">
                     Signed in as {currentUser?.username || 'User'}
                   </div>
                 </div>
@@ -780,7 +742,7 @@ function SettingsModalDialog({
 
             <form
               onSubmit={handleProfileSubmit}
-              className="space-y-2 border-t border-subtle pt-3"
+              className="space-y-2 border-t border-subtle pt-4"
               noValidate
             >
               <label htmlFor="settings-display-name" className="block text-xs font-medium text-sub">
@@ -823,7 +785,7 @@ function SettingsModalDialog({
             {isEmailProvider ? (
               <form
                 onSubmit={handlePasswordSubmit}
-                className="space-y-3 border-t border-subtle pt-3"
+                className="space-y-3 border-t border-subtle pt-4"
                 noValidate
               >
                 <div className="text-xs font-medium text-sub">Change password</div>
@@ -915,7 +877,7 @@ function SettingsModalDialog({
               </form>
             ) : null}
           </div>
-        </section>
+        )}
       </div>
     </ModalShell>
   );

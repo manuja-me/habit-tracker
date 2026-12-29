@@ -21,6 +21,7 @@ export interface ModalShellProps {
   footer?: React.ReactNode;
   hideCloseButton?: boolean;
   className?: string;
+  bodyClassName?: string;
 }
 
 const MAX_WIDTH_CLASS: Record<NonNullable<ModalShellProps['maxWidth']>, string> = {
@@ -47,6 +48,7 @@ export function ModalShell({
   footer,
   hideCloseButton = false,
   className = '',
+  bodyClassName = 'px-5 pt-4 pb-6',
 }: ModalShellProps) {
   const modalId = useId();
   const titleId = useId();
@@ -152,7 +154,7 @@ export function ModalShell({
               ) : null}
             </div>
 
-            <div className="flex-1 overflow-y-auto px-5 pt-4 pb-6">{children}</div>
+            <div className={`flex-1 overflow-y-auto ${bodyClassName}`}>{children}</div>
 
             {footer ? (
               <div className="flex flex-wrap items-center justify-end gap-2 px-5 py-3.5 border-t border-subtle bg-main/40 shrink-0">

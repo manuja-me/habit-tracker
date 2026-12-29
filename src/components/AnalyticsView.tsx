@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { format, getDay, subDays } from 'date-fns';
-import { Award, Check, Flame, Lock } from 'lucide-react';
+import { Award, Check, Flame, Lock, Share2 } from 'lucide-react';
 import { useHabitStore } from '../lib/store';
 import { Habit, HabitLog, HabitStats } from '../lib/types';
 import { getTodayDateString, isHabitDueOnDate, isWeeklyQuotaHabit } from '../lib/utils/date';
@@ -20,6 +20,7 @@ interface AnalyticsViewProps {
   logs: Record<string, HabitLog>;
   profile?: GamificationProfile;
   statsMap?: Record<string, HabitStats>;
+  onOpenShareModal?: () => void;
 }
 
 const CATEGORY_LABELS: Record<'all' | AchievementCategory, string> = {
@@ -58,6 +59,7 @@ export function AnalyticsView({
   logs,
   profile: propProfile,
   statsMap,
+  onOpenShareModal,
 }: AnalyticsViewProps) {
   const { loadHistoricalLogs } = useHabitStore();
   const [milestoneFilter, setMilestoneFilter] = useState<'all' | AchievementCategory>('all');
@@ -201,9 +203,21 @@ export function AnalyticsView({
                 : `Computed from ${activeHabits.length} active ${activeHabits.length === 1 ? 'habit' : 'habits'} over your recorded history.`}
             </p>
           </div>
-          <span className="text-xs font-mono tabular-nums text-muted">
-            Level {profile.level} {profile.tier.name}
-          </span>
+          <div className="flex flex-wrap items-center gap-3 self-start sm:self-auto">
+            <span className="text-xs font-mono tabular-nums text-muted">
+              Level {profile.level} {profile.tier.name}
+            </span>
+            {onOpenShareModal ? (
+              <button
+                type="button"
+                onClick={onOpenShareModal}
+                className="btn-secondary min-h-[44px] shrink-0"
+              >
+                <Share2 className="h-4 w-4" aria-hidden="true" />
+                <span>Share summary</span>
+              </button>
+            ) : null}
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-subtle">

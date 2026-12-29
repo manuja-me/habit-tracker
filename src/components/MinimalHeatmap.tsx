@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Flame, LucideIcon } from 'lucide-react';
+import { Flame, LucideIcon, Share2 } from 'lucide-react';
 import { useHabitStore } from '../lib/store';
 import { Habit, HabitLog, HabitStats, HeatmapDay } from '../lib/types';
 import { getHabitIcon } from '../lib/utils/icons';
@@ -15,6 +15,7 @@ interface MinimalHeatmapProps {
   habits: Habit[];
   logs: Record<string, HabitLog>;
   statsMap?: Record<string, HabitStats>;
+  onOpenShareModal?: () => void;
 }
 
 interface SelectedDayDetail {
@@ -264,7 +265,7 @@ const HabitHeatmapRow = React.memo(function HabitHeatmapRow({
   );
 });
 
-export function MinimalHeatmap({ habits, logs, statsMap }: MinimalHeatmapProps) {
+export function MinimalHeatmap({ habits, logs, statsMap, onOpenShareModal }: MinimalHeatmapProps) {
   const { loadHistoricalLogs } = useHabitStore();
 
   useEffect(() => {
@@ -374,22 +375,34 @@ export function MinimalHeatmap({ habits, logs, statsMap }: MinimalHeatmapProps) 
             </p>
           </div>
 
-          <div
-            role="region"
-            className="flex items-center gap-1.5 text-xs text-muted self-start sm:self-auto"
-            aria-label="Heatmap intensity legend from less to more completions"
-          >
-            <span>Less</span>
-            {HEATMAP_LEVEL_VARS.map((cssVar, idx) => (
-              <span
-                key={cssVar}
-                className="w-3 h-3 rounded-[3px] border border-subtle"
-                style={{ backgroundColor: cssVar }}
-                aria-hidden="true"
-                title={`Level ${idx}`}
-              />
-            ))}
-            <span>More</span>
+          <div className="flex flex-wrap items-center gap-3 self-start sm:self-auto">
+            <div
+              role="region"
+              className="flex items-center gap-1.5 text-xs text-muted"
+              aria-label="Heatmap intensity legend from less to more completions"
+            >
+              <span>Less</span>
+              {HEATMAP_LEVEL_VARS.map((cssVar, idx) => (
+                <span
+                  key={cssVar}
+                  className="w-3 h-3 rounded-[3px] border border-subtle"
+                  style={{ backgroundColor: cssVar }}
+                  aria-hidden="true"
+                  title={`Level ${idx}`}
+                />
+              ))}
+              <span>More</span>
+            </div>
+            {onOpenShareModal ? (
+              <button
+                type="button"
+                onClick={onOpenShareModal}
+                className="btn-secondary min-h-[44px] shrink-0"
+              >
+                <Share2 className="h-4 w-4" aria-hidden="true" />
+                <span>Share summary</span>
+              </button>
+            ) : null}
           </div>
         </div>
 

@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
-import { Plus } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Plus, RotateCcw, Trash2, Upload } from 'lucide-react';
 import { Habit, HabitLog, HabitLogStatus } from '../lib/types';
 import { calculateHabitStats } from '../lib/utils/streaks';
 import { calculateWeaningStatusMap } from '../lib/utils/tapering';
@@ -33,6 +33,9 @@ interface DailyHabitsListProps {
   onDeleteHabit: (habitId: string) => void;
   onReorderHabits: (habits: Habit[]) => void;
   onOpenAddModal: (nature?: 'do' | 'dont') => void;
+  archivedHabits?: Habit[];
+  onRestoreHabit?: (habitId: string) => void;
+  onOpenImportModal?: () => void;
 }
 
 const FILTER_OPTIONS = [
@@ -69,10 +72,20 @@ export function DailyHabitsList({
   onDeleteHabit,
   onReorderHabits,
   onOpenAddModal,
+  archivedHabits = [],
+  onRestoreHabit,
+  onOpenImportModal,
 }: DailyHabitsListProps) {
   const draggedHabitIdRef = useRef<string | null>(null);
   const toggleButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const lastHandledFocusRequestIdRef = useRef<number>(0);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (filterCategory === 'archived' && archivedHabits.length === 0) {
+      onSelectFilterCategory('all');
+    }
+  }, [filterCategory, archivedHabits.length, onSelectFilterCategory]);
 
   const registerToggleButton = useCallback((habitId: string, el: HTMLButtonElement | null) => {
     if (el) {
@@ -154,7 +167,8 @@ export function DailyHabitsList({
     draggedHabitIdRef.current = null;
   }, []);
 
-  const isFirstRun = habits.length === 0;
+  const isArchivedFilter = filterCategory === 'archived';
+  const isFirstRun = habits.length === 0 && !isArchivedFilter;
   const isCategoryFilter = isHabitCategory(filterCategory);
   const activeCategoryLabel = isCategoryFilter ? getHabitCategoryLabel(filterCategory) : null;
   const isFilteredEmpty = !isFirstRun && filterCategory !== 'all';
@@ -279,10 +293,29 @@ export function DailyHabitsList({
                 </button>
               );
             })}
+            {archivedHabits.length > 0 ? (
+              <button
+                type="button"
+                aria-pressed={isArchivedFilter}
+                onClick={() => onSelectFilterCategory('archived')}
+                className={`relative inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] px-3 text-sm font-sans font-medium rounded-t-[6px] transition-colors ${
+                  isArchivedFilter
+                    ? 'text-main bg-subtle/60 border-b-2 border-accent'
+                    : 'text-sub hover:text-main hover:bg-subtle/40 border-b-2 border-transparent'
+                }`}
+              >
+                <span>Archived</span>
+                <span className="font-mono text-xs tabular-nums text-muted">
+                  {archivedHabits.length}
+                </span>
+              </button>
+            ) : null}
           </div>
 
           <span className="font-mono text-xs tabular-nums text-muted pr-1">
-            {displayedDailyHabits.length} {displayedDailyHabits.length === 1 ? 'habit' : 'habits'}
+            {isArchivedFilter
+              ? `${archivedHabits.length} ${archivedHabits.length === 1 ? 'archived habit' : 'archived habits'}`
+              : `${displayedDailyHabits.length} ${displayedDailyHabits.length === 1 ? 'habit' : 'habits'}`}
           </span>
         </div>
 
@@ -312,14 +345,98 @@ export function DailyHabitsList({
         </div>
       </div>
 
-      {/* Empty States or Editorial Ledger */}
-      {displayedDailyHabits.length === 0 ? (
+      {/* Archived View, Empty States, or Editorial Ledger */}
+      {isArchivedFilter && archivedHabits.length > 0 ? (
+        <section aria-labelledby="habits-section-archived" className="space-y-2">
+          <div className="flex items-baseline justify-between gap-2 px-0.5">
+            <h2
+              id="habits-section-archived"
+              className="font-serif text-lg font-medium tracking-[-0.01em] text-main"
+            >
+              Archived
+            </h2>
+            <span className="font-mono text-xs tabular-nums text-muted">
+              {archivedHabits.length}
+            </span>
+          </div>
+
+          <div
+            role="list"
+            className="divide-y divide-[var(--border-subtle)] border-t border-b border-main bg-card"
+          >
+            {archivedHabits.map((habit) => {
+              const isConfirming = confirmDeleteId === habit.id;
+              const natureLabel = habit.nature === 'dont' ? 'Quit' : 'Build';
+              return (
+                <div
+                  key={habit.id}
+                  role="listitem"
+                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-medium text-main">{habit.title}</div>
+                    <div className="text-xs capitalize text-sub">
+                      {natureLabel} · {habit.category}
+                    </div>
+                  </div>
+
+                  {isConfirming ? (
+                    <div className="flex items-center gap-1.5 rounded-[8px] border border-[var(--destructive)]/40 bg-destructive-soft px-2.5 py-1">
+                      <span className="text-xs font-medium text-destructive">Delete?</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onDeleteHabit(habit.id);
+                          setConfirmDeleteId(null);
+                        }}
+                        className="min-h-[44px] rounded-[6px] bg-destructive px-3 text-xs font-medium text-[var(--destructive-fg)] transition-opacity hover:opacity-90"
+                      >
+                        Delete
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="min-h-[44px] rounded-[6px] px-3 text-xs font-medium text-sub transition-colors hover:bg-subtle hover:text-main"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {onRestoreHabit ? (
+                        <button
+                          type="button"
+                          onClick={() => onRestoreHabit(habit.id)}
+                          aria-label={`Restore ${habit.title}`}
+                          className="btn-secondary min-h-[44px] px-3 text-xs"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Restore</span>
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(habit.id)}
+                        aria-label={`Delete ${habit.title}`}
+                        title={`Delete ${habit.title}`}
+                        className="flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-[8px] text-muted transition-colors hover:bg-destructive-soft hover:text-destructive"
+                      >
+                        <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      ) : displayedDailyHabits.length === 0 ? (
         <div className="border-t border-b border-main bg-card px-6 py-12 text-center">
           <h2 className="font-serif text-xl font-medium text-main">{emptyState.title}</h2>
           <p className="mt-2 text-sm text-sub max-w-sm mx-auto leading-relaxed">
             {emptyState.body}
           </p>
-          <div className="mt-5">
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
             <button
               type="button"
               onClick={emptyState.onAction}
@@ -330,6 +447,16 @@ export function DailyHabitsList({
               {!isFilteredEmpty && <Plus className="w-4 h-4" aria-hidden="true" />}
               <span>{emptyState.actionLabel}</span>
             </button>
+            {isFirstRun && onOpenImportModal ? (
+              <button
+                type="button"
+                onClick={onOpenImportModal}
+                className="btn-secondary min-h-[44px]"
+              >
+                <Upload className="w-4 h-4" aria-hidden="true" />
+                <span>Import data</span>
+              </button>
+            ) : null}
           </div>
         </div>
       ) : (
