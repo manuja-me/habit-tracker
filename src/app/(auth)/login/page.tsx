@@ -4,10 +4,17 @@ import React, { Suspense, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
-import { AuthAlert, AuthCard, GoogleAuthButton, PasswordField } from '@/components/AuthCard';
-import { createBrowserSupabaseClient } from '@/lib/supabase/client';
+import {
+  AuthAlert,
+  AuthCard,
+  AuthDivider,
+  EmailField,
+  GoogleAuthButton,
+  PasswordField,
+} from '@/components/AuthCard';
+import { useGoogleAuth } from '@/lib/hooks/useGoogleAuth';
 import { signInWithPasswordAction } from '@/lib/server/auth';
-import { isValidEmail } from '@/lib/auth/validation';
+import { validateEmail } from '@/lib/auth/validation';
 
 function getCallbackErrorMessage(code: string | null): string | null {
   if (!code) return null;
@@ -26,44 +33,18 @@ function LoginForm() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isGoogleLoading, setIsGoogleLoading] = useState(false);
+  const { isGoogleLoading, handleGoogleSignIn } = useGoogleAuth({ onError: setError });
 
   const displayedError = error ?? callbackError;
   const isBusy = isSubmitting || isGoogleLoading;
-
-  const handleGoogleSignIn = async () => {
-    setError(null);
-    const supabase = createBrowserSupabaseClient();
-    if (!supabase) {
-      setError('Authentication service is not configured.');
-      return;
-    }
-
-    setIsGoogleLoading(true);
-    try {
-      const { error: oauthError } = await supabase.auth.signInWithOAuth({
-        provider: 'google',
-        options: {
-          redirectTo: `${window.location.origin}/auth/callback`,
-        },
-      });
-      if (oauthError) {
-        setError('Could not start Google sign-in. Please try again.');
-        setIsGoogleLoading(false);
-      }
-    } catch {
-      setError('Could not start Google sign-in. Please try again.');
-      setIsGoogleLoading(false);
-    }
-  };
 
   const handleSubmit = async (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError(null);
 
-    const cleanEmail = email.trim().toLowerCase();
-    if (!isValidEmail(cleanEmail)) {
-      setError('Please enter a valid email address.');
+    const emailCheck = validateEmail(email);
+    if (!emailCheck.valid) {
+      setError(emailCheck.error);
       return;
     }
     if (!password) {
@@ -73,7 +54,7 @@ function LoginForm() {
 
     setIsSubmitting(true);
     try {
-      const result = await signInWithPasswordAction(cleanEmail, password);
+      const result = await signInWithPasswordAction(emailCheck.email, password);
       if (!result.success) {
         setError(result.error ?? 'Invalid email or password.');
         setIsSubmitting(false);
@@ -113,35 +94,10 @@ function LoginForm() {
           loading={isGoogleLoading}
         />
 
-        <div
-          className="flex items-center gap-3"
-          role="separator"
-          aria-label="Or sign in with email"
-        >
-          <div className="h-px flex-1 bg-border-subtle" />
-          <span className="text-xs text-muted whitespace-nowrap">or with email</span>
-          <div className="h-px flex-1 bg-border-subtle" />
-        </div>
+        <AuthDivider ariaLabel="Or sign in with email" />
 
         <form onSubmit={handleSubmit} className="space-y-4" noValidate>
-          <div className="space-y-1.5">
-            <label htmlFor="login-email" className="block text-sm font-medium text-main">
-              Email
-            </label>
-            <input
-              id="login-email"
-              name="email"
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              autoComplete="email"
-              inputMode="email"
-              placeholder="you@example.com"
-              required
-              disabled={isBusy}
-              className="input-editorial"
-            />
-          </div>
+          <EmailField id="login-email" value={email} onChange={setEmail} disabled={isBusy} />
 
           <PasswordField
             id="login-password"

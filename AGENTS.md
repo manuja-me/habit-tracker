@@ -45,6 +45,6 @@ Run the same checks executed in GitHub Actions (`.github/workflows/ci.yml`) loca
 - `npm run lint` — Run ESLint checks (fails on warnings)
 - `npm run format:check` — Check formatting with Prettier
 - `npm run typecheck` — Run strict TypeScript typechecking (`tsc --noEmit`)
-- `npm test` — Run all automated tests (`node --experimental-strip-types --test tests/*.test.mjs`)
+- `npm test` — Run all automated tests (`node --test tests/*.test.mjs`)
 - `npm run build` — Build the production Next.js bundle
 - `npm audit --audit-level=high` — Check dependencies for high or critical security advisories

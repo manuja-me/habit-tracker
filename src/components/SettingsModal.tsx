@@ -40,6 +40,8 @@ export interface SettingsModalProps {
   onTabChange?: (tab: SettingsTab) => void;
   enableSingleKeyShortcuts?: boolean;
   onToggleSingleKeyShortcuts?: (enabled: boolean) => void;
+  enableMilestoneNotifications?: boolean;
+  onToggleMilestoneNotifications?: (enabled: boolean) => void;
   onOpenShareModal?: () => void;
   onOpenNotificationModal?: () => void;
   onOpenImportModal?: () => void;
@@ -86,6 +88,8 @@ function SettingsModalDialog({
   onTabChange,
   enableSingleKeyShortcuts = true,
   onToggleSingleKeyShortcuts,
+  enableMilestoneNotifications = true,
+  onToggleMilestoneNotifications,
   onOpenShareModal,
   onOpenNotificationModal,
   onOpenImportModal,
@@ -371,7 +375,7 @@ function SettingsModalDialog({
         className="flex-1 overflow-y-auto p-5 sm:p-6"
       >
         {currentTab === 'preferences' && (
-          <div className="divide-y divide-[var(--border-subtle)]">
+          <div className="divide-y divide-(--border-subtle)">
             {/* Accent color */}
             <section className="pb-5">
               <h3 className="text-sm font-medium text-main">Accent color</h3>
@@ -400,7 +404,7 @@ function SettingsModalDialog({
                       <span
                         className={`flex h-7 w-7 items-center justify-center rounded-[6px] border border-black/15 transition-transform ${
                           isSelected
-                            ? 'ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg-card)]'
+                            ? 'ring-2 ring-(--accent) ring-offset-2 ring-offset-(--bg-card)'
                             : ''
                         }`}
                         style={{ backgroundColor: swatchColor }}
@@ -447,6 +451,34 @@ function SettingsModalDialog({
                     aria-hidden="true"
                   />
                 </button>
+              </div>
+            ) : null}
+
+            {/* Milestone notifications */}
+            {onToggleMilestoneNotifications ? (
+              <div className="flex items-center justify-between gap-4 py-4">
+                <div className="min-w-0 flex-1">
+                  <div
+                    id="settings-milestone-notifications-label"
+                    className="text-sm font-medium text-main"
+                  >
+                    Milestone notifications
+                  </div>
+                  <div
+                    id="settings-milestone-notifications-desc"
+                    className="mt-0.5 text-xs text-sub"
+                  >
+                    {enableMilestoneNotifications
+                      ? "Show quiet notices when you finish today's habits or reach a new level."
+                      : 'Daily completion and level-up notices are turned off.'}
+                  </div>
+                </div>
+                <Switch
+                  checked={enableMilestoneNotifications}
+                  onCheckedChange={onToggleMilestoneNotifications}
+                  aria-labelledby="settings-milestone-notifications-label"
+                  aria-describedby="settings-milestone-notifications-desc"
+                />
               </div>
             ) : null}
 
@@ -627,7 +659,7 @@ function SettingsModalDialog({
               ) : (
                 <div
                   role="list"
-                  className="divide-y divide-[var(--border-subtle)] rounded-[8px] border border-subtle bg-main/60"
+                  className="divide-y divide-(--border-subtle) rounded-[8px] border border-subtle bg-main/60"
                 >
                   {archivedHabits.map((habit, index) => {
                     const isConfirming = confirmDeleteId === habit.id;

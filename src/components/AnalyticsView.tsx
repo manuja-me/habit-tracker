@@ -486,7 +486,7 @@ export function AnalyticsView({
                 aria-pressed={active}
                 className={`min-h-[36px] px-3 rounded-[8px] text-xs font-medium whitespace-nowrap transition-colors border touch-manipulation ${
                   active
-                    ? 'bg-accent text-[var(--accent-fg)] border-[var(--accent)]'
+                    ? 'bg-accent text-(--accent-fg) border-(--accent)'
                     : 'bg-input text-sub border-control hover:border-strong hover:text-main'
                 }`}
               >

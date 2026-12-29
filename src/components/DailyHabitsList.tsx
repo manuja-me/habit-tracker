@@ -269,7 +269,7 @@ export function DailyHabitsList({
 
       <div
         role="list"
-        className="divide-y divide-[var(--border-subtle)] border-t border-b border-main bg-card"
+        className="divide-y divide-(--border-subtle) border-t border-b border-main bg-card"
       >
         {sectionHabits.map((habit, sectionIndex) => {
           const globalIdx = habitIndexMap.get(habit.id);
@@ -391,7 +391,7 @@ export function DailyHabitsList({
                 onClick={() => onSelectFilterCategory(active ? 'all' : category.id)}
                 className={`min-h-[44px] sm:min-h-[32px] rounded-[8px] border px-3 text-xs font-medium transition-colors ${
                   active
-                    ? 'border-accent bg-accent text-[var(--accent-fg)]'
+                    ? 'border-accent bg-accent text-(--accent-fg)'
                     : 'border-control bg-card text-sub hover:border-strong hover:text-main'
                 }`}
               >
@@ -419,7 +419,7 @@ export function DailyHabitsList({
 
           <div
             role="list"
-            className="divide-y divide-[var(--border-subtle)] border-t border-b border-main bg-card"
+            className="divide-y divide-(--border-subtle) border-t border-b border-main bg-card"
           >
             {archivedHabits.map((habit) => {
               const isConfirming = confirmDeleteId === habit.id;
@@ -438,7 +438,7 @@ export function DailyHabitsList({
                   </div>
 
                   {isConfirming ? (
-                    <div className="flex items-center gap-1.5 rounded-[8px] border border-[var(--destructive)]/40 bg-destructive-soft px-2.5 py-1">
+                    <div className="flex items-center gap-1.5 rounded-[8px] border border-(--destructive)/40 bg-destructive-soft px-2.5 py-1">
                       <span className="text-xs font-medium text-destructive">Delete?</span>
                       <button
                         type="button"
@@ -446,7 +446,7 @@ export function DailyHabitsList({
                           onDeleteHabit(habit.id);
                           setConfirmDeleteId(null);
                         }}
-                        className="min-h-[44px] rounded-[6px] bg-destructive px-3 text-xs font-medium text-[var(--destructive-fg)] transition-opacity hover:opacity-90"
+                        className="min-h-[44px] rounded-[6px] bg-destructive px-3 text-xs font-medium text-(--destructive-fg) transition-opacity hover:opacity-90"
                       >
                         Delete
                       </button>
