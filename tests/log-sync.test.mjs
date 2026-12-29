@@ -544,11 +544,26 @@ function createBatchActionMockSupabase({ userId, ownedHabitIds, upsertError = nu
                 return;
               }
               if (state.table === 'habit_logs' && state.op === 'upsert') {
-                upserts.push(state.payload);
                 if (upsertError) {
+                  upserts.push(state.payload);
                   resolve({ data: null, error: upsertError });
                   return;
                 }
+                const hasUnowned = state.payload.some(
+                  (row) => !ownedHabitIds.includes(row.habit_id)
+                );
+                if (hasUnowned) {
+                  resolve({
+                    data: null,
+                    error: {
+                      code: '23503',
+                      message:
+                        'insert or update on table "habit_logs" violates foreign key constraint',
+                    },
+                  });
+                  return;
+                }
+                upserts.push(state.payload);
                 resolve({ data: null, error: null });
                 return;
               }
