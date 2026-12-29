@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { GithubIcon } from './ui/GithubIcon';
 import { ModalShell } from './ui/ModalShell';
+import { InlineConfirm } from './ui/InlineConfirm';
 import { Switch } from './ui/Switch';
 import { useHabitStore } from '../lib/store';
 import { AccentId, Theme, useTheme } from '../lib/theme';
@@ -41,6 +42,8 @@ export interface SettingsModalProps {
   onOpenShortcutsModal?: () => void;
   enableSingleKeyShortcuts?: boolean;
   onToggleSingleKeyShortcuts?: (enabled: boolean) => void;
+  enableMilestoneNotifications?: boolean;
+  onToggleMilestoneNotifications?: (enabled: boolean) => void;
   onOpenShareModal?: () => void;
   onOpenNotificationModal?: () => void;
   onOpenImportModal?: () => void;
@@ -85,6 +88,8 @@ function SettingsModalDialog({
   onOpenShortcutsModal,
   enableSingleKeyShortcuts = true,
   onToggleSingleKeyShortcuts,
+  enableMilestoneNotifications = true,
+  onToggleMilestoneNotifications,
   onOpenShareModal,
   onOpenNotificationModal,
   onOpenImportModal,
@@ -107,6 +112,9 @@ function SettingsModalDialog({
   } = useHabitStore();
   const { theme, setTheme, accent, setAccent } = useTheme();
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const archivedHeadingRef = useRef<HTMLHeadingElement>(null);
+  const archivedDeleteTriggerRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const archivedRestoreButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const [justSynced, setJustSynced] = useState(false);
   const showSynced = justSynced && !syncError;
   const syncTimerRef = useRef<number | null>(null);
@@ -510,10 +518,11 @@ function SettingsModalDialog({
         {onOpenNotificationModal ||
         onOpenShareModal ||
         onOpenShortcutsModal ||
-        onToggleSingleKeyShortcuts ? (
+        onToggleSingleKeyShortcuts ||
+        onToggleMilestoneNotifications ? (
           <section className="space-y-2 border-t border-subtle pt-5">
             <h3 className="text-xs font-medium text-sub">Tools and reminders</h3>
-            <div className="divide-y divide-[var(--border-subtle)] rounded-[8px] border border-subtle bg-main/60">
+            <div className="divide-y divide-(--border-subtle) rounded-[8px] border border-subtle bg-main/60">
               {onOpenNotificationModal ? (
                 <button
                   type="button"
@@ -546,6 +555,30 @@ function SettingsModalDialog({
                     <div className="text-xs text-sub">Copy text or download a PNG card</div>
                   </div>
                 </button>
+              ) : null}
+
+              {onToggleMilestoneNotifications ? (
+                <div className="flex min-h-[52px] items-center justify-between gap-3 px-3.5 py-2.5">
+                  <div className="min-w-0 flex-1">
+                    <div
+                      id="settings-milestone-notifications-label"
+                      className="text-sm font-medium text-main"
+                    >
+                      Milestone notifications
+                    </div>
+                    <div id="settings-milestone-notifications-desc" className="text-xs text-sub">
+                      {enableMilestoneNotifications
+                        ? "Show quiet notices when you finish today's habits or reach a new level."
+                        : 'Daily completion and level-up notices are turned off.'}
+                    </div>
+                  </div>
+                  <Switch
+                    checked={enableMilestoneNotifications}
+                    onCheckedChange={onToggleMilestoneNotifications}
+                    aria-labelledby="settings-milestone-notifications-label"
+                    aria-describedby="settings-milestone-notifications-desc"
+                  />
+                </div>
               ) : null}
 
               {onToggleSingleKeyShortcuts ? (
@@ -635,7 +668,13 @@ function SettingsModalDialog({
         {/* Archived habits */}
         <section className="space-y-2 border-t border-subtle pt-5">
           <div className="flex items-baseline justify-between gap-2">
-            <h3 className="text-xs font-medium text-sub">Archived habits</h3>
+            <h3
+              ref={archivedHeadingRef}
+              tabIndex={-1}
+              className="text-xs font-medium text-sub focus:outline-none"
+            >
+              Archived habits
+            </h3>
             {archivedHabits.length > 0 ? (
               <span className="font-mono text-xs tabular-nums text-muted">
                 {archivedHabits.length}
@@ -657,11 +696,13 @@ function SettingsModalDialog({
           ) : (
             <div
               role="list"
-              className="divide-y divide-[var(--border-subtle)] rounded-[8px] border border-subtle bg-main/60"
+              className="divide-y divide-(--border-subtle) rounded-[8px] border border-subtle bg-main/60"
             >
-              {archivedHabits.map((habit) => {
+              {archivedHabits.map((habit, index) => {
                 const isConfirming = confirmDeleteId === habit.id;
                 const natureLabel = habit.nature === 'dont' ? 'Quit' : 'Build';
+                const nextHabitId = archivedHabits[index + 1]?.id;
+                const prevHabitId = archivedHabits[index - 1]?.id;
                 return (
                   <div
                     key={habit.id}
@@ -676,29 +717,40 @@ function SettingsModalDialog({
                     </div>
 
                     {isConfirming ? (
-                      <div className="flex items-center gap-1.5 rounded-[8px] border border-[var(--destructive)]/40 bg-destructive-soft px-2 py-1">
-                        <span className="text-xs font-medium text-destructive">Delete?</span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            void deleteHabit(habit.id);
-                            setConfirmDeleteId(null);
-                          }}
-                          className="min-h-[32px] rounded-[6px] bg-destructive px-2 text-xs font-medium text-[var(--destructive-fg)] transition-opacity hover:opacity-90"
-                        >
-                          Delete
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(null)}
-                          className="min-h-[32px] rounded-[6px] px-2 text-xs font-medium text-sub transition-colors hover:bg-subtle hover:text-main"
-                        >
-                          Cancel
-                        </button>
-                      </div>
+                      <InlineConfirm
+                        prompt="Delete?"
+                        confirmLabel="Delete"
+                        cancelLabel="Cancel"
+                        confirmAriaLabel={`Confirm delete ${habit.title}`}
+                        cancelAriaLabel={`Cancel deleting ${habit.title}`}
+                        onConfirm={() => {
+                          void deleteHabit(habit.id);
+                          setConfirmDeleteId(null);
+                        }}
+                        onCancel={() => setConfirmDeleteId(null)}
+                        returnFocusTo={() => archivedDeleteTriggerRefs.current.get(habit.id)}
+                        afterConfirmFocus={[
+                          () =>
+                            nextHabitId
+                              ? (archivedRestoreButtonRefs.current.get(nextHabitId) ?? null)
+                              : null,
+                          () =>
+                            prevHabitId
+                              ? (archivedRestoreButtonRefs.current.get(prevHabitId) ?? null)
+                              : null,
+                          archivedHeadingRef,
+                        ]}
+                      />
                     ) : (
                       <div className="flex items-center gap-1.5 shrink-0">
                         <button
+                          ref={(el) => {
+                            if (el) {
+                              archivedRestoreButtonRefs.current.set(habit.id, el);
+                            } else {
+                              archivedRestoreButtonRefs.current.delete(habit.id);
+                            }
+                          }}
                           type="button"
                           onClick={() => void restoreHabit(habit.id)}
                           aria-label={`Restore ${habit.title}`}
@@ -708,6 +760,13 @@ function SettingsModalDialog({
                           <span>Restore</span>
                         </button>
                         <button
+                          ref={(el) => {
+                            if (el) {
+                              archivedDeleteTriggerRefs.current.set(habit.id, el);
+                            } else {
+                              archivedDeleteTriggerRefs.current.delete(habit.id);
+                            }
+                          }}
                           type="button"
                           onClick={() => setConfirmDeleteId(habit.id)}
                           aria-label={`Delete ${habit.title}`}

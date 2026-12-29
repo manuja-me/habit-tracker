@@ -9,6 +9,7 @@ import { calculateHabitStats, getWeeklyQuotaProgress } from '../lib/utils/streak
 import { calculateWeaningStatusMap } from '../lib/utils/tapering';
 import { getHabitCategoryLabel, HABIT_CATEGORIES, isHabitCategory } from '../lib/utils/categories';
 import { MinimalHabitItem } from './MinimalHabitItem';
+import type { FocusTarget } from './ui/focusManagement';
 
 interface DailyHabitsListProps {
   habits: Habit[];
@@ -74,8 +75,29 @@ export function DailyHabitsList({
 }: DailyHabitsListProps) {
   const draggedHabitIdRef = useRef<string | null>(null);
   const toggleButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const listContainerRef = useRef<HTMLDivElement>(null);
+  const emptyStateActionRef = useRef<HTMLButtonElement>(null);
+  const displayedHabitsRef = useRef<Habit[]>(displayedDailyHabits);
   const lastHandledFocusRequestIdRef = useRef<number>(0);
   const [reorderAnnouncement, setReorderAnnouncement] = useState('');
+
+  useEffect(() => {
+    displayedHabitsRef.current = displayedDailyHabits;
+  }, [displayedDailyHabits]);
+
+  const getDeleteFocusFallback = useCallback((habitId: string): FocusTarget[] => {
+    const list = displayedHabitsRef.current;
+    const index = list.findIndex((item) => item.id === habitId);
+    const nextHabitId = index >= 0 ? list[index + 1]?.id : undefined;
+    const prevHabitId = index > 0 ? list[index - 1]?.id : undefined;
+
+    return [
+      () => (nextHabitId ? (toggleButtonRefs.current.get(nextHabitId) ?? null) : null),
+      () => (prevHabitId ? (toggleButtonRefs.current.get(prevHabitId) ?? null) : null),
+      emptyStateActionRef,
+      listContainerRef,
+    ];
+  }, []);
 
   const registerToggleButton = useCallback((habitId: string, el: HTMLButtonElement | null) => {
     if (el) {
@@ -244,7 +266,7 @@ export function DailyHabitsList({
 
       <div
         role="list"
-        className="divide-y divide-[var(--border-subtle)] border-t border-b border-main bg-card"
+        className="divide-y divide-(--border-subtle) border-t border-b border-main bg-card"
       >
         {sectionHabits.map((habit, sectionIndex) => {
           const globalIdx = habitIndexMap.get(habit.id);
@@ -281,6 +303,7 @@ export function DailyHabitsList({
               onEdit={onEditHabit}
               onArchive={onArchiveHabit}
               onDelete={onDeleteHabit}
+              getDeleteFocusFallback={getDeleteFocusFallback}
               onDragStart={handleDragStart}
               onDragOver={handleDragOver}
               onDrop={handleDrop}
@@ -293,11 +316,14 @@ export function DailyHabitsList({
   );
 
   return (
-    <div className="xl:col-span-7 space-y-5">
+    <div
+      ref={listContainerRef}
+      tabIndex={-1}
+      className="xl:col-span-7 space-y-5 focus:outline-none"
+    >
       <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
         {reorderAnnouncement}
       </div>
-
       {/* Filter Controls & Count */}
       <div className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-subtle pb-1">
@@ -346,7 +372,7 @@ export function DailyHabitsList({
                 onClick={() => onSelectFilterCategory(active ? 'all' : category.id)}
                 className={`min-h-[44px] sm:min-h-[32px] rounded-[8px] border px-3 text-xs font-medium transition-colors ${
                   active
-                    ? 'border-accent bg-accent text-[var(--accent-fg)]'
+                    ? 'border-accent bg-accent text-(--accent-fg)'
                     : 'border-control bg-card text-sub hover:border-strong hover:text-main'
                 }`}
               >
@@ -366,6 +392,7 @@ export function DailyHabitsList({
           </p>
           <div className="mt-5">
             <button
+              ref={emptyStateActionRef}
               type="button"
               onClick={emptyState.onAction}
               className={

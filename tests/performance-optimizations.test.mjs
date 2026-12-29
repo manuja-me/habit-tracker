@@ -25,7 +25,7 @@ globalThis.localStorage = {
 
 // Controllable mock harness for proxy + server supabase client
 const harness = {
-  proxyGetUserCalls: 0,
+  proxyGetClaimsCalls: 0,
   proxyHasUser: false,
   supabaseClient: null,
 };
@@ -86,12 +86,12 @@ registerHooks({
           export function createServerClient() {
             return {
               auth: {
-                async getUser() {
-                  globalThis.__perfTestHarness.proxyGetUserCalls++;
+                async getClaims() {
+                  globalThis.__perfTestHarness.proxyGetClaimsCalls++;
                   if (globalThis.__perfTestHarness.proxyHasUser) {
-                    return { data: { user: { id: '${USER_ID}' } }, error: null };
+                    return { data: { claims: { sub: '${USER_ID}' } }, error: null };
                   }
-                  return { data: { user: null }, error: null };
+                  return { data: null, error: null };
                 },
               },
             };
@@ -303,28 +303,32 @@ function makeMockRequest(urlStr, method = 'GET', headersInit = {}) {
   };
 }
 
-test('proxy() skips supabase.auth.getUser() on Server Action POSTs while preserving CSP and GET redirects', async () => {
+test('proxy() skips supabase.auth.getClaims() on Server Action POSTs while preserving CSP and GET redirects', async () => {
   const prevUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const prevKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://example.supabase.co';
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'anon-key-test';
 
   try {
-    harness.proxyGetUserCalls = 0;
+    harness.proxyGetClaimsCalls = 0;
     harness.proxyHasUser = false;
 
     const actionReq = makeMockRequest('https://app.example.com/', 'POST', {
       'next-action': 'action-id-123',
     });
     const actionRes = await proxy(actionReq);
-    assert.equal(harness.proxyGetUserCalls, 0, 'Server Action POST must not call proxy getUser()');
+    assert.equal(
+      harness.proxyGetClaimsCalls,
+      0,
+      'Server Action POST must not call proxy getClaims()'
+    );
     assert.equal(actionRes.status, 200);
     assert.ok(actionRes.headers.get('Content-Security-Policy'));
     assert.equal(actionRes.headers.get('X-Content-Type-Options'), 'nosniff');
 
     const getReq = makeMockRequest('https://app.example.com/', 'GET');
     const getRes = await proxy(getReq);
-    assert.equal(harness.proxyGetUserCalls, 1, 'GET / navigation must call proxy getUser()');
+    assert.equal(harness.proxyGetClaimsCalls, 1, 'GET / navigation must call proxy getClaims()');
     assert.equal(getRes.status, 307);
     assert.equal(new URL(getRes.redirectUrl).pathname, '/login');
     assert.ok(getRes.headers.get('Content-Security-Policy'));
@@ -759,6 +763,56 @@ test('saveHabitLogsBatchAction bulk upserts directly in 2 total hops and maps 42
     assert.equal(projectNoGroupErr.success, false);
     assert.equal(projectNoGroupErr.error, 'Failed to save project');
   }
+
+  // When a mixed batch hits 23503/42501, partitions owned vs. unowned habits and upserts owned logs
+  const unownedMock = createMockSupabase({
+    query(state) {
+      if (state.table === 'habit_logs' && state.op === 'upsert') {
+        if (state.payload.some((row) => row.habit_id !== HABIT_1)) {
+          return { data: null, error: { code: '23503', message: 'fk violation' } };
+        }
+        return { data: null, error: null };
+      }
+      if (state.table === 'habits' && state.op === 'select') {
+        return { data: [{ id: HABIT_1 }], error: null };
+      }
+      return { data: null, error: null };
+    },
+  });
+  harness.supabaseClient = unownedMock;
+  const partial = await saveHabitLogsBatchAction(
+    [
+      {
+        id: 'a',
+        habit_id: HABIT_1,
+        date: '2026-12-24',
+        completed: true,
+        value: 1,
+        created_at: '2026-12-25T00:00:00.000Z',
+        updated_at: '2026-12-25T00:00:00.000Z',
+      },
+      {
+        id: 'b',
+        habit_id: HABIT_2,
+        date: '2026-12-24',
+        completed: true,
+        value: 1,
+        created_at: '2026-12-25T00:00:00.000Z',
+        updated_at: '2026-12-25T00:00:00.000Z',
+      },
+    ],
+    USER_ID
+  );
+  assert.equal(partial.success, true);
+  assert.deepEqual(partial.missingHabitIds, [HABIT_2]);
+  const logUpserts = unownedMock.calls.filter((c) => c.table === 'habit_logs');
+  assert.equal(
+    logUpserts.length,
+    2,
+    'Initial batch upsert fails with 23503, then owned subset succeeds'
+  );
+  assert.equal(logUpserts[1].payload.length, 1);
+  assert.equal(logUpserts[1].payload[0].habit_id, HABIT_1);
 
   // Unmapped DB error codes fall back to the action's generic default error message
   harness.supabaseClient = createMockSupabase({

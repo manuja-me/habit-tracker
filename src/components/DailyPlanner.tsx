@@ -1,11 +1,18 @@
 'use client';
 
-import React, { useState, useEffect, useRef, useSyncExternalStore } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { format, parseISO, addDays, subDays } from 'date-fns';
 import { ChevronLeft, ChevronRight, Pencil, RefreshCw } from 'lucide-react';
-import { useHabitStore, type HabitStoreState } from '../lib/store';
+import {
+  useHabitStoreSelector,
+  useHabitStoreActions,
+  shallowEqual,
+  syncWithCloud,
+  type HabitStoreState,
+} from '../lib/store';
 import { getTodayDateString, isPlannerNoteExpired } from '../lib/utils/date';
 import { hasLinks, parseTextWithLinks } from '../lib/utils/linkify';
+import { useIsHydrated } from '../lib/hooks/useIsHydrated';
 
 interface DayNoteRowProps {
   dateStr: string;
@@ -155,7 +162,7 @@ function DayNoteRow({
         aria-label={`Select ${fullLabel}${isToday ? ' (today)' : ''}`}
         className={`flex sm:flex-col justify-between sm:justify-center items-center w-full sm:w-20 md:w-24 min-h-[44px] px-3 py-2 sm:py-3 shrink-0 text-left sm:text-center border-b sm:border-b-0 sm:border-r border-subtle transition-colors ${
           isToday
-            ? 'bg-accent text-[var(--accent-fg)]'
+            ? 'bg-accent text-(--accent-fg)'
             : isSelected
               ? 'bg-subtle text-main'
               : 'text-sub hover:bg-subtle/70 hover:text-main'
@@ -194,7 +201,7 @@ function DayNoteRow({
                     href={seg.href}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-accent underline decoration-[var(--accent)]/50 underline-offset-2 hover:text-accent-hover hover:decoration-[var(--accent-hover)] break-all transition-colors rounded-[2px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+                    className="text-accent underline decoration-(--accent)/50 underline-offset-2 hover:text-accent-hover hover:decoration-(--accent-hover) break-all transition-colors rounded-[2px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent)"
                   >
                     {seg.value}
                   </a>
@@ -237,22 +244,12 @@ function DayNoteRow({
                   : `Notes and priorities for ${dayName}...`
               }
               style={{ fieldSizing: 'content', overflow: 'hidden' } as React.CSSProperties}
-              className="w-full min-h-[44px] rounded-[6px] bg-transparent px-1.5 py-1 text-sm font-sans text-main placeholder-muted-custom resize-none leading-relaxed overflow-hidden border border-transparent hover:border-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] focus-visible:bg-input/60 wrap-break-word disabled:text-muted disabled:opacity-75"
+              className="w-full min-h-[44px] rounded-[6px] bg-transparent px-1.5 py-1 text-sm font-sans text-main placeholder-muted-custom resize-none leading-relaxed overflow-hidden border border-transparent hover:border-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent) focus-visible:bg-input/60 wrap-break-word disabled:text-muted disabled:opacity-75"
             />
           </>
         )}
       </div>
     </div>
-  );
-}
-
-const emptySubscribe = () => () => {};
-
-function useIsHydrated() {
-  return useSyncExternalStore(
-    emptySubscribe,
-    () => true,
-    () => false
   );
 }
 
@@ -263,14 +260,24 @@ interface DailyPlannerProps {
   initialSnapshot?: HabitStoreState;
 }
 
-export function DailyPlanner({
+export const DailyPlanner = React.memo(function DailyPlanner({
   selectedDate,
   onSelectDate,
   className = '',
   initialSnapshot,
 }: DailyPlannerProps) {
-  const { dayNotes, currentUser, saveDayNote, syncWithCloud, isSyncing, syncError, isCloudReady } =
-    useHabitStore(initialSnapshot);
+  const { dayNotes, currentUser, isSyncing, syncError, isCloudReady } = useHabitStoreSelector(
+    (state) => ({
+      dayNotes: state.dayNotes,
+      currentUser: state.currentUser,
+      isSyncing: state.isSyncing,
+      syncError: state.syncError,
+      isCloudReady: state.isCloudReady,
+    }),
+    shallowEqual,
+    initialSnapshot
+  );
+  const { saveDayNote } = useHabitStoreActions();
   const isHydrated = useIsHydrated();
   const todayStr = isHydrated ? getTodayDateString() : selectedDate || getTodayDateString();
   const [prevSelectedDate, setPrevSelectedDate] = useState(selectedDate);
@@ -384,7 +391,7 @@ export function DailyPlanner({
       </div>
 
       {/* Hairline-divided Days Ledger */}
-      <div className="divide-y divide-[var(--border-subtle)] border-t border-b border-main bg-card">
+      <div className="divide-y divide-(--border-subtle) border-t border-b border-main bg-card">
         {days.map((dStr) => (
           <DayNoteRow
             key={dStr}
@@ -435,4 +442,4 @@ export function DailyPlanner({
       </div>
     </section>
   );
-}
+});

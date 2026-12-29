@@ -44,6 +44,90 @@ interface ImportOutcome {
   batchErrors: string[];
 }
 
+interface CsvMappingFieldConfig {
+  field: keyof CsvColumnMapping;
+  label: string;
+  emptyLabel: string;
+  required?: boolean;
+}
+
+const PRIMARY_CSV_MAPPING_FIELDS: readonly CsvMappingFieldConfig[] = [
+  {
+    field: 'title',
+    label: 'Habit title',
+    emptyLabel: '-- Select column --',
+    required: true,
+  },
+  {
+    field: 'date',
+    label: 'Date (YYYY-MM-DD)',
+    emptyLabel: '-- Select column --',
+    required: true,
+  },
+  {
+    field: 'completed',
+    label: 'Completed status (optional)',
+    emptyLabel: 'Auto (from value or logged row)',
+  },
+  {
+    field: 'value',
+    label: 'Numeric value (optional)',
+    emptyLabel: 'Default (1 if completed, 0 otherwise)',
+  },
+];
+
+const OPTIONAL_CSV_MAPPING_FIELDS: readonly CsvMappingFieldConfig[] = [
+  { field: 'category', label: 'Category', emptyLabel: 'Not mapped' },
+  { field: 'frequency', label: 'Frequency', emptyLabel: 'Not mapped' },
+  { field: 'weeklyTarget', label: 'Weekly target (1–7)', emptyLabel: 'Not mapped' },
+  { field: 'status', label: 'Log status', emptyLabel: 'Not mapped' },
+  { field: 'type', label: 'Tracking type', emptyLabel: 'Not mapped' },
+  { field: 'nature', label: 'Nature (do / dont)', emptyLabel: 'Not mapped' },
+  { field: 'targetValue', label: 'Target value', emptyLabel: 'Not mapped' },
+  { field: 'targetUnit', label: 'Target unit', emptyLabel: 'Not mapped' },
+  { field: 'archived', label: 'Archived', emptyLabel: 'Not mapped' },
+  { field: 'habitId', label: 'Habit ID', emptyLabel: 'Not mapped' },
+];
+
+interface CsvColumnSelectProps {
+  config: CsvMappingFieldConfig;
+  value: string | null;
+  headers: string[];
+  onChange: (field: keyof CsvColumnMapping, value: string) => void;
+}
+
+function CsvColumnSelect({ config, value, headers, onChange }: CsvColumnSelectProps) {
+  const { field, label, emptyLabel, required } = config;
+  const selectId = `map-${field}`;
+
+  return (
+    <div>
+      <label htmlFor={selectId} className="mb-1 block text-xs font-medium text-sub">
+        {label}
+        {required ? (
+          <>
+            {' '}
+            <span className="text-destructive">*</span>
+          </>
+        ) : null}
+      </label>
+      <select
+        id={selectId}
+        value={value ?? ''}
+        onChange={(e) => onChange(field, e.target.value)}
+        className="input-editorial"
+      >
+        <option value="">{emptyLabel}</option>
+        {headers.map((h) => (
+          <option key={h} value={h}>
+            {h}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
 export function ImportDataModal(props: ImportDataModalProps) {
   if (!props.isOpen) return null;
   return <ImportDataModalDialog {...props} />;
@@ -348,6 +432,7 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
       title="Import habit data"
       description={stepDescription}
       footer={renderFooter()}
+      focusTransitionKey={step}
     >
       <div className="space-y-4">
         {errorMsg ? (
@@ -379,9 +464,13 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
                   <FileUp className="h-5 w-5" aria-hidden="true" />
                 )}
               </div>
-              <p className="text-sm font-medium text-main">
+              <h3
+                tabIndex={-1}
+                data-modal-focus-target=""
+                className="text-sm font-medium text-main focus:outline-none"
+              >
                 {isLoadingFile ? 'Reading file...' : 'Choose a JSON backup or CSV file'}
-              </p>
+              </h3>
               <p className="mt-1 max-w-sm text-xs text-sub">
                 Drag and drop here, or browse your device. Maximum 10 MB and 50,000 log rows.
               </p>
@@ -429,82 +518,19 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
         {/* STEP 2: CSV COLUMN MAPPING */}
         {step === 'mapping' && parsedCsv && csvMapping ? (
           <div className="space-y-4">
+            <h3 tabIndex={-1} data-modal-focus-target="" className="sr-only">
+              Map CSV columns
+            </h3>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div>
-                <label htmlFor="map-title" className="mb-1 block text-xs font-medium text-sub">
-                  Habit title <span className="text-destructive">*</span>
-                </label>
-                <select
-                  id="map-title"
-                  value={csvMapping.title ?? ''}
-                  onChange={(e) => updateMappingField('title', e.target.value)}
-                  className="input-editorial"
-                >
-                  <option value="">-- Select column --</option>
-                  {parsedCsv.headers.map((h) => (
-                    <option key={h} value={h}>
-                      {h}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label htmlFor="map-date" className="mb-1 block text-xs font-medium text-sub">
-                  Date (YYYY-MM-DD) <span className="text-destructive">*</span>
-                </label>
-                <select
-                  id="map-date"
-                  value={csvMapping.date ?? ''}
-                  onChange={(e) => updateMappingField('date', e.target.value)}
-                  className="input-editorial"
-                >
-                  <option value="">-- Select column --</option>
-                  {parsedCsv.headers.map((h) => (
-                    <option key={h} value={h}>
-                      {h}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label htmlFor="map-completed" className="mb-1 block text-xs font-medium text-sub">
-                  Completed status (optional)
-                </label>
-                <select
-                  id="map-completed"
-                  value={csvMapping.completed ?? ''}
-                  onChange={(e) => updateMappingField('completed', e.target.value)}
-                  className="input-editorial"
-                >
-                  <option value="">Auto (from value or logged row)</option>
-                  {parsedCsv.headers.map((h) => (
-                    <option key={h} value={h}>
-                      {h}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label htmlFor="map-value" className="mb-1 block text-xs font-medium text-sub">
-                  Numeric value (optional)
-                </label>
-                <select
-                  id="map-value"
-                  value={csvMapping.value ?? ''}
-                  onChange={(e) => updateMappingField('value', e.target.value)}
-                  className="input-editorial"
-                >
-                  <option value="">Default (1 if completed, 0 otherwise)</option>
-                  {parsedCsv.headers.map((h) => (
-                    <option key={h} value={h}>
-                      {h}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {PRIMARY_CSV_MAPPING_FIELDS.map((config) => (
+                <CsvColumnSelect
+                  key={config.field}
+                  config={config}
+                  value={csvMapping[config.field]}
+                  headers={parsedCsv.headers}
+                  onChange={updateMappingField}
+                />
+              ))}
             </div>
 
             <div>
@@ -523,39 +549,14 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
 
               {showAdvancedMapping ? (
                 <div className="mt-2 grid grid-cols-1 gap-3 rounded-[8px] border border-subtle bg-main/40 p-3 sm:grid-cols-2">
-                  {(
-                    [
-                      ['category', 'Category'],
-                      ['frequency', 'Frequency'],
-                      ['type', 'Tracking type'],
-                      ['nature', 'Nature (do / dont)'],
-                      ['targetValue', 'Target value'],
-                      ['targetUnit', 'Target unit'],
-                      ['archived', 'Archived'],
-                      ['habitId', 'Habit ID'],
-                    ] as const
-                  ).map(([field, label]) => (
-                    <div key={field}>
-                      <label
-                        htmlFor={`map-${field}`}
-                        className="mb-1 block text-xs font-medium text-sub"
-                      >
-                        {label}
-                      </label>
-                      <select
-                        id={`map-${field}`}
-                        value={csvMapping[field] ?? ''}
-                        onChange={(e) => updateMappingField(field, e.target.value)}
-                        className="input-editorial"
-                      >
-                        <option value="">Not mapped</option>
-                        {parsedCsv.headers.map((h) => (
-                          <option key={h} value={h}>
-                            {h}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+                  {OPTIONAL_CSV_MAPPING_FIELDS.map((config) => (
+                    <CsvColumnSelect
+                      key={config.field}
+                      config={config}
+                      value={csvMapping[config.field]}
+                      headers={parsedCsv.headers}
+                      onChange={updateMappingField}
+                    />
                   ))}
                 </div>
               ) : null}
@@ -581,7 +582,7 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
                       ))}
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[var(--border-subtle)]">
+                  <tbody className="divide-y divide-(--border-subtle)">
                     {parsedCsv.rows.slice(0, 3).map((r, rIdx) => (
                       <tr key={rIdx}>
                         {parsedCsv.headers.map((_, cIdx) => (
@@ -604,6 +605,9 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
         {/* STEP 3: DRY-RUN PREVIEW */}
         {step === 'preview' && preview ? (
           <div className="space-y-4">
+            <h3 tabIndex={-1} data-modal-focus-target="" className="sr-only">
+              Preview import
+            </h3>
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
               <div className="rounded-[8px] border border-subtle bg-main/60 p-3">
                 <div className="text-xs text-sub">Valid logs</div>
@@ -752,7 +756,13 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
             <div className="flex items-start gap-3 rounded-[8px] border border-subtle bg-positive-soft p-4">
               <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-positive" aria-hidden="true" />
               <div className="space-y-1">
-                <div className="text-sm font-medium text-main">Import complete</div>
+                <h3
+                  tabIndex={-1}
+                  data-modal-focus-target=""
+                  className="text-sm font-medium text-main focus:outline-none"
+                >
+                  Import complete
+                </h3>
                 <p className="text-xs text-sub">
                   {isCloudReady
                     ? 'Your habits and logs have been synced to your account and refreshed across open tabs.'

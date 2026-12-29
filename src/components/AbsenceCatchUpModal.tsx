@@ -204,7 +204,7 @@ function AbsenceCatchUpModalDialog({
             <p className="text-xs leading-relaxed text-muted">
               Click a date to cycle between Clean, Slipped, and Skipped (rest day).
             </p>
-            <div className="divide-y divide-[var(--border-subtle)] rounded-[8px] border border-subtle bg-main/60">
+            <div className="divide-y divide-(--border-subtle) rounded-[8px] border border-subtle bg-main/60">
               {dontHabits.map((habit) => {
                 const Icon = getHabitIcon(habit.icon);
                 const eligibleDates = missedDates.filter((dStr) =>
@@ -260,7 +260,7 @@ function AbsenceCatchUpModalDialog({
                               isSkipped
                                 ? 'border-dashed border-strong bg-subtle text-sub'
                                 : isSlipped
-                                  ? 'border-destructive bg-destructive text-[var(--destructive-fg)]'
+                                  ? 'border-destructive bg-destructive text-(--destructive-fg)'
                                   : 'border-control bg-card text-sub hover:border-strong hover:text-main'
                             }`}
                           >
@@ -295,10 +295,10 @@ function AbsenceCatchUpModalDialog({
               </div>
               <button
                 type="button"
-                disabled={unloggedDoPairs.length === 0}
+                aria-disabled={unloggedDoPairs.length === 0}
                 onClick={handleSkipAllUnloggedBuild}
                 aria-label={`Skip all ${unloggedDoPairs.length} unlogged build habit dates`}
-                className="btn-secondary min-h-[36px] px-2.5 py-1 text-xs"
+                className="btn-secondary min-h-[36px] px-2.5 py-1 text-xs aria-disabled:opacity-50"
               >
                 <SkipForward className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Skip all unlogged</span>
@@ -307,7 +307,7 @@ function AbsenceCatchUpModalDialog({
             <p className="text-xs leading-relaxed text-muted">
               Click a date to cycle between Not logged, Completed, and Skipped (protects streak).
             </p>
-            <div className="divide-y divide-[var(--border-subtle)] rounded-[8px] border border-subtle bg-main/60">
+            <div className="divide-y divide-(--border-subtle) rounded-[8px] border border-subtle bg-main/60">
               {doHabits.map((habit) => {
                 const Icon = getHabitIcon(habit.icon);
                 const eligibleDates = missedDates.filter((dStr) =>
@@ -363,7 +363,7 @@ function AbsenceCatchUpModalDialog({
                               isSkipped
                                 ? 'border-dashed border-strong bg-subtle text-sub'
                                 : isDone
-                                  ? 'border-positive bg-positive text-[var(--positive-fg)]'
+                                  ? 'border-positive bg-positive text-(--positive-fg)'
                                   : 'border-control bg-card text-sub hover:border-strong hover:text-main'
                             }`}
                           >

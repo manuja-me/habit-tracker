@@ -3,7 +3,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { Play, Pause, ShieldCheck, ArrowRight, Check } from 'lucide-react';
 import { Habit } from '../lib/types';
-import { triggerDailyCelebration } from '../lib/utils/confetti';
 import { ModalShell } from './ui/ModalShell';
 import { Progress } from './ui/progress';
 
@@ -14,7 +13,6 @@ interface UrgeSurferModalProps {
   replacementHabit?: Habit | null;
   isReplacementCompleted?: boolean;
   onCompleteReplacement?: (replacementHabitId: string) => void;
-  onCravingResisted?: () => void;
 }
 
 type BreathPhase = 'inhale' | 'hold1' | 'exhale' | 'hold2';
@@ -59,7 +57,6 @@ export function UrgeSurferModal({
   replacementHabit,
   isReplacementCompleted = false,
   onCompleteReplacement,
-  onCravingResisted,
 }: UrgeSurferModalProps) {
   const [remainingSeconds, setRemainingSeconds] = useState(TOTAL_DURATION_SECONDS);
   const [isActive, setIsActive] = useState(true);
@@ -87,9 +84,7 @@ export function UrgeSurferModal({
     setIsCompleted(true);
     setIsActive(false);
     targetEndTimeRef.current = null;
-    triggerDailyCelebration();
-    onCravingResisted?.();
-  }, [onCravingResisted]);
+  }, []);
 
   // Anchor countdown end time only when running state starts or resumes
   useEffect(() => {
@@ -132,7 +127,6 @@ export function UrgeSurferModal({
     if (replacementHabit && onCompleteReplacement) {
       onCompleteReplacement(replacementHabit.id);
       setReplacementDone(true);
-      triggerDailyCelebration();
     }
   };
 
@@ -147,9 +141,13 @@ export function UrgeSurferModal({
       title={`Urge surfer: ${habit.title}`}
       description="Three-minute box breathing to let the urge rise and pass."
       maxWidth="md"
+      focusTransitionKey={isCompleted}
     >
       {!isCompleted ? (
         <div className="flex flex-col items-center text-center space-y-5 py-1">
+          <h3 tabIndex={-1} data-modal-focus-target="" className="sr-only">
+            Box breathing session
+          </h3>
           <p className="text-sm text-sub max-w-sm leading-relaxed">
             Cravings rise and fade like waves. Stay with the breath for three minutes without
             fighting it or acting on it.
@@ -233,7 +231,13 @@ export function UrgeSurferModal({
           </div>
 
           <div className="space-y-1.5">
-            <h3 className="font-serif text-xl font-medium text-main">Urge passed</h3>
+            <h3
+              tabIndex={-1}
+              data-modal-focus-target=""
+              className="font-serif text-xl font-medium text-main focus:outline-none"
+            >
+              Urge passed
+            </h3>
             <p className="text-sm text-sub max-w-sm leading-relaxed">
               You noticed the craving and waited it out without acting on it. Each pause makes the
               next one easier.
