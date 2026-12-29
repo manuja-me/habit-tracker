@@ -1,6 +1,11 @@
 import type { Habit, HabitCategory, HabitLog } from '../types';
 import { getHabitCategoryLabel, HABIT_CATEGORIES, type HabitCategoryOption } from './categories';
 import { evaluateHabitDayState } from './streaks';
+import {
+  HABIT_TIME_OF_DAY_ORDER,
+  hasNonDefaultTimeOfDay,
+  normalizeHabitTimeOfDay,
+} from './time-of-day';
 
 export type HabitStatusFilter = 'all' | 'pending' | 'completed';
 export type HabitCategoryFilter = 'all' | HabitCategory;
@@ -14,19 +19,30 @@ export interface DailyEmptyState {
 }
 
 /**
- * Filters due habits by independent status and category filters,
- * keeping Build (`do`) habits ordered before Quit (`dont`) habits.
+ * Filters due habits by independent status, category, and optional title/notes search filters,
+ * keeping Build (`do`) habits ordered before Quit (`dont`) habits and sorted by time of day
+ * when any Build habit uses a non-default section.
  */
 export function filterDailyHabits(
   dueHabits: readonly Habit[],
   statusFilter: HabitStatusFilter,
   categoryFilter: HabitCategoryFilter,
   selectedDate: string,
-  logs: Record<string, HabitLog>
+  logs: Record<string, HabitLog>,
+  searchQuery = ''
 ): Habit[] {
+  const trimmedQuery = searchQuery.trim().toLowerCase();
+
   const filtered = dueHabits.filter((habit) => {
     if (categoryFilter !== 'all' && habit.category !== categoryFilter) {
       return false;
+    }
+    if (trimmedQuery) {
+      const titleMatch = (habit.title || '').toLowerCase().includes(trimmedQuery);
+      const descriptionMatch = (habit.description || '').toLowerCase().includes(trimmedQuery);
+      if (!titleMatch && !descriptionMatch) {
+        return false;
+      }
     }
     if (statusFilter === 'completed') {
       return evaluateHabitDayState(habit, selectedDate, logs) === 'completed';
@@ -37,7 +53,19 @@ export function filterDailyHabits(
     return true;
   });
 
-  return filtered.sort((a, b) => Number(a.nature === 'dont') - Number(b.nature === 'dont'));
+  const shouldGroupByTimeOfDay = hasNonDefaultTimeOfDay(filtered);
+
+  return filtered.sort((a, b) => {
+    const natureCmp = Number(a.nature === 'dont') - Number(b.nature === 'dont');
+    if (natureCmp !== 0) return natureCmp;
+    if (shouldGroupByTimeOfDay && a.nature !== 'dont' && b.nature !== 'dont') {
+      return (
+        HABIT_TIME_OF_DAY_ORDER[normalizeHabitTimeOfDay(a.time_of_day)] -
+        HABIT_TIME_OF_DAY_ORDER[normalizeHabitTimeOfDay(b.time_of_day)]
+      );
+    }
+    return 0;
+  });
 }
 
 /**
