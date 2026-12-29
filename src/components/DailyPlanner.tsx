@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef, useSyncExternalStore } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { format, parseISO, addDays, subDays } from 'date-fns';
 import { ChevronLeft, ChevronRight, Pencil, RefreshCw } from 'lucide-react';
 import {
@@ -12,6 +12,7 @@ import {
 } from '../lib/store';
 import { getTodayDateString, isPlannerNoteExpired } from '../lib/utils/date';
 import { hasLinks, parseTextWithLinks } from '../lib/utils/linkify';
+import { useIsHydrated } from '../lib/hooks/useIsHydrated';
 
 interface DayNoteRowProps {
   dateStr: string;
@@ -249,16 +250,6 @@ function DayNoteRow({
         )}
       </div>
     </div>
-  );
-}
-
-const emptySubscribe = () => () => {};
-
-function useIsHydrated() {
-  return useSyncExternalStore(
-    emptySubscribe,
-    () => true,
-    () => false
   );
 }
 
