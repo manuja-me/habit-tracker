@@ -1,16 +1,18 @@
 'use client';
 
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import {
   Archive,
   ArrowDown,
   ArrowUp,
+  BarChart2,
   Check,
   Flame,
   Edit3,
   Trash2,
   Minus,
+  MoreHorizontal,
   Plus,
   GripVertical,
   ShieldCheck,
@@ -25,7 +27,7 @@ import {
   isWeeklyQuotaHabit,
 } from '../lib/utils/date';
 import { AVAILABLE_ICONS } from '../lib/utils/icons';
-import { getWeeklyQuotaProgress } from '../lib/utils/streaks';
+import { formatHabitStreak, getWeeklyQuotaProgress } from '../lib/utils/streaks';
 import {
   getHabitStep,
   getSteppedLog,
@@ -86,6 +88,7 @@ export interface MinimalHabitItemProps {
     value?: number,
     status?: HabitLogStatus
   ) => void;
+  onInspect?: (habit: Habit) => void;
   onEdit: (habit: Habit) => void;
   onArchive?: (habitId: string) => void;
   onDelete: (habitId: string) => void;
@@ -122,6 +125,7 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
   onMoveHabit,
   onBeforeOpenReorderMenu,
   onToggle,
+  onInspect,
   onEdit,
   onArchive,
   onDelete,
@@ -131,11 +135,94 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
   onReorderPointerUp,
   onReorderPointerCancel,
 }: MinimalHabitItemProps) {
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
   const [isUrgeSurferOpen, setIsUrgeSurferOpen] = useState(false);
   const [numericDraft, setNumericDraft] = useState<string | null>(null);
   const rowRef = useRef<HTMLDivElement>(null);
   const deleteTriggerRef = useRef<HTMLButtonElement>(null);
+  const menuContainerRef = useRef<HTMLDivElement>(null);
+  const moreButtonRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const menuId = `habit-actions-menu-${habit.id}`;
+
+  const closeMenu = useCallback((returnFocus = false) => {
+    setIsMenuOpen(false);
+    setIsConfirmingDelete(false);
+    if (returnFocus) {
+      moreButtonRef.current?.focus();
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isMenuOpen) return;
+
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (!target || menuContainerRef.current?.contains(target)) return;
+      closeMenu(false);
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !isConfirmingDelete) {
+        event.preventDefault();
+        event.stopPropagation();
+        closeMenu(true);
+      }
+    };
+
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown, true);
+    };
+  }, [isMenuOpen, isConfirmingDelete, closeMenu]);
+
+  useEffect(() => {
+    if (!isMenuOpen || isConfirmingDelete) return;
+    const firstEnabled = menuRef.current?.querySelector<HTMLButtonElement>(
+      '[role="menuitem"]:not(:disabled)'
+    );
+    firstEnabled?.focus();
+  }, [isMenuOpen, isConfirmingDelete]);
+
+  const handleMenuKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLDivElement>) => {
+      if (event.key === 'Tab') {
+        closeMenu(false);
+        return;
+      }
+
+      if (isConfirmingDelete) return;
+
+      const items = Array.from(
+        menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ??
+          []
+      );
+      if (items.length === 0) return;
+
+      const currentIndex = items.findIndex((item) => item === document.activeElement);
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        event.stopPropagation();
+        items[(currentIndex + 1 + items.length) % items.length]?.focus();
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        event.stopPropagation();
+        items[(currentIndex - 1 + items.length) % items.length]?.focus();
+      } else if (event.key === 'Home') {
+        event.preventDefault();
+        event.stopPropagation();
+        items[0]?.focus();
+      } else if (event.key === 'End') {
+        event.preventDefault();
+        event.stopPropagation();
+        items[items.length - 1]?.focus();
+      }
+    },
+    [closeMenu, isConfirmingDelete]
+  );
 
   const setToggleButtonRef = useCallback(
     (el: HTMLButtonElement | null) => {
@@ -297,6 +384,8 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
       data-dragging={isDragging ? 'true' : undefined}
       onFocusCapture={onFocusRow ? handleFocusCapture : undefined}
       className={`group relative px-2.5 sm:px-3.5 py-2.5 sm:py-3 transition-colors ${
+        isMenuOpen ? 'z-20' : ''
+      } ${
         isDragging
           ? 'opacity-60 bg-subtle/70'
           : isFocused
@@ -486,10 +575,7 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
               {stats.currentStreak > 0 && (
                 <span className="inline-flex items-center gap-1 font-mono text-xs tabular-nums text-sub">
                   <Flame className="w-3.5 h-3.5 text-accent" aria-hidden="true" />
-                  <span>
-                    {stats.currentStreak}
-                    {isWeekly ? 'w' : 'd'} streak
-                  </span>
+                  <span>{formatHabitStreak(habit, stats.currentStreak, 'short')} streak</span>
                 </span>
               )}
             </div>
@@ -502,51 +588,50 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
           </div>
         </div>
 
-        {/* Right: Always-reachable Edit, Archive & Delete Actions */}
-        <div className="flex items-center gap-0.5 shrink-0">
-          {isConfirmingDelete ? (
-            <InlineConfirm
-              prompt="Delete?"
-              confirmLabel="Delete"
-              cancelLabel="Cancel"
-              confirmAriaLabel={`Confirm delete ${habit.title}`}
-              cancelAriaLabel={`Cancel deleting ${habit.title}`}
-              onConfirm={() => onDelete(habit.id)}
-              onCancel={() => setIsConfirmingDelete(false)}
-              returnFocusTo={deleteTriggerRef}
-              afterConfirmFocus={
-                getDeleteFocusFallback
-                  ? getDeleteFocusFallback(habit.id)
-                  : [
-                      () => {
-                        const row = rowRef.current;
-                        const nextRow = row?.nextElementSibling as HTMLElement | null;
-                        return nextRow?.querySelector<HTMLElement>('button') ?? null;
-                      },
-                      () => {
-                        const row = rowRef.current;
-                        const prevRow = row?.previousElementSibling as HTMLElement | null;
-                        return prevRow?.querySelector<HTMLElement>('button') ?? null;
-                      },
-                      () =>
-                        rowRef.current?.closest<HTMLElement>('[data-habit-list-container]') ??
-                        rowRef.current?.closest<HTMLElement>('[role="list"]') ??
-                        null,
-                    ]
+        {/* Right: Single 44x44px Overflow Action Menu */}
+        <div ref={menuContainerRef} className="relative shrink-0">
+          <button
+            ref={moreButtonRef}
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (isMenuOpen) {
+                closeMenu(false);
+              } else {
+                setIsConfirmingDelete(false);
+                setIsMenuOpen(true);
               }
-            />
-          ) : (
-            <>
+            }}
+            aria-haspopup="menu"
+            aria-expanded={isMenuOpen}
+            aria-controls={isMenuOpen ? menuId : undefined}
+            aria-label={`More options for ${habit.title}`}
+            title={`More options for ${habit.title}`}
+            className={`w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-[8px] transition-colors touch-manipulation ${
+              isMenuOpen ? 'bg-subtle text-main' : 'text-muted hover:text-main hover:bg-subtle'
+            }`}
+          >
+            <MoreHorizontal className="w-5 h-5" aria-hidden="true" />
+          </button>
+
+          {isMenuOpen && (
+            <div
+              ref={menuRef}
+              id={menuId}
+              role="menu"
+              aria-label={`Actions for ${habit.title}`}
+              onClick={(e) => e.stopPropagation()}
+              onKeyDown={handleMenuKeyDown}
+              className="absolute right-0 top-12 z-30 w-56 rounded-[12px] border border-main bg-card py-1 shadow-dialog dialog-panel-in"
+            >
               <button
                 type="button"
+                role="menuitem"
                 disabled={!canSkipDate}
-                onClick={handleSkipClick}
-                aria-pressed={isSkipped}
-                aria-label={
-                  isSkipped
-                    ? `Clear skipped status for ${habit.title}`
-                    : `Skip ${habit.title} for ${dateStr}`
-                }
+                onClick={(e) => {
+                  handleSkipClick(e);
+                  closeMenu(true);
+                }}
                 title={
                   !canSkipDate
                     ? 'Only due dates on or before today can be skipped'
@@ -554,46 +639,103 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
                       ? 'Clear skipped status'
                       : 'Skip day (preserves streak)'
                 }
-                className={`h-10 min-w-[40px] min-h-[40px] px-2.5 flex items-center justify-center gap-1.5 rounded-[8px] border text-xs font-medium transition-colors touch-manipulation disabled:opacity-40 ${
-                  isSkipped
-                    ? 'bg-subtle border-dashed border-strong text-main hover:border-accent'
-                    : 'border-transparent text-muted hover:text-main hover:bg-subtle hover:border-control'
-                }`}
+                className="flex w-full min-h-[44px] items-center gap-2.5 px-3.5 text-left text-sm text-main hover:bg-subtle transition-colors disabled:opacity-40 touch-manipulation"
               >
-                <SkipForward className="w-3.5 h-3.5" aria-hidden="true" />
-                <span className="hidden sm:inline">{isSkipped ? 'Skipped' : 'Skip'}</span>
+                <SkipForward className="w-4 h-4 shrink-0 text-sub" aria-hidden="true" />
+                <span>{isSkipped ? 'Clear skip' : 'Skip today'}</span>
               </button>
-              <button
-                type="button"
-                onClick={() => onEdit(habit)}
-                aria-label={`Edit ${habit.title}`}
-                title={`Edit ${habit.title}`}
-                className="w-10 h-10 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-[8px] text-muted hover:text-main hover:bg-subtle transition-colors"
-              >
-                <Edit3 className="w-4 h-4" aria-hidden="true" />
-              </button>
-              {onArchive && (
+              {onInspect && (
                 <button
                   type="button"
-                  onClick={() => onArchive(habit.id)}
-                  aria-label={`Archive ${habit.title}`}
-                  title={`Archive ${habit.title}`}
-                  className="w-10 h-10 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-[8px] text-muted hover:text-main hover:bg-subtle transition-colors"
+                  role="menuitem"
+                  onClick={() => {
+                    closeMenu(false);
+                    onInspect(habit);
+                  }}
+                  aria-label={`Inspect ${habit.title} stats`}
+                  className="flex w-full min-h-[44px] items-center gap-2.5 px-3.5 text-left text-sm text-main hover:bg-subtle transition-colors touch-manipulation"
                 >
-                  <Archive className="w-4 h-4" aria-hidden="true" />
+                  <BarChart2 className="w-4 h-4 shrink-0 text-sub" aria-hidden="true" />
+                  <span>Inspect stats</span>
                 </button>
               )}
               <button
-                ref={deleteTriggerRef}
                 type="button"
-                onClick={() => setIsConfirmingDelete(true)}
-                aria-label={`Delete ${habit.title}`}
-                title={`Delete ${habit.title}`}
-                className="w-10 h-10 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-[8px] text-muted hover:text-destructive hover:bg-destructive-soft transition-colors"
+                role="menuitem"
+                onClick={() => {
+                  closeMenu(false);
+                  onEdit(habit);
+                }}
+                className="flex w-full min-h-[44px] items-center gap-2.5 px-3.5 text-left text-sm text-main hover:bg-subtle transition-colors touch-manipulation"
               >
-                <Trash2 className="w-4 h-4" aria-hidden="true" />
+                <Edit3 className="w-4 h-4 shrink-0 text-sub" aria-hidden="true" />
+                <span>Edit habit</span>
               </button>
-            </>
+
+              {onArchive && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    closeMenu(false);
+                    onArchive(habit.id);
+                  }}
+                  className="flex w-full min-h-[44px] items-center gap-2.5 px-3.5 text-left text-sm text-main hover:bg-subtle transition-colors touch-manipulation"
+                >
+                  <Archive className="w-4 h-4 shrink-0 text-sub" aria-hidden="true" />
+                  <span>Archive habit</span>
+                </button>
+              )}
+              <div role="separator" className="my-1 border-t border-subtle" />
+
+              {isConfirmingDelete ? (
+                <InlineConfirm
+                  prompt="Delete this habit?"
+                  confirmLabel="Delete"
+                  cancelLabel="Cancel"
+                  confirmAriaLabel={`Confirm delete ${habit.title}`}
+                  cancelAriaLabel={`Cancel deleting ${habit.title}`}
+                  onConfirm={() => {
+                    closeMenu(false);
+                    onDelete(habit.id);
+                  }}
+                  onCancel={() => setIsConfirmingDelete(false)}
+                  returnFocusTo={deleteTriggerRef}
+                  afterConfirmFocus={
+                    getDeleteFocusFallback
+                      ? getDeleteFocusFallback(habit.id)
+                      : [
+                          () => {
+                            const row = rowRef.current;
+                            const nextRow = row?.nextElementSibling as HTMLElement | null;
+                            return nextRow?.querySelector<HTMLElement>('button') ?? null;
+                          },
+                          () => {
+                            const row = rowRef.current;
+                            const prevRow = row?.previousElementSibling as HTMLElement | null;
+                            return prevRow?.querySelector<HTMLElement>('button') ?? null;
+                          },
+                          () =>
+                            rowRef.current?.closest<HTMLElement>('[data-habit-list-container]') ??
+                            rowRef.current?.closest<HTMLElement>('[role="list"]') ??
+                            null,
+                        ]
+                  }
+                  className="mx-2 my-1.5 flex-wrap px-2.5 py-2"
+                />
+              ) : (
+                <button
+                  ref={deleteTriggerRef}
+                  type="button"
+                  role="menuitem"
+                  onClick={() => setIsConfirmingDelete(true)}
+                  className="flex w-full min-h-[44px] items-center gap-2.5 px-3.5 text-left text-sm text-destructive hover:bg-destructive-soft transition-colors touch-manipulation"
+                >
+                  <Trash2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Delete habit</span>
+                </button>
+              )}
+            </div>
           )}
         </div>
       </div>

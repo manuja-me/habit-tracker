@@ -5,6 +5,8 @@ import {
   parseISO,
   differenceInCalendarDays,
   startOfWeek,
+  getDay,
+  getDaysInMonth,
 } from 'date-fns';
 import type {
   Habit,
@@ -155,6 +157,143 @@ export function isDaySuccessful(
   return Boolean(log?.completed);
 }
 
+export type HabitDayState = 'not_due' | 'skipped' | 'quota_satisfied' | 'completed' | 'pending';
+
+export type StreakFormatStyle = 'short' | 'long';
+
+/**
+ * Classifies a habit on a given date into one canonical day state.
+ * Precedence:
+ * 1. not_due (archived, before creation, or not scheduled on this weekday)
+ * 2. skipped (explicitly marked skipped on a valid date)
+ * 3. completed (successful completion / clean day)
+ * 4. quota_satisfied (uncompleted off-day whose weekly quota is already met)
+ * 5. pending (still due and incomplete)
+ */
+export function evaluateHabitDayState(
+  habit: Habit,
+  dateStr: string,
+  logs: Record<string, HabitLog>,
+  todayStr: string = getTodayDateString(),
+  createdDateStr?: string,
+  dayOfWeekOverride?: number,
+  pausePeriods?: readonly PausePeriod[]
+): HabitDayState {
+  const createdStr = createdDateStr || getHabitCreatedDateString(habit, todayStr);
+
+  if (!isHabitDueOnDate(habit, dateStr, createdStr, dayOfWeekOverride)) {
+    return 'not_due';
+  }
+
+  if (isDaySkipped(habit, dateStr, logs, todayStr, createdStr, pausePeriods)) {
+    return 'skipped';
+  }
+
+  if (isDaySuccessful(habit, dateStr, logs, todayStr, createdStr, pausePeriods)) {
+    return 'completed';
+  }
+
+  if (isWeeklyHabitSatisfiedForWeek(habit, dateStr, logs, todayStr, createdStr, pausePeriods)) {
+    return 'quota_satisfied';
+  }
+
+  return 'pending';
+}
+
+/**
+ * Formats a habit's streak with the unit matching its frequency
+ * ('w' / 'week(s)' for weekly quota habits, 'd' / 'day(s)' otherwise).
+ */
+export function formatHabitStreak(
+  habit: Pick<Habit, 'frequency' | 'nature'>,
+  streak: number,
+  style: StreakFormatStyle = 'short'
+): string {
+  const isWeekly = isWeeklyQuotaHabit(habit);
+  if (style === 'short') {
+    return `${streak}${isWeekly ? 'w' : 'd'}`;
+  }
+  const unit = isWeekly ? (streak === 1 ? 'week' : 'weeks') : streak === 1 ? 'day' : 'days';
+  return `${streak} ${unit}`;
+}
+
+/**
+ * Converts a habit's raw streak value into calendar days for cross-habit
+ * day-denominated aggregations (bestStreak, activeStreak, achievements, ranking).
+ * Weekly quota habit streaks are stored in weeks and converted via weeks * 7.
+ */
+export function normalizeStreakToDays(
+  habit: Pick<Habit, 'frequency' | 'nature'>,
+  streak: number
+): number {
+  const safeStreak = Math.max(0, streak);
+  return isWeeklyQuotaHabit(habit) ? safeStreak * 7 : safeStreak;
+}
+
+export interface DayOfWeekPerformance {
+  day: string;
+  rate: number;
+  dueCount: number;
+  doneCount: number;
+  isToday: boolean;
+}
+
+/**
+ * Aggregates completion rate by weekday over the trailing 90 days using the shared day-state evaluator.
+ * Excludes not_due, skipped, and quota_satisfied off-days from day totals.
+ */
+export function calculateDayOfWeekPerformance(
+  habits: Habit[],
+  logs: Record<string, HabitLog>,
+  referenceDate: Date = new Date(),
+  pausePeriods?: readonly PausePeriod[]
+): DayOfWeekPerformance[] {
+  const dayCounts = [0, 0, 0, 0, 0, 0, 0];
+  const dayTotals = [0, 0, 0, 0, 0, 0, 0];
+  const todayStr = format(referenceDate, 'yyyy-MM-dd');
+  const todayIdx = referenceDate.getDay();
+  const activeHabits = habits.filter((h) => !h.archived);
+  const createdMap = new Map(
+    activeHabits.map((h) => [h.id, getHabitCreatedDateString(h, todayStr)])
+  );
+
+  for (let i = 0; i < 90; i++) {
+    const d = subDays(referenceDate, i);
+    const dStr = format(d, 'yyyy-MM-dd');
+    const dayIdx = d.getDay();
+
+    for (const h of activeHabits) {
+      const state = evaluateHabitDayState(
+        h,
+        dStr,
+        logs,
+        todayStr,
+        createdMap.get(h.id),
+        dayIdx,
+        pausePeriods
+      );
+      if (state === 'completed') {
+        dayTotals[dayIdx]++;
+        dayCounts[dayIdx]++;
+      } else if (state === 'pending') {
+        dayTotals[dayIdx]++;
+      }
+    }
+  }
+
+  const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  return dayNames.map((name, idx) => ({
+    day: name,
+    rate: dayTotals[idx] > 0 ? Math.round((dayCounts[idx] / dayTotals[idx]) * 100) : 0,
+    dueCount: dayTotals[idx],
+    doneCount: dayCounts[idx],
+    isToday: idx === todayIdx,
+  }));
+}
+
+const DAILY_STRENGTH_MULTIPLIER = Math.pow(0.5, 1 / 13);
+const WEEKLY_STRENGTH_MULTIPLIER = Math.pow(0.5, 1 / 4);
+
 /**
  * Builds a reusable calendar table of ISO date strings, day-of-week indices,
  * and Monday-to-Sunday weeks so multiple habit stats calculations share one pass of date math.
@@ -229,6 +368,7 @@ function calculateWeeklyHabitStats(
       longestStreak: 0,
       totalCompletions: 0,
       completionRate30Days: 0,
+      habitStrength: 0,
       isCompletedToday: false,
       todayValue,
     };
@@ -267,6 +407,8 @@ function calculateWeeklyHabitStats(
   let totalCompletions = 0;
   let completedIn30 = 0;
   let expectedIn30 = 0;
+  let strengthSum = 0;
+  let strengthWeight = 1 - WEEKLY_STRENGTH_MULTIPLIER;
 
   for (let weekOffset = 0; ; weekOffset++) {
     let weekDays: string[] | null = null;
@@ -321,6 +463,9 @@ function calculateWeeklyHabitStats(
       const met = weekCompletions >= target;
       if (met || (weekOffset > 0 && weekPausedDays === 0)) {
         weekMetFlags.push(met);
+        const adherence = Math.min(1, weekCompletions / target);
+        strengthSum += adherence * strengthWeight;
+        strengthWeight *= WEEKLY_STRENGTH_MULTIPLIER;
       }
     }
 
@@ -363,11 +508,14 @@ function calculateWeeklyHabitStats(
         ? 100
         : 0;
 
+  const habitStrength = Math.min(100, Math.max(0, Math.round(strengthSum * 100)));
+
   return {
     currentStreak,
     longestStreak,
     totalCompletions,
     completionRate30Days,
+    habitStrength,
     isCompletedToday,
     todayValue,
   };
@@ -408,6 +556,7 @@ export function calculateHabitStats(
       longestStreak: 0,
       totalCompletions: 0,
       completionRate30Days: isCompletedToday ? 100 : 0,
+      habitStrength: 0,
       isCompletedToday,
       todayValue,
     };
@@ -431,6 +580,8 @@ export function calculateHabitStats(
   let streakBroken = false;
   let dueDaysCount30 = 0;
   let completedDaysCount30 = 0;
+  let strengthSum = 0;
+  let strengthWeight = 1 - DAILY_STRENGTH_MULTIPLIER;
 
   for (let i = 0; i <= maxDays; i++) {
     let dStr: string;
@@ -470,6 +621,15 @@ export function calculateHabitStats(
           streakBroken = true;
         }
       }
+
+      // Loop-style exponential moving average (backward unrolled):
+      // Skip an incomplete current day for 'do' habits so strength doesn't decay before the day ends.
+      if (i > 0 || isPassed || habit.nature === 'dont') {
+        if (isPassed) {
+          strengthSum += strengthWeight;
+        }
+        strengthWeight *= DAILY_STRENGTH_MULTIPLIER;
+      }
     }
 
     if (i < 30) {
@@ -489,11 +649,14 @@ export function calculateHabitStats(
         ? 100
         : 0;
 
+  const habitStrength = Math.min(100, Math.max(0, Math.round(strengthSum * 100)));
+
   return {
     currentStreak,
     longestStreak,
     totalCompletions,
     completionRate30Days,
+    habitStrength,
     isCompletedToday,
     todayValue,
   };
@@ -651,20 +814,28 @@ export function generateHeatmapData(
   for (let idx = 0; idx < window.length; idx++) {
     const { date: dateStr, dayOfWeek, displayDate } = window[idx];
 
-    const dueHabits = activeHabits.filter(
-      (h) =>
-        isHabitDueOnDate(h, dateStr, createdMap.get(h.id), dayOfWeek) &&
-        !isDaySkipped(h, dateStr, logs, todayStr, createdMap.get(h.id), pausePeriods)
-    );
-    const totalDue = dueHabits.length;
-
+    let totalDue = 0;
+    let skippedCount = 0;
     const completedHabits: string[] = [];
-    if (totalDue > 0) {
-      dueHabits.forEach((h) => {
-        if (isDaySuccessful(h, dateStr, logs, todayStr, createdMap.get(h.id), pausePeriods)) {
-          completedHabits.push(h.title);
-        }
-      });
+
+    for (const h of activeHabits) {
+      const state = evaluateHabitDayState(
+        h,
+        dateStr,
+        logs,
+        todayStr,
+        createdMap.get(h.id),
+        dayOfWeek,
+        pausePeriods
+      );
+      if (state === 'completed') {
+        totalDue++;
+        completedHabits.push(h.title);
+      } else if (state === 'pending') {
+        totalDue++;
+      } else if (state === 'skipped') {
+        skippedCount++;
+      }
     }
 
     const count = completedHabits.length;
@@ -683,10 +854,266 @@ export function generateHeatmapData(
       displayDate,
       count,
       total: totalDue,
+      skippedCount,
       level,
       completedHabits,
     };
   }
 
   return heatmap;
+}
+
+export interface WeekdayCompletionStat {
+  day: string;
+  dayIndex: number;
+  rate: number;
+  dueCount: number;
+  doneCount: number;
+  isToday: boolean;
+}
+
+export interface HabitNumericTrendPoint {
+  date: string;
+  value: number;
+  completed: boolean;
+  skipped: boolean;
+}
+
+export interface HabitNumericSummary {
+  totalLogged: number;
+  loggedDaysCount: number;
+  dailyAverage: number;
+  targetValue: number;
+  unit: string;
+  trend30Days: HabitNumericTrendPoint[];
+}
+
+export interface HabitDetailAnalytics {
+  completedIn30Days: number;
+  dueIn30Days: number;
+  weekdayRates90Days: WeekdayCompletionStat[];
+  numericSummary: HabitNumericSummary | null;
+}
+
+export type HabitCalendarDayStatus =
+  'completed' | 'missed' | 'skipped' | 'not_due' | 'future' | 'before_creation';
+
+export interface HabitCalendarDay {
+  date: string;
+  dayOfMonth: number;
+  status: HabitCalendarDayStatus;
+  isToday: boolean;
+  value: number;
+}
+
+export interface HabitMonthCalendar {
+  monthLabel: string;
+  leadingEmptyCells: number;
+  days: HabitCalendarDay[];
+  canGoNext: boolean;
+}
+
+const WEEKDAY_SHORT_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+
+/**
+ * Computes on-demand per-habit detail analytics for HabitDetailModal:
+ * - 30-day completed/due counts
+ * - 90-day weekday completion rates (Sun..Sat)
+ * - Numeric totals, daily average, and 30-day trend points for 'number' habits
+ */
+export function calculateHabitDetailAnalytics(
+  habit: Habit,
+  logs: Record<string, HabitLog>,
+  now: Date = new Date()
+): HabitDetailAnalytics {
+  const todayStr = format(now, 'yyyy-MM-dd');
+  const createdDateStr = getHabitCreatedDateString(habit, todayStr);
+  const todayIdx = getDay(now);
+
+  const dayCounts = [0, 0, 0, 0, 0, 0, 0];
+  const dayTotals = [0, 0, 0, 0, 0, 0, 0];
+  let completedIn30Days = 0;
+  let dueIn30Days = 0;
+
+  for (let i = 0; i < 90; i++) {
+    const d = subDays(now, i);
+    const dStr = format(d, 'yyyy-MM-dd');
+    if (dStr < createdDateStr) break;
+
+    const dayIdx = getDay(d);
+    if (!isHabitDueOnDate(habit, dStr, createdDateStr, dayIdx)) {
+      continue;
+    }
+    if (isDaySkipped(habit, dStr, logs, todayStr, createdDateStr)) {
+      continue;
+    }
+
+    const passed = isDaySuccessful(habit, dStr, logs, todayStr, createdDateStr);
+    dayTotals[dayIdx]++;
+    if (passed) {
+      dayCounts[dayIdx]++;
+    }
+
+    if (i < 30) {
+      dueIn30Days++;
+      if (passed) {
+        completedIn30Days++;
+      }
+    }
+  }
+
+  // For weekly-quota habits, scale expected 30-day denominator to the weekly target
+  if (isWeeklyQuotaHabit(habit) && dueIn30Days > 0) {
+    dueIn30Days = Math.max(1, Math.round((getWeeklyTarget(habit) * dueIn30Days) / 7));
+  }
+
+  const weekdayRates90Days: WeekdayCompletionStat[] = WEEKDAY_SHORT_NAMES.map((name, idx) => ({
+    day: name,
+    dayIndex: idx,
+    rate: dayTotals[idx] > 0 ? Math.round((dayCounts[idx] / dayTotals[idx]) * 100) : 0,
+    dueCount: dayTotals[idx],
+    doneCount: dayCounts[idx],
+    isToday: idx === todayIdx,
+  }));
+
+  let numericSummary: HabitNumericSummary | null = null;
+  if (habit.type === 'number') {
+    let totalLogged = 0;
+    let loggedDaysCount = 0;
+    const prefix = `${habit.id}_`;
+
+    for (const key in logs) {
+      if (!key.startsWith(prefix)) continue;
+      const log = logs[key];
+      if (!log || log.status === 'skipped') continue;
+      if (log.date < createdDateStr || log.date > todayStr) continue;
+      const val = typeof log.value === 'number' && Number.isFinite(log.value) ? log.value : 0;
+      if (val > 0) {
+        totalLogged += val;
+        loggedDaysCount++;
+      }
+    }
+
+    // Count active non-skipped due days since creation (capped at 365) for daily average
+    let activeDueDays = 0;
+    let daysSinceCreation = 0;
+    try {
+      daysSinceCreation = Math.min(
+        365,
+        Math.max(0, differenceInCalendarDays(now, parseISO(createdDateStr)))
+      );
+    } catch {
+      daysSinceCreation = 0;
+    }
+    for (let i = 0; i <= daysSinceCreation; i++) {
+      const d = subDays(now, i);
+      const dStr = format(d, 'yyyy-MM-dd');
+      if (dStr < createdDateStr) break;
+      if (
+        isHabitDueOnDate(habit, dStr, createdDateStr, getDay(d)) &&
+        !isDaySkipped(habit, dStr, logs, todayStr, createdDateStr)
+      ) {
+        activeDueDays++;
+      }
+    }
+
+    const avgDenominator = activeDueDays > 0 ? activeDueDays : Math.max(1, loggedDaysCount);
+    const dailyAverage = totalLogged > 0 ? Math.round((totalLogged / avgDenominator) * 10) / 10 : 0;
+
+    const trend30Days: HabitNumericTrendPoint[] = [];
+    for (let i = 29; i >= 0; i--) {
+      const d = subDays(now, i);
+      const dStr = format(d, 'yyyy-MM-dd');
+      const log = logs[`${habit.id}_${dStr}`];
+      const skipped = isDaySkipped(habit, dStr, logs, todayStr, createdDateStr);
+      const completed = isDaySuccessful(habit, dStr, logs, todayStr, createdDateStr);
+      const value =
+        !skipped && log && typeof log.value === 'number' && Number.isFinite(log.value)
+          ? log.value
+          : 0;
+      trend30Days.push({
+        date: dStr,
+        value,
+        completed,
+        skipped,
+      });
+    }
+
+    numericSummary = {
+      totalLogged: Math.round(totalLogged * 10) / 10,
+      loggedDaysCount,
+      dailyAverage,
+      targetValue: habit.target_value,
+      unit: habit.target_unit?.trim() || '',
+      trend30Days,
+    };
+  }
+
+  return {
+    completedIn30Days,
+    dueIn30Days,
+    weekdayRates90Days,
+    numericSummary,
+  };
+}
+
+/**
+ * Builds monthly calendar cell states for a single habit in HabitDetailModal.
+ */
+export function buildHabitMonthCalendar(
+  habit: Habit,
+  logs: Record<string, HabitLog>,
+  year: number,
+  monthIndex: number,
+  now: Date = new Date()
+): HabitMonthCalendar {
+  const todayStr = format(now, 'yyyy-MM-dd');
+  const createdDateStr = getHabitCreatedDateString(habit, todayStr);
+  const firstOfMonth = new Date(year, monthIndex, 1);
+  const monthLabel = format(firstOfMonth, 'MMMM yyyy');
+  const leadingEmptyCells = getDay(firstOfMonth);
+  const totalDays = getDaysInMonth(firstOfMonth);
+
+  const days: HabitCalendarDay[] = [];
+  for (let dayOfMonth = 1; dayOfMonth <= totalDays; dayOfMonth++) {
+    const cellDate = new Date(year, monthIndex, dayOfMonth);
+    const dateStr = format(cellDate, 'yyyy-MM-dd');
+    const isToday = dateStr === todayStr;
+    const log = logs[`${habit.id}_${dateStr}`];
+    const value =
+      log && typeof log.value === 'number' && Number.isFinite(log.value) ? log.value : 0;
+
+    let status: HabitCalendarDayStatus;
+    if (dateStr > todayStr) {
+      status = 'future';
+    } else if (dateStr < createdDateStr) {
+      status = 'before_creation';
+    } else if (isDaySkipped(habit, dateStr, logs, todayStr, createdDateStr)) {
+      status = 'skipped';
+    } else if (!isHabitDueOnDate(habit, dateStr, createdDateStr, getDay(cellDate))) {
+      status = 'not_due';
+    } else if (isDaySuccessful(habit, dateStr, logs, todayStr, createdDateStr)) {
+      status = 'completed';
+    } else {
+      status = 'missed';
+    }
+
+    days.push({
+      date: dateStr,
+      dayOfMonth,
+      status,
+      isToday,
+      value,
+    });
+  }
+
+  const canGoNext =
+    year < now.getFullYear() || (year === now.getFullYear() && monthIndex < now.getMonth());
+
+  return {
+    monthLabel,
+    leadingEmptyCells,
+    days,
+    canGoNext,
+  };
 }

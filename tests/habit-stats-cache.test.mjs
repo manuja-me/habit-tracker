@@ -236,6 +236,7 @@ test('calculateHabitStats with shared calendarWindow matches baseline bit-for-bi
     longestStreak: 0,
     totalCompletions: 0,
     completionRate30Days: 0,
+    habitStrength: 0,
     isCompletedToday: false,
     todayValue: 0,
   });
@@ -244,6 +245,7 @@ test('calculateHabitStats with shared calendarWindow matches baseline bit-for-bi
     longestStreak: 0,
     totalCompletions: 0,
     completionRate30Days: 100,
+    habitStrength: 0,
     isCompletedToday: true,
     todayValue: 7,
   });
@@ -252,6 +254,7 @@ test('calculateHabitStats with shared calendarWindow matches baseline bit-for-bi
     longestStreak: 0,
     totalCompletions: 0,
     completionRate30Days: 100,
+    habitStrength: 0,
     isCompletedToday: true,
     todayValue: 0,
   });
