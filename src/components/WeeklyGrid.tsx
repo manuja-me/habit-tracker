@@ -435,33 +435,39 @@ export function WeeklyGrid({
                   </tr>
                 </thead>
 
-                <tbody className="divide-y divide-subtle">
-                  {doHabits.length > 0 && dontHabits.length > 0 && (
-                    <tr className="bg-card">
-                      <th
-                        scope="colgroup"
-                        colSpan={weekDays.length + 1}
-                        className="pt-4 pb-1.5 pl-1 text-left text-xs font-medium text-muted"
-                      >
-                        Daily habits ({doHabits.length})
-                      </th>
-                    </tr>
-                  )}
-                  {doHabits.map(renderHabitRow)}
+                {doHabits.length > 0 && (
+                  <tbody className="divide-y divide-subtle">
+                    {dontHabits.length > 0 && (
+                      <tr className="bg-card">
+                        <th
+                          scope="rowgroup"
+                          colSpan={weekDays.length + 1}
+                          className="pt-4 pb-1.5 pl-1 text-left text-xs font-medium text-muted"
+                        >
+                          Daily habits ({doHabits.length})
+                        </th>
+                      </tr>
+                    )}
+                    {doHabits.map(renderHabitRow)}
+                  </tbody>
+                )}
 
-                  {dontHabits.length > 0 && (
+                {dontHabits.length > 0 && (
+                  <tbody
+                    className={`divide-y divide-subtle${doHabits.length > 0 ? ' border-t border-subtle' : ''}`}
+                  >
                     <tr className="bg-card">
                       <th
-                        scope="colgroup"
+                        scope="rowgroup"
                         colSpan={weekDays.length + 1}
                         className="pt-5 pb-1.5 pl-1 text-left text-xs font-medium text-destructive"
                       >
                         Habits to break ({dontHabits.length})
                       </th>
                     </tr>
-                  )}
-                  {dontHabits.map(renderHabitRow)}
-                </tbody>
+                    {dontHabits.map(renderHabitRow)}
+                  </tbody>
+                )}
               </table>
             </div>
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
@@ -470,7 +476,11 @@ export function WeeklyGrid({
                   ? 'Skip mode active: click any eligible day to mark or clear a rest day.'
                   : 'Scheduled days shown from each habit\u2019s start date. Use Skip day or Shift+click to mark a rest day.'}
               </p>
-              <div className="flex flex-wrap items-center gap-3" aria-label="Cell state legend">
+              <div
+                role="region"
+                className="flex flex-wrap items-center gap-3"
+                aria-label="Cell state legend"
+              >
                 <span className="inline-flex items-center gap-1.5">
                   <span
                     className="w-3.5 h-3.5 rounded-[4px] bg-positive border border-(--positive) inline-flex items-center justify-center text-(--positive-fg)"
