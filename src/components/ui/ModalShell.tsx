@@ -10,6 +10,9 @@ import {
   pushModal,
   removeModal,
 } from './modalStack';
+import { focusModalTransitionTarget } from './focusManagement';
+
+export { focusModalTransitionTarget };
 
 export interface ModalShellProps {
   isOpen: boolean;
@@ -20,6 +23,7 @@ export interface ModalShellProps {
   children: React.ReactNode;
   footer?: React.ReactNode;
   className?: string;
+  focusTransitionKey?: string | number | boolean;
 }
 
 const MAX_WIDTH_CLASS: Record<NonNullable<ModalShellProps['maxWidth']>, string> = {
@@ -45,6 +49,7 @@ export function ModalShell({
   children,
   footer,
   className = '',
+  focusTransitionKey,
 }: ModalShellProps) {
   const modalId = useId();
   const titleId = useId();
@@ -52,6 +57,7 @@ export function ModalShell({
   const wrapperRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
+  const prevFocusTransitionKeyRef = useRef(focusTransitionKey);
   const [portalContainer, setPortalContainer] = useState<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -95,6 +101,29 @@ export function ModalShell({
       }
     };
   }, [isOpen, modalId]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      prevFocusTransitionKeyRef.current = focusTransitionKey;
+      return;
+    }
+
+    if (prevFocusTransitionKeyRef.current === focusTransitionKey) {
+      return;
+    }
+    prevFocusTransitionKeyRef.current = focusTransitionKey;
+
+    const focusTimer = window.requestAnimationFrame(() => {
+      if (!isTopModal(modalId)) return;
+      const panel = panelRef.current;
+      if (!panel) return;
+      focusModalTransitionTarget(panel);
+    });
+
+    return () => {
+      window.cancelAnimationFrame(focusTimer);
+    };
+  }, [isOpen, focusTransitionKey, modalId]);
 
   if (!isOpen || typeof document === 'undefined') return null;
 
@@ -148,7 +177,9 @@ export function ModalShell({
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto px-5 pt-4 pb-6">{children}</div>
+            <div data-modal-body="" className="flex-1 overflow-y-auto px-5 pt-4 pb-6">
+              {children}
+            </div>
 
             {footer ? (
               <div className="flex flex-wrap items-center justify-end gap-2 px-5 py-3.5 border-t border-subtle bg-main/40 shrink-0">
