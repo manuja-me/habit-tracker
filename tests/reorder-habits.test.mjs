@@ -205,8 +205,8 @@ test('Accessible reorder menu components preserve WCAG 2.2 ARIA, target sizing, 
   assert.match(actionMenuSrc, /role="menuitem"/);
   assert.match(actionMenuSrc, /event\.key === 'Escape'/);
 
-  // MinimalHabitItem exposes ActionMenu at all breakpoints with >=28x44px target size and keeps draggable row
-  assert.match(itemSrc, /draggable=\{isDraggable\}/);
+  // MinimalHabitItem exposes ActionMenu at all breakpoints with >=28x44px target size and unified pointer drag
+  assert.match(itemSrc, /onTriggerPointerDown=/);
   assert.match(itemSrc, /<ActionMenu/);
   assert.match(itemSrc, /min-w-\[28px\]/);
   assert.match(itemSrc, /min-h-\[44px\]/);

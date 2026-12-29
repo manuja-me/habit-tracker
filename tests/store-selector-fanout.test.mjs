@@ -357,7 +357,7 @@ test('useHabitStoreActions registers zero subscriptions and preserves stale-sess
   actionsComp.unmount();
 });
 
-test('four-scenario fan-out drops from 18/25 unnecessary notifications (baseline) to 0/7 (selectors + direct actions)', async () => {
+test('four-scenario fan-out drops from 22/30 unnecessary notifications (baseline) to 0/7 (selectors + direct actions)', async () => {
   const today = getTodayDateString();
 
   async function runFourMutations(
@@ -453,15 +453,15 @@ test('four-scenario fan-out drops from 18/25 unnecessary notifications (baseline
   });
   for (const c of baselineComponents) c.unmount();
 
-  // Baseline has 25 total notifications across 4 scenarios (5 + 5 + 10 + 5),
-  // of which 18 are unnecessary (4/5 + 4/5 + 6/10 + 4/5 = 18/25, 72.0%).
-  // PR #82 removed isLoadingHistory, so loadHistoricalLogs emits 1 notification instead of 2.
-  assert.equal(baseline.totalRenders, 25);
-  assert.equal(baseline.unnecessaryRenders, 18);
+  // Baseline has 30 total notifications across 4 scenarios (5 + 5 + 10 + 10),
+  // of which 22 are unnecessary (4/5 + 4/5 + 6/10 + 8/10 = 22/30, 73.3%).
+  // loadHistoricalLogs emits 2 notifications (isLoadingHistory=true on start, false + isHistoryLoaded=true on completion).
+  assert.equal(baseline.totalRenders, 30);
+  assert.equal(baseline.unnecessaryRenders, 22);
   const baselineHistoryClientRenders = baseline.results.loadHistoricalLogs.find(
     (e) => e.name === 'HabitTrackerClient'
   ).renders;
-  assert.equal(baselineHistoryClientRenders, 1);
+  assert.equal(baselineHistoryClientRenders, 2);
 
   // --- AFTER: migrated components with useHabitStoreSelector + direct actions ---
   clearLocalUserData();
@@ -618,6 +618,17 @@ test('migrated components use selector subscriptions, direct action imports, and
   assert.match(headerSrc, /shallowEqual/);
   assert.match(headerSrc, /syncWithCloud/);
 
-  assert.match(analyticsSrc, /import\s*\{\s*loadHistoricalLogs\s*\}\s*from\s*'\.\.\/lib\/store'/);
-  assert.match(heatmapSrc, /import\s*\{\s*loadHistoricalLogs\s*\}\s*from\s*'\.\.\/lib\/store'/);
+  assert.match(analyticsSrc, /useHabitStoreSelector\(/);
+  assert.match(analyticsSrc, /shallowEqual/);
+  assert.match(
+    analyticsSrc,
+    /import\s*\{[^}]*\bloadHistoricalLogs\b[^}]*\}\s*from\s*'\.\.\/lib\/store'/
+  );
+
+  assert.match(heatmapSrc, /useHabitStoreSelector\(/);
+  assert.match(heatmapSrc, /shallowEqual/);
+  assert.match(
+    heatmapSrc,
+    /import\s*\{[^}]*\bloadHistoricalLogs\b[^}]*\}\s*from\s*'\.\.\/lib\/store'/
+  );
 });

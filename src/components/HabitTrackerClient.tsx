@@ -35,6 +35,7 @@ import {
   readSingleKeyShortcutsEnabled,
   writeSingleKeyShortcutsEnabled,
 } from '../lib/utils/shortcuts';
+import { getHabitSection, moveHabitByStepInSection } from '../lib/utils/habit-reorder';
 import {
   readMilestoneNotificationsEnabled,
   writeMilestoneNotificationsEnabled,
@@ -43,7 +44,7 @@ import { useGamificationFeedback } from '../lib/hooks/useGamificationFeedback';
 
 import { Header } from './Header';
 import { ViewTabs, ActiveTab } from './ViewTabs';
-import { DailyHabitsList } from './DailyHabitsList';
+import { DailyHabitsList, type ReorderAnnouncement } from './DailyHabitsList';
 import type { HabitFormData } from './HabitModal';
 import { LoadingScreen } from './LoadingScreen';
 import { AppFooter } from './AppFooter';
@@ -242,6 +243,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
 
   const [focusedIndex, setFocusedIndex] = useState<number>(0);
   const [focusRequestId, setFocusRequestId] = useState<number>(0);
+  const [reorderAnnouncement, setReorderAnnouncement] = useState<ReorderAnnouncement | null>(null);
   const [enableSingleKeyShortcuts, setEnableSingleKeyShortcuts] = useState<boolean>(() =>
     readSingleKeyShortcutsEnabled()
   );
@@ -578,6 +580,29 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     setFocusRequestId((prev) => prev + 1);
   }, []);
 
+  const handleReorderFocusedHabit = useCallback(
+    (habitId: string, delta: -1 | 1) => {
+      const habit = displayedDailyHabits.find((h) => h.id === habitId);
+      if (!habit) return;
+      const section = getHabitSection(habit);
+      const sectionHabits = section === 'dont' ? dontHabits : doHabits;
+      const result = moveHabitByStepInSection(habits, sectionHabits, habitId, delta);
+      if (!result.moved) return;
+
+      reorderHabits(result.habits);
+      const nextGlobalIndex =
+        section === 'dont' ? doHabits.length + result.toSectionIndex : result.toSectionIndex;
+      setFocusedIndex(nextGlobalIndex);
+      setFocusRequestId((prev) => prev + 1);
+      const sectionLabel = section === 'dont' ? 'Quit' : 'Build';
+      setReorderAnnouncement({
+        ts: Date.now(),
+        text: `Moved ${habit.title} to position ${result.toSectionIndex + 1} of ${result.sectionTotal} in ${sectionLabel}.`,
+      });
+    },
+    [displayedDailyHabits, doHabits, dontHabits, habits, reorderHabits]
+  );
+
   const handleDismissUndo = useCallback(() => {
     setUndoEntry(null);
   }, []);
@@ -660,6 +685,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     displayedDailyHabits,
     safeFocusedIndex,
     onNavigateHabit: handleNavigateHabit,
+    onReorderFocusedHabit: handleReorderFocusedHabit,
     logs,
     selectedDate,
     setSelectedDate,
@@ -721,6 +747,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
                 selectedDate={selectedDate}
                 safeFocusedIndex={safeFocusedIndex}
                 focusRequestId={focusRequestId}
+                reorderAnnouncement={reorderAnnouncement}
                 onFocusIndex={setFocusedIndex}
                 onToggleHabit={handleToggleHabitWithUndo}
                 onInspectHabit={handleInspectHabit}

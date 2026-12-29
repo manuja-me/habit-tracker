@@ -3,9 +3,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { format, getDay, subDays } from 'date-fns';
 import { Award, Check, ChevronRight, Flame, Lock } from 'lucide-react';
-import { loadHistoricalLogs } from '../lib/store';
+import { loadHistoricalLogs, shallowEqual, useHabitStoreSelector } from '../lib/store';
 import { Habit, HabitLog, HabitStats } from '../lib/types';
-import { getTodayDateString, isHabitDueOnDate, isWeeklyQuotaHabit } from '../lib/utils/date';
+import {
+  getTodayDateString,
+  hasHabitsOlderThanRecentWindow,
+  isHabitDueOnDate,
+  isWeeklyQuotaHabit,
+} from '../lib/utils/date';
 import {
   AchievementCategory,
   calculateGamificationProfile,
@@ -13,6 +18,7 @@ import {
 } from '../lib/utils/gamification';
 import { getHabitIcon } from '../lib/utils/icons';
 import { calculateHabitStats, isDaySkipped, isDaySuccessful } from '../lib/utils/streaks';
+import { HistoryLoadErrorBanner } from './HistoryLoadErrorBanner';
 import { Progress } from './ui/progress';
 
 interface AnalyticsViewProps {
@@ -61,19 +67,37 @@ export function AnalyticsView({
   statsMap,
   onInspectHabit,
 }: AnalyticsViewProps) {
+  const { isLoadingHistory, isHistoryLoaded, historyError, hasCloudUser } = useHabitStoreSelector(
+    (state) => ({
+      isLoadingHistory: state.isLoadingHistory,
+      isHistoryLoaded: state.isHistoryLoaded,
+      historyError: state.historyError,
+      hasCloudUser: Boolean(state.currentUser) && state.isCloudReady,
+    }),
+    shallowEqual
+  );
   const [milestoneFilter, setMilestoneFilter] = useState<'all' | AchievementCategory>('all');
 
+  const activeHabits = useMemo(() => habits.filter((h) => !h.archived), [habits]);
+  const hasOlderHabits = useMemo(
+    () => hasHabitsOlderThanRecentWindow(activeHabits),
+    [activeHabits]
+  );
+  const showHistoryLoading =
+    hasOlderHabits && !isHistoryLoaded && !historyError && (isLoadingHistory || hasCloudUser);
+  const isLimitedTo60Days = Boolean(historyError) && !isHistoryLoaded;
+
   useEffect(() => {
-    void loadHistoricalLogs();
-  }, []);
+    if (hasOlderHabits) {
+      void loadHistoricalLogs();
+    }
+  }, [hasOlderHabits]);
 
   const todayStr = getTodayDateString();
   const profile = useMemo(
     () => propProfile || calculateGamificationProfile(habits, logs, todayStr, statsMap),
     [propProfile, habits, logs, todayStr, statsMap]
   );
-
-  const activeHabits = useMemo(() => habits.filter((h) => !h.archived), [habits]);
 
   const statsList = useMemo(
     () =>
@@ -207,6 +231,14 @@ export function AnalyticsView({
           </span>
         </div>
 
+        {historyError && (
+          <HistoryLoadErrorBanner
+            message={historyError}
+            isRetrying={isLoadingHistory}
+            onRetry={() => void loadHistoricalLogs()}
+          />
+        )}
+
         <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-subtle">
           <div className="py-3 sm:py-1 sm:pr-6">
             <div className="text-xs text-muted">30-day rate</div>
@@ -218,71 +250,135 @@ export function AnalyticsView({
 
           <div className="py-3 sm:py-1 sm:px-6">
             <div className="text-xs text-muted">Longest streak</div>
-            <div className="mt-1.5 flex items-baseline gap-1.5">
-              <span className="font-serif text-4xl font-medium tracking-[-0.02em] text-main tabular-nums">
-                {bestStreak}
-              </span>
-              <span className="text-sm text-sub">{bestStreak === 1 ? 'day' : 'days'}</span>
-            </div>
+            {showHistoryLoading ? (
+              <div
+                role="status"
+                aria-label="Loading longest streak"
+                className="mt-1.5 flex items-center h-10"
+              >
+                <div className="h-8 w-24 rounded-[6px] bg-subtle animate-pulse" />
+              </div>
+            ) : (
+              <>
+                <div className="mt-1.5 flex items-baseline gap-1.5">
+                  <span className="font-serif text-4xl font-medium tracking-[-0.02em] text-main tabular-nums">
+                    {bestStreak}
+                  </span>
+                  <span className="text-sm text-sub">{bestStreak === 1 ? 'day' : 'days'}</span>
+                </div>
+                {isLimitedTo60Days && (
+                  <div className="mt-1 text-xs text-muted">Last 60 days only</div>
+                )}
+              </>
+            )}
           </div>
 
           <div className="py-3 sm:py-1 sm:pl-6">
             <div className="text-xs text-muted">Total check-ins</div>
-            <div className="mt-1.5 flex items-baseline gap-1.5">
-              <span className="font-serif text-4xl font-medium tracking-[-0.02em] text-main tabular-nums">
-                {totalCheckIns.toLocaleString()}
-              </span>
-              <span className="text-sm text-sub">{hasDontHabits ? 'total' : 'logged'}</span>
-            </div>
-            {hasDontHabits && (
-              <div className="mt-1 text-xs font-mono tabular-nums text-muted">
-                {buildCheckIns.toLocaleString()} build · {cleanCheckIns.toLocaleString()} clean
+            {showHistoryLoading ? (
+              <div role="status" aria-label="Loading total check-ins" className="mt-1.5">
+                <div className="flex items-center h-10">
+                  <div className="h-8 w-28 rounded-[6px] bg-subtle animate-pulse" />
+                </div>
+                {hasDontHabits && (
+                  <div className="mt-1 h-4 w-32 rounded-[4px] bg-subtle/70 animate-pulse" />
+                )}
               </div>
+            ) : (
+              <>
+                <div className="mt-1.5 flex items-baseline gap-1.5">
+                  <span className="font-serif text-4xl font-medium tracking-[-0.02em] text-main tabular-nums">
+                    {totalCheckIns.toLocaleString()}
+                  </span>
+                  <span className="text-sm text-sub">{hasDontHabits ? 'total' : 'logged'}</span>
+                </div>
+                {hasDontHabits && (
+                  <div className="mt-1 text-xs font-mono tabular-nums text-muted">
+                    {buildCheckIns.toLocaleString()} build · {cleanCheckIns.toLocaleString()} clean
+                  </div>
+                )}
+                {isLimitedTo60Days && (
+                  <div className="mt-1 text-xs text-muted">Last 60 days only</div>
+                )}
+              </>
             )}
           </div>
         </div>
 
         <div className="pt-5 border-t border-subtle space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1">
-            <h3 className="text-sm font-medium text-main">Completion rate by weekday (90 days)</h3>
+            <h3 className="text-sm font-medium text-main">
+              Completion rate by weekday ({isLimitedTo60Days ? 'last 60 days' : '90 days'})
+            </h3>
             <span className="text-xs text-muted">Terracotta marks today</span>
           </div>
 
-          <div
-            className="grid grid-cols-7 gap-2 sm:gap-4 pt-2"
-            role="list"
-            aria-label="90-day completion rate by day of week"
-          >
-            {dayOfWeekPerformance.map((item) => (
-              <div
-                key={item.day}
-                role="listitem"
-                aria-label={`${item.day}${item.isToday ? ' (today)' : ''}: ${item.rate}% (${item.doneCount} of ${item.dueCount})`}
-                className="flex flex-col items-center gap-2"
-              >
-                <span className="text-xs font-mono tabular-nums text-sub">{item.rate}%</span>
-                <div className="relative w-full max-w-[36px] h-28 rounded-[6px] bg-subtle overflow-hidden flex items-end">
-                  <div
-                    className="w-full rounded-[6px] transition-transform duration-200 ease-out origin-bottom"
-                    style={{
-                      height: `${item.rate > 0 ? Math.max(4, item.rate) : 0}%`,
-                      backgroundColor: item.isToday ? 'var(--accent)' : 'var(--positive)',
-                    }}
-                  />
-                </div>
-                <div className="text-center leading-tight">
+          {showHistoryLoading ? (
+            <div
+              className="grid grid-cols-7 gap-2 sm:gap-4 pt-2"
+              role="status"
+              aria-label="Loading 90-day completion rate by day of week"
+            >
+              {dayOfWeekPerformance.map((item) => (
+                <div key={item.day} className="flex flex-col items-center gap-2">
                   <span
-                    className={`block text-xs font-medium ${
-                      item.isToday ? 'text-accent' : 'text-main'
-                    }`}
-                  >
-                    {item.day}
-                  </span>
-                  {item.isToday && <span className="block text-[10px] text-accent">Today</span>}
+                    aria-hidden="true"
+                    className="block h-4 w-8 rounded-[4px] bg-subtle animate-pulse"
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="w-full max-w-[36px] h-28 rounded-[6px] bg-subtle animate-pulse"
+                  />
+                  <div className="text-center leading-tight">
+                    <span
+                      className={`block text-xs font-medium ${
+                        item.isToday ? 'text-accent' : 'text-main'
+                      }`}
+                    >
+                      {item.day}
+                    </span>
+                    {item.isToday && <span className="block text-[10px] text-accent">Today</span>}
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          ) : (
+            <div
+              className="grid grid-cols-7 gap-2 sm:gap-4 pt-2"
+              role="list"
+              aria-label="90-day completion rate by day of week"
+            >
+              {dayOfWeekPerformance.map((item) => (
+                <div
+                  key={item.day}
+                  role="listitem"
+                  aria-label={`${item.day}${item.isToday ? ' (today)' : ''}: ${item.rate}% (${item.doneCount} of ${item.dueCount})`}
+                  className="flex flex-col items-center gap-2"
+                >
+                  <span className="text-xs font-mono tabular-nums text-sub">{item.rate}%</span>
+                  <div className="relative w-full max-w-[36px] h-28 rounded-[6px] bg-subtle overflow-hidden flex items-end">
+                    <div
+                      className="w-full rounded-[6px] transition-transform duration-200 ease-out origin-bottom"
+                      style={{
+                        height: `${item.rate > 0 ? Math.max(4, item.rate) : 0}%`,
+                        backgroundColor: item.isToday ? 'var(--accent)' : 'var(--positive)',
+                      }}
+                    />
+                  </div>
+                  <div className="text-center leading-tight">
+                    <span
+                      className={`block text-xs font-medium ${
+                        item.isToday ? 'text-accent' : 'text-main'
+                      }`}
+                    >
+                      {item.day}
+                    </span>
+                    {item.isToday && <span className="block text-[10px] text-accent">Today</span>}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </section>
 
