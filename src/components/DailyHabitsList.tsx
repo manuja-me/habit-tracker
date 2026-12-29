@@ -9,9 +9,12 @@ import { getHabitCategoryLabel, HABIT_CATEGORIES, isHabitCategory } from '../lib
 import {
   getHabitSection,
   moveHabitToTargetInSection,
+  reorderHabitInSection,
   type HabitSection,
+  type ReorderDirection,
 } from '../lib/utils/habit-reorder';
 import { MinimalHabitItem } from './MinimalHabitItem';
+import type { FocusTarget } from './ui/focusManagement';
 
 export interface ReorderAnnouncement {
   ts: number;
@@ -23,8 +26,13 @@ interface DragSession {
   section: HabitSection;
   pointerId: number;
   captureTarget: HTMLButtonElement;
+  startX: number;
+  startY: number;
+  hasDragged: boolean;
   overHabitId: string | null;
 }
+
+const DRAG_ACTIVATION_THRESHOLD_PX = 4;
 
 interface DragState {
   draggedHabitId: string;
@@ -96,12 +104,33 @@ export function DailyHabitsList({
   onReorderHabits,
   onOpenAddModal,
 }: DailyHabitsListProps) {
-  const listContainerRef = useRef<HTMLDivElement | null>(null);
   const dragSessionRef = useRef<DragSession | null>(null);
+  const suppressNextMenuOpenRef = useRef(false);
   const [dragState, setDragState] = useState<DragState | null>(null);
-  const [pointerAnnouncement, setPointerAnnouncement] = useState<ReorderAnnouncement | null>(null);
+  const [localAnnouncement, setLocalAnnouncement] = useState<ReorderAnnouncement | null>(null);
   const toggleButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const listContainerRef = useRef<HTMLDivElement>(null);
+  const emptyStateActionRef = useRef<HTMLButtonElement>(null);
+  const displayedHabitsRef = useRef<Habit[]>(displayedDailyHabits);
   const lastHandledFocusRequestIdRef = useRef<number>(0);
+
+  useEffect(() => {
+    displayedHabitsRef.current = displayedDailyHabits;
+  }, [displayedDailyHabits]);
+
+  const getDeleteFocusFallback = useCallback((habitId: string): FocusTarget[] => {
+    const list = displayedHabitsRef.current;
+    const index = list.findIndex((item) => item.id === habitId);
+    const nextHabitId = index >= 0 ? list[index + 1]?.id : undefined;
+    const prevHabitId = index > 0 ? list[index - 1]?.id : undefined;
+
+    return [
+      () => (nextHabitId ? (toggleButtonRefs.current.get(nextHabitId) ?? null) : null),
+      () => (prevHabitId ? (toggleButtonRefs.current.get(prevHabitId) ?? null) : null),
+      emptyStateActionRef,
+      listContainerRef,
+    ];
+  }, []);
 
   const registerToggleButton = useCallback((habitId: string, el: HTMLButtonElement | null) => {
     if (el) {
@@ -172,9 +201,11 @@ export function DailyHabitsList({
     dragSessionRef.current = null;
     setDragState(null);
     if (announce) {
-      setPointerAnnouncement({ ts: Date.now(), text: 'Reordering cancelled.' });
+      setLocalAnnouncement({ ts: Date.now(), text: 'Reordering cancelled.' });
     }
   }, []);
+
+  const handleBeforeOpenReorderMenu = useCallback(() => !suppressNextMenuOpenRef.current, []);
 
   useEffect(() => {
     if (!dragState) return;
@@ -198,7 +229,6 @@ export function DailyHabitsList({
       const sectionHabits = section === 'dont' ? dontHabits : doHabits;
       if (sectionHabits.length <= 1) return;
 
-      e.preventDefault();
       try {
         e.currentTarget.setPointerCapture(e.pointerId);
       } catch {
@@ -210,22 +240,31 @@ export function DailyHabitsList({
         section,
         pointerId: e.pointerId,
         captureTarget: e.currentTarget,
+        startX: e.clientX,
+        startY: e.clientY,
+        hasDragged: false,
         overHabitId: null,
       };
-      setDragState({
-        draggedHabitId: habitId,
-        overHabitId: null,
-        dropPosition: null,
-      });
-      handleFocusRow(habitId);
     },
-    [doHabits, dontHabits, habitsById, handleFocusRow]
+    [doHabits, dontHabits, habitsById]
   );
 
   const handleReorderPointerMove = useCallback(
     (e: React.PointerEvent<HTMLButtonElement>) => {
       const session = dragSessionRef.current;
       if (!session || session.pointerId !== e.pointerId) return;
+
+      if (!session.hasDragged) {
+        const distance = Math.hypot(e.clientX - session.startX, e.clientY - session.startY);
+        if (distance < DRAG_ACTIVATION_THRESHOLD_PX) return;
+        session.hasDragged = true;
+        setDragState({
+          draggedHabitId: session.habitId,
+          overHabitId: null,
+          dropPosition: null,
+        });
+        handleFocusRow(session.habitId);
+      }
 
       const sectionList = listContainerRef.current?.querySelector<HTMLElement>(
         `[data-habit-section-list="${session.section}"]`
@@ -294,7 +333,7 @@ export function DailyHabitsList({
         );
       }
     },
-    [doHabits, dontHabits]
+    [doHabits, dontHabits, handleFocusRow]
   );
 
   const handleReorderPointerUp = useCallback(
@@ -310,11 +349,18 @@ export function DailyHabitsList({
         // Ignore release errors on detached or synthetic pointer targets
       }
 
-      const { habitId: draggedId, overHabitId: targetId, section } = session;
+      const { habitId: draggedId, overHabitId: targetId, section, hasDragged } = session;
       dragSessionRef.current = null;
       setDragState(null);
 
-      if (!targetId || targetId === draggedId) return;
+      if (hasDragged) {
+        suppressNextMenuOpenRef.current = true;
+        window.setTimeout(() => {
+          suppressNextMenuOpenRef.current = false;
+        }, 0);
+      }
+
+      if (!hasDragged || !targetId || targetId === draggedId) return;
 
       const sectionHabits = section === 'dont' ? dontHabits : doHabits;
       const result = moveHabitToTargetInSection(habits, sectionHabits, draggedId, targetId);
@@ -328,7 +374,7 @@ export function DailyHabitsList({
       const movedHabit = habitsById.get(draggedId);
       if (movedHabit) {
         const sectionLabel = section === 'dont' ? 'Quit' : 'Build';
-        setPointerAnnouncement({
+        setLocalAnnouncement({
           ts: Date.now(),
           text: `Moved ${movedHabit.title} to position ${result.toSectionIndex + 1} of ${result.sectionTotal} in ${sectionLabel}.`,
         });
@@ -341,15 +387,37 @@ export function DailyHabitsList({
     (e: React.PointerEvent<HTMLButtonElement>) => {
       const session = dragSessionRef.current;
       if (!session || session.pointerId !== e.pointerId) return;
-      cancelActiveDrag(true);
+      cancelActiveDrag(session.hasDragged);
     },
     [cancelActiveDrag]
   );
 
   const activeAnnouncement =
-    (pointerAnnouncement?.ts ?? 0) >= (reorderAnnouncement?.ts ?? 0)
-      ? (pointerAnnouncement?.text ?? '')
+    (localAnnouncement?.ts ?? 0) >= (reorderAnnouncement?.ts ?? 0)
+      ? (localAnnouncement?.text ?? '')
       : (reorderAnnouncement?.text ?? '');
+
+  const handleMoveHabit = useCallback(
+    (habitId: string, direction: ReorderDirection) => {
+      const isQuitSection = dontHabits.some((h) => h.id === habitId);
+      const sectionHabits = isQuitSection ? dontHabits : doHabits;
+      const sectionLabel = isQuitSection ? 'Quit' : 'Build';
+      const currentIndex = sectionHabits.findIndex((h) => h.id === habitId);
+      if (currentIndex === -1) return;
+
+      const updated = reorderHabitInSection(habits, sectionHabits, habitId, direction);
+      if (!updated) return;
+
+      const nextPosition = direction === 'up' ? currentIndex : currentIndex + 2;
+      const movedHabit = sectionHabits[currentIndex];
+      onReorderHabits(updated);
+      setLocalAnnouncement({
+        ts: Date.now(),
+        text: `Moved ${movedHabit.title} to position ${nextPosition} of ${sectionHabits.length} in ${sectionLabel}.`,
+      });
+    },
+    [habits, doHabits, dontHabits, onReorderHabits]
+  );
 
   const isFirstRun = habits.length === 0;
   const isCategoryFilter = isHabitCategory(filterCategory);
@@ -415,7 +483,7 @@ export function DailyHabitsList({
         data-habit-section-list={section}
         className="divide-y divide-[var(--border-subtle)] border-t border-b border-main bg-card"
       >
-        {sectionHabits.map((habit) => {
+        {sectionHabits.map((habit, sectionIndex) => {
           const globalIdx = habitIndexMap.get(habit.id);
           const replacementHabit =
             habit.nature === 'dont' && habit.replacement_habit_id
@@ -441,12 +509,18 @@ export function DailyHabitsList({
               isDraggable={true}
               isDragging={isDragging}
               dropPosition={dropPosition}
+              canMoveUp={sectionIndex > 0}
+              canMoveDown={sectionIndex < sectionHabits.length - 1}
+              sectionIndex={sectionIndex}
               onRegisterToggleButton={registerToggleButton}
               onFocusRow={handleFocusRow}
+              onMoveHabit={handleMoveHabit}
+              onBeforeOpenReorderMenu={handleBeforeOpenReorderMenu}
               onToggle={onToggleHabit}
               onEdit={onEditHabit}
               onArchive={onArchiveHabit}
               onDelete={onDeleteHabit}
+              getDeleteFocusFallback={getDeleteFocusFallback}
               onReorderPointerDown={handleReorderPointerDown}
               onReorderPointerMove={handleReorderPointerMove}
               onReorderPointerUp={handleReorderPointerUp}
@@ -459,7 +533,14 @@ export function DailyHabitsList({
   );
 
   return (
-    <div className="xl:col-span-7 space-y-5">
+    <div
+      ref={listContainerRef}
+      tabIndex={-1}
+      className="xl:col-span-7 space-y-5 focus:outline-none"
+    >
+      <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+        {activeAnnouncement}
+      </div>
       {/* Filter Controls & Count */}
       <div className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-subtle pb-1">
@@ -509,7 +590,7 @@ export function DailyHabitsList({
                 className={`min-h-[44px] sm:min-h-[32px] rounded-[8px] border px-3 text-xs font-medium transition-colors ${
                   active
                     ? 'border-accent bg-accent text-[var(--accent-fg)]'
-                    : 'border-main bg-card text-sub hover:border-strong hover:text-main'
+                    : 'border-control bg-card text-sub hover:border-strong hover:text-main'
                 }`}
               >
                 {category.label}
@@ -528,6 +609,7 @@ export function DailyHabitsList({
           </p>
           <div className="mt-5">
             <button
+              ref={emptyStateActionRef}
               type="button"
               onClick={emptyState.onAction}
               className={
@@ -540,11 +622,7 @@ export function DailyHabitsList({
           </div>
         </div>
       ) : (
-        <div ref={listContainerRef} data-habit-list-container="true" className="space-y-7">
-          <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
-            {activeAnnouncement}
-          </div>
-
+        <div data-habit-list-container="true" className="space-y-7">
           {doHabits.length > 0 &&
             renderLedgerSection(doHabits, 'Build', 'habits-section-build', 'do')}
 

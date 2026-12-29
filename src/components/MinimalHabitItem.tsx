@@ -1,9 +1,11 @@
 'use client';
 
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import {
   Archive,
+  ArrowDown,
+  ArrowUp,
   Check,
   Flame,
   Edit3,
@@ -33,7 +35,11 @@ import {
   isHabitSlipped,
 } from '../lib/utils/habit-input';
 import { calculateWeaningStatus, type WeaningStatus } from '../lib/utils/tapering';
+import type { ReorderDirection } from '../lib/utils/habit-reorder';
+import { ActionMenu, type ActionMenuItem } from './ui/ActionMenu';
 import { Progress } from './ui/progress';
+import { InlineConfirm } from './ui/InlineConfirm';
+import type { FocusTarget } from './ui/focusManagement';
 
 const UrgeSurferModal = dynamic(
   () => import('./UrgeSurferModal').then((mod) => mod.UrgeSurferModal),
@@ -62,8 +68,13 @@ export interface MinimalHabitItemProps {
   isDraggable?: boolean;
   isDragging?: boolean;
   dropPosition?: 'before' | 'after' | null;
+  canMoveUp?: boolean;
+  canMoveDown?: boolean;
+  sectionIndex?: number;
   onRegisterToggleButton?: (habitId: string, el: HTMLButtonElement | null) => void;
   onFocusRow?: (habitId: string) => void;
+  onMoveHabit?: (habitId: string, direction: ReorderDirection) => void;
+  onBeforeOpenReorderMenu?: () => boolean;
   onToggle: (
     habitId: string,
     dateStr: string,
@@ -74,6 +85,7 @@ export interface MinimalHabitItemProps {
   onEdit: (habit: Habit) => void;
   onArchive?: (habitId: string) => void;
   onDelete: (habitId: string) => void;
+  getDeleteFocusFallback?: (habitId: string) => FocusTarget[];
   onReorderPointerDown?: (habitId: string, e: React.PointerEvent<HTMLButtonElement>) => void;
   onReorderPointerMove?: (e: React.PointerEvent<HTMLButtonElement>) => void;
   onReorderPointerUp?: (e: React.PointerEvent<HTMLButtonElement>) => void;
@@ -94,12 +106,18 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
   isDraggable = true,
   isDragging = false,
   dropPosition = null,
+  canMoveUp = false,
+  canMoveDown = false,
+  sectionIndex,
   onRegisterToggleButton,
   onFocusRow,
+  onMoveHabit,
+  onBeforeOpenReorderMenu,
   onToggle,
   onEdit,
   onArchive,
   onDelete,
+  getDeleteFocusFallback,
   onReorderPointerDown,
   onReorderPointerMove,
   onReorderPointerUp,
@@ -108,6 +126,8 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
   const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
   const [isUrgeSurferOpen, setIsUrgeSurferOpen] = useState(false);
   const [numericDraft, setNumericDraft] = useState<string | null>(null);
+  const rowRef = useRef<HTMLDivElement>(null);
+  const deleteTriggerRef = useRef<HTMLButtonElement>(null);
 
   const setToggleButtonRef = useCallback(
     (el: HTMLButtonElement | null) => {
@@ -125,6 +145,28 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
       onReorderPointerDown?.(habit.id, e);
     },
     [habit.id, onReorderPointerDown]
+  );
+
+  const reorderMenuItems = useMemo<ActionMenuItem[]>(
+    () => [
+      {
+        id: 'move-up',
+        label: 'Move up',
+        icon: <ArrowUp className="w-4 h-4 shrink-0 text-sub" aria-hidden="true" />,
+        disabled: !canMoveUp,
+        keepOpen: true,
+        onSelect: () => onMoveHabit?.(habit.id, 'up'),
+      },
+      {
+        id: 'move-down',
+        label: 'Move down',
+        icon: <ArrowDown className="w-4 h-4 shrink-0 text-sub" aria-hidden="true" />,
+        disabled: !canMoveDown,
+        keepOpen: true,
+        onSelect: () => onMoveHabit?.(habit.id, 'down'),
+      },
+    ],
+    [canMoveUp, canMoveDown, habit.id, onMoveHabit]
   );
 
   const isDont = habit.nature === 'dont';
@@ -231,6 +273,7 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
 
   return (
     <div
+      ref={rowRef}
       role="listitem"
       data-habit-id={habit.id}
       data-habit-section={isDont ? 'dont' : 'do'}
@@ -266,95 +309,96 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
         {/* Left: Drag Handle, 44x44 Toggle, Title & Metadata */}
         <div className="flex items-start sm:items-center gap-1 sm:gap-2 min-w-0 flex-1">
           {isDraggable && (
-            <button
-              type="button"
-              onPointerDown={onReorderPointerDown ? handleReorderPointerDown : undefined}
-              onPointerMove={onReorderPointerMove}
-              onPointerUp={onReorderPointerUp}
-              onPointerCancel={onReorderPointerCancel}
-              aria-label={`Reorder ${habit.title}`}
-              title="Drag to reorder (or press Alt+↑ / Alt+↓)"
-              className="flex items-center justify-center w-7 sm:w-6 h-11 min-h-[44px] rounded-[6px] text-muted/70 hover:text-sub hover:bg-subtle/60 cursor-grab active:cursor-grabbing shrink-0 touch-none select-none transition-colors"
-            >
-              <GripVertical className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
+            <ActionMenu
+              items={reorderMenuItems}
+              triggerLabel={`Reorder ${habit.title}`}
+              triggerTitle="Drag or press to reorder (or press Alt+↑ / Alt+↓)"
+              menuLabel={`Reorder ${habit.title}`}
+              disabled={!onMoveHabit || (!canMoveUp && !canMoveDown)}
+              anchorKey={sectionIndex}
+              onBeforeOpen={onBeforeOpenReorderMenu}
+              onTriggerPointerDown={onReorderPointerDown ? handleReorderPointerDown : undefined}
+              onTriggerPointerMove={onReorderPointerMove}
+              onTriggerPointerUp={onReorderPointerUp}
+              onTriggerPointerCancel={onReorderPointerCancel}
+              triggerClassName="flex items-center justify-center w-7 h-11 min-w-[28px] min-h-[44px] rounded-[6px] text-muted hover:text-main hover:bg-subtle/60 cursor-grab active:cursor-grabbing shrink-0 transition-colors touch-none select-none disabled:opacity-35 disabled:cursor-default"
+              triggerContent={<GripVertical className="w-4 h-4" aria-hidden="true" />}
+            />
           )}
 
-          {/* 44x44px Completion / Status Control */}
-          <button
-            ref={setToggleButtonRef}
-            type="button"
-            onClick={handleToggleClick}
-            aria-pressed={isCompleted}
-            aria-label={
-              isSkipped
-                ? isDont
-                  ? `${habit.title}: skipped. Mark as clean`
-                  : `${habit.title}: skipped. Mark complete`
-                : isDont
-                  ? isSlippedUp
-                    ? `${habit.title}: slipped today. Mark as clean`
-                    : `${habit.title}: clean today. Mark as slipped`
-                  : isCompleted
-                    ? `Mark ${habit.title} incomplete`
-                    : `Mark ${habit.title} complete`
-            }
-            className="shrink-0 w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-[8px] hover:bg-subtle/60 transition-colors touch-manipulation"
-          >
-            <span
-              className={`w-6 h-6 rounded-[6px] flex items-center justify-center border transition-colors ${
-                isSkipped
-                  ? 'bg-subtle border-dashed border-strong text-sub'
-                  : isDont
-                    ? isSlippedUp
-                      ? 'bg-destructive border-[var(--destructive)] text-[var(--destructive-fg)]'
-                      : 'bg-positive border-[var(--positive)] text-[var(--positive-fg)]'
-                    : isCompleted
-                      ? 'bg-positive border-[var(--positive)] text-[var(--positive-fg)]'
-                      : 'bg-input border-strong hover:border-accent'
-              }`}
-            >
-              {isSkipped ? (
-                <SkipForward className="w-3.5 h-3.5" aria-hidden="true" />
-              ) : isDont ? (
-                isSlippedUp ? (
-                  <ShieldAlert className="w-3.5 h-3.5" aria-hidden="true" />
-                ) : (
-                  <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                )
-              ) : isCompleted ? (
-                <Check className="w-4 h-4 stroke-[2.5]" aria-hidden="true" />
-              ) : null}
-            </span>
-          </button>
-
-          {/* Subtle Category Icon */}
-          <div
-            className="hidden sm:flex shrink-0 w-7 h-7 rounded-[6px] items-center justify-center bg-subtle/70 text-sub"
-            aria-hidden="true"
-          >
-            <HabitIconDisplay iconName={habit.icon} className="w-3.5 h-3.5" />
-          </div>
-
-          {/* Title & Metadata */}
-          <div className="min-w-0 flex-1 pt-2 sm:pt-0">
+          {/* Composite Completion / Status + Title Toggle Control */}
+          <div className="min-w-0 flex-1">
             <div className="flex items-center gap-x-2 gap-y-1 flex-wrap">
               <button
+                ref={setToggleButtonRef}
                 type="button"
                 onClick={handleToggleClick}
-                className={`text-left text-[15px] font-sans font-medium leading-snug wrap-break-word transition-colors ${
+                aria-pressed={!isDont && !isSkipped ? isCompleted : undefined}
+                aria-label={
                   isSkipped
-                    ? 'text-sub'
+                    ? isDont
+                      ? `${habit.title}: skipped. Mark as clean`
+                      : `${habit.title}: skipped. Mark complete`
                     : isDont
                       ? isSlippedUp
-                        ? 'text-destructive line-through decoration-[var(--destructive)]/60'
-                        : 'text-main'
+                        ? `${habit.title}: slipped today. Mark as clean`
+                        : `${habit.title}: clean today. Mark as slipped`
                       : isCompleted
-                        ? 'text-sub line-through decoration-[var(--border-strong)]'
-                        : 'text-main'
-                }`}
+                        ? `${habit.title}: completed`
+                        : `${habit.title}: not completed`
+                }
+                className="inline-flex items-center gap-2 sm:gap-2.5 min-h-[44px] min-w-[44px] max-w-full rounded-[8px] px-1.5 py-1.5 -ml-1.5 text-left hover:bg-subtle/60 transition-colors touch-manipulation"
               >
-                {habit.title}
+                <span
+                  aria-hidden="true"
+                  className={`shrink-0 w-6 h-6 rounded-[6px] flex items-center justify-center border transition-colors ${
+                    isSkipped
+                      ? 'bg-subtle border-dashed border-strong text-sub'
+                      : isDont
+                        ? isSlippedUp
+                          ? 'bg-destructive border-[var(--destructive)] text-[var(--destructive-fg)]'
+                          : 'bg-positive border-[var(--positive)] text-[var(--positive-fg)]'
+                        : isCompleted
+                          ? 'bg-positive border-[var(--positive)] text-[var(--positive-fg)]'
+                          : 'bg-input border-strong hover:border-accent'
+                  }`}
+                >
+                  {isSkipped ? (
+                    <SkipForward className="w-3.5 h-3.5" aria-hidden="true" />
+                  ) : isDont ? (
+                    isSlippedUp ? (
+                      <ShieldAlert className="w-3.5 h-3.5" aria-hidden="true" />
+                    ) : (
+                      <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                    )
+                  ) : isCompleted ? (
+                    <Check className="w-4 h-4 stroke-[2.5]" aria-hidden="true" />
+                  ) : null}
+                </span>
+
+                {/* Subtle Category Icon */}
+                <span
+                  className="hidden sm:inline-flex shrink-0 w-7 h-7 rounded-[6px] items-center justify-center bg-subtle/70 text-sub"
+                  aria-hidden="true"
+                >
+                  <HabitIconDisplay iconName={habit.icon} className="w-3.5 h-3.5" />
+                </span>
+
+                <span
+                  className={`min-w-0 text-left text-[15px] font-sans font-medium leading-snug wrap-break-word transition-colors ${
+                    isSkipped
+                      ? 'text-sub'
+                      : isDont
+                        ? isSlippedUp
+                          ? 'text-destructive line-through decoration-[var(--destructive)]/60'
+                          : 'text-main'
+                        : isCompleted
+                          ? 'text-sub line-through decoration-[var(--border-strong)]'
+                          : 'text-main'
+                  }`}
+                >
+                  {habit.title}
+                </span>
               </button>
 
               {isSkipped && (
@@ -408,7 +452,7 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
             </div>
 
             {habit.description && (
-              <p className="mt-0.5 text-xs text-sub leading-relaxed line-clamp-2">
+              <p className="mt-0.5 pl-[32px] sm:pl-[68px] text-xs text-sub leading-relaxed line-clamp-2">
                 {habit.description}
               </p>
             )}
@@ -418,23 +462,36 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
         {/* Right: Always-reachable Edit, Archive & Delete Actions */}
         <div className="flex items-center gap-0.5 shrink-0">
           {isConfirmingDelete ? (
-            <div className="flex items-center gap-1.5 rounded-[8px] border border-[var(--destructive)]/40 bg-destructive-soft px-2 py-1">
-              <span className="text-xs font-medium text-destructive">Delete?</span>
-              <button
-                type="button"
-                onClick={() => onDelete(habit.id)}
-                className="min-h-[32px] px-2 rounded-[6px] text-xs font-medium bg-destructive text-[var(--destructive-fg)] hover:opacity-90 transition-opacity"
-              >
-                Delete
-              </button>
-              <button
-                type="button"
-                onClick={() => setIsConfirmingDelete(false)}
-                className="min-h-[32px] px-2 rounded-[6px] text-xs font-medium text-sub hover:text-main hover:bg-subtle transition-colors"
-              >
-                Cancel
-              </button>
-            </div>
+            <InlineConfirm
+              prompt="Delete?"
+              confirmLabel="Delete"
+              cancelLabel="Cancel"
+              confirmAriaLabel={`Confirm delete ${habit.title}`}
+              cancelAriaLabel={`Cancel deleting ${habit.title}`}
+              onConfirm={() => onDelete(habit.id)}
+              onCancel={() => setIsConfirmingDelete(false)}
+              returnFocusTo={deleteTriggerRef}
+              afterConfirmFocus={
+                getDeleteFocusFallback
+                  ? getDeleteFocusFallback(habit.id)
+                  : [
+                      () => {
+                        const row = rowRef.current;
+                        const nextRow = row?.nextElementSibling as HTMLElement | null;
+                        return nextRow?.querySelector<HTMLElement>('button') ?? null;
+                      },
+                      () => {
+                        const row = rowRef.current;
+                        const prevRow = row?.previousElementSibling as HTMLElement | null;
+                        return prevRow?.querySelector<HTMLElement>('button') ?? null;
+                      },
+                      () =>
+                        rowRef.current?.closest<HTMLElement>('[data-habit-list-container]') ??
+                        rowRef.current?.closest<HTMLElement>('[role="list"]') ??
+                        null,
+                    ]
+              }
+            />
           ) : (
             <>
               <button
@@ -457,7 +514,7 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
                 className={`h-10 min-w-[40px] min-h-[40px] px-2.5 flex items-center justify-center gap-1.5 rounded-[8px] border text-xs font-medium transition-colors touch-manipulation disabled:opacity-40 ${
                   isSkipped
                     ? 'bg-subtle border-dashed border-strong text-main hover:border-accent'
-                    : 'border-transparent text-muted hover:text-main hover:bg-subtle hover:border-main'
+                    : 'border-transparent text-muted hover:text-main hover:bg-subtle hover:border-control'
                 }`}
               >
                 <SkipForward className="w-3.5 h-3.5" aria-hidden="true" />
@@ -484,6 +541,7 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
                 </button>
               )}
               <button
+                ref={deleteTriggerRef}
                 type="button"
                 onClick={() => setIsConfirmingDelete(true)}
                 aria-label={`Delete ${habit.title}`}
@@ -516,7 +574,7 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
                 disabled={currentValue <= 0}
                 onClick={(e) => handleIncrement(e, -stepAmount)}
                 aria-label={`Decrease ${habit.title} by ${stepAmount}`}
-                className="h-10 w-10 sm:h-9 sm:w-9 flex items-center justify-center rounded-[8px] border border-main bg-input text-sub hover:border-strong hover:text-main hover:bg-subtle disabled:opacity-45 transition-colors touch-manipulation"
+                className="h-10 w-10 sm:h-9 sm:w-9 flex items-center justify-center rounded-[8px] border border-control bg-input text-sub hover:border-strong hover:text-main hover:bg-subtle disabled:opacity-45 transition-colors touch-manipulation"
               >
                 <Minus className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
@@ -642,7 +700,7 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
                         replacementHabit.target_value || 1
                       );
                     }}
-                    className="min-h-[40px] sm:min-h-[34px] px-2.5 rounded-[8px] border border-main bg-positive-soft text-positive text-xs font-medium hover:opacity-90 transition-opacity"
+                    className="min-h-[40px] sm:min-h-[34px] px-2.5 rounded-[8px] border border-control bg-positive-soft text-positive text-xs font-medium hover:border-strong hover:opacity-90 transition-colors"
                   >
                     Log replacement
                   </button>

@@ -192,7 +192,7 @@ test('MinimalHabitItem, DailyHabitsList, and ShortcutsModal wire pointer handle 
   assert.match(itemSource, /data-habit-id=\{habit\.id\}/);
   assert.match(itemSource, /touch-none/);
   assert.match(itemSource, /select-none/);
-  assert.match(itemSource, /aria-label=\{`Reorder \$\{habit\.title\}`\}/);
+  assert.match(itemSource, /triggerLabel=\{`Reorder \$\{habit\.title\}`\}/);
   assert.doesNotMatch(itemSource, /hidden sm:flex[^"]*GripVertical/);
 
   const listSource = fs.readFileSync(
