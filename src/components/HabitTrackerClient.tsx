@@ -3,7 +3,7 @@
 import { useState, useMemo, useEffect, useCallback, useRef, useSyncExternalStore } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
-import { Award, X } from 'lucide-react';
+import { Award, CheckCircle2, X } from 'lucide-react';
 import {
   useHabitStoreSelector,
   useHabitStoreActions,
@@ -34,6 +34,10 @@ import {
   readSingleKeyShortcutsEnabled,
   writeSingleKeyShortcutsEnabled,
 } from '../lib/utils/shortcuts';
+import {
+  readMilestoneNotificationsEnabled,
+  writeMilestoneNotificationsEnabled,
+} from '../lib/utils/milestone-feedback';
 import { useGamificationFeedback } from '../lib/hooks/useGamificationFeedback';
 
 import { Header } from './Header';
@@ -44,6 +48,14 @@ import { DailyHabitsList } from './DailyHabitsList';
 import type { HabitFormData } from './HabitModal';
 import { LoadingScreen } from './LoadingScreen';
 import { AppFooter } from './AppFooter';
+import { UndoToast } from './UndoToast';
+import {
+  formatArchiveUndoMessage,
+  formatHabitToggleUndoMessage,
+  getHabitLogUndoSnapshot,
+  isHabitLogMutationAllowed,
+  type UndoToastEntry,
+} from '../lib/utils/undo';
 import {
   checkInactivity,
   recordCurrentVisit,
@@ -202,6 +214,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     addHabit,
     updateHabit,
     archiveHabit,
+    restoreHabit,
     deleteHabit,
     reorderHabits,
   } = useHabitStoreActions();
@@ -218,7 +231,9 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
   const [isNotificationModalOpen, setIsNotificationModalOpen] = useState(false);
   const [absenceInfo, setAbsenceInfo] = useState<AbsenceDetectionResult | null>(null);
   const [isAbsenceModalOpen, setIsAbsenceModalOpen] = useState(false);
-  const [dismissedToastLevel, setDismissedToastLevel] = useState<number | null>(null);
+  const [isHydrated, setIsHydrated] = useState(false);
+  const [undoEntry, setUndoEntry] = useState<UndoToastEntry | null>(null);
+  const undoIdRef = useRef(0);
 
   const [focusedIndex, setFocusedIndex] = useState<number>(0);
   const [focusRequestId, setFocusRequestId] = useState<number>(0);
@@ -226,6 +241,9 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
   const plannerSidebarRef = useRef<HTMLElement>(null);
   const [enableSingleKeyShortcuts, setEnableSingleKeyShortcuts] = useState<boolean>(() =>
     readSingleKeyShortcutsEnabled()
+  );
+  const [enableMilestoneNotifications, setEnableMilestoneNotifications] = useState<boolean>(() =>
+    readMilestoneNotificationsEnabled()
   );
   const [modalInitialNature, setModalInitialNature] = useState<'do' | 'dont'>('do');
   const isDesktopViewport = useSyncExternalStore(
@@ -255,12 +273,13 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
   useEffect(() => {
     reconcileHydratedLocalData(initialData.user.id);
     const clientToday = getTodayDateString();
-    if (clientToday !== initialData.initialDate) {
-      const timer = window.setTimeout(() => {
+    const timer = window.setTimeout(() => {
+      if (clientToday !== initialData.initialDate) {
         setSelectedDate((prev) => (prev === initialData.initialDate ? clientToday : prev));
-      }, 0);
-      return () => window.clearTimeout(timer);
-    }
+      }
+      setIsHydrated(true);
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [initialData.user.id, initialData.initialDate]);
 
   // Sync activeTab into URL query parameter cleanly
@@ -492,12 +511,18 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     return () => clearInterval(id);
   }, [isUnlocked, habits, logs]);
 
-  // Handle level-up toast, confetti, and unlock chimes
-  const { levelUpToast } = useGamificationFeedback({
+  const todayDate = getTodayDateString();
+
+  // Handle quiet editorial milestone notifications (daily completion and level-up)
+  const { milestoneToast, dismissMilestoneToast } = useGamificationFeedback({
     isUnlocked,
+    isReady: isInitialSyncDone && isHydrated,
+    selectedDate,
+    todayDate,
     completedCount,
     totalCount,
     gamificationProfile,
+    enableMilestoneNotifications,
   });
 
   const displayedDailyHabits = useMemo(() => {
@@ -548,10 +573,78 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     writeSingleKeyShortcutsEnabled(enabled);
   }, []);
 
+  const handleToggleMilestoneNotifications = useCallback((enabled: boolean) => {
+    setEnableMilestoneNotifications(enabled);
+    writeMilestoneNotificationsEnabled(enabled);
+  }, []);
+
   const handleNavigateHabit = useCallback((nextIndex: number) => {
     setFocusedIndex(nextIndex);
     setFocusRequestId((prev) => prev + 1);
   }, []);
+
+  const handleDismissUndo = useCallback(() => {
+    setUndoEntry(null);
+  }, []);
+
+  const handleUndoAction = useCallback(() => {
+    if (!undoEntry) return false;
+    const { undo } = undoEntry;
+    setUndoEntry(null);
+    undo();
+    return true;
+  }, [undoEntry]);
+
+  const handleArchiveHabitWithUndo = useCallback(
+    (habitId: string) => {
+      const habit = habits.find((h) => h.id === habitId);
+      void archiveHabit(habitId);
+      if (!habit) return;
+      undoIdRef.current += 1;
+      setUndoEntry({
+        id: undoIdRef.current,
+        message: formatArchiveUndoMessage(habit.title),
+        undo: () => {
+          void restoreHabit(habitId);
+        },
+      });
+    },
+    [habits, archiveHabit, restoreHabit]
+  );
+
+  const handleToggleHabitWithUndo = useCallback(
+    (
+      habitId: string,
+      dateStr: string,
+      completed?: boolean,
+      value?: number,
+      status?: HabitLogStatus
+    ) => {
+      const habit = habits.find((h) => h.id === habitId);
+      const priorLog = logs[`${habitId}_${dateStr}`];
+      const allowed = habit ? isHabitLogMutationAllowed(habit, dateStr, status) : false;
+
+      void toggleHabit(habitId, dateStr, completed, value, status);
+
+      if (!habit || !allowed) return;
+      const snapshot = getHabitLogUndoSnapshot(habit, priorLog);
+      undoIdRef.current += 1;
+      setUndoEntry({
+        id: undoIdRef.current,
+        message: formatHabitToggleUndoMessage({
+          habit,
+          priorLog,
+          completed,
+          value,
+          status,
+        }),
+        undo: () => {
+          void toggleHabit(habitId, dateStr, snapshot.completed, snapshot.value, snapshot.status);
+        },
+      });
+    },
+    [habits, logs, toggleHabit]
+  );
 
   const hasOpenModal =
     isSettingsModalOpen ||
@@ -578,20 +671,19 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     logs,
     selectedDate,
     setSelectedDate,
-    toggleHabit,
+    toggleHabit: handleToggleHabitWithUndo,
     onOpenAddModal: () => handleOpenAddModal('do'),
     onOpenSettingsModal: () => setIsSettingsModalOpen(true),
     onOpenShortcutsModal: () => setIsShortcutsModalOpen(true),
     setActiveTab,
     isDesktopViewport,
     onFocusPlannerSidebar: handleFocusPlannerSidebar,
+    onUndo: undoEntry ? handleUndoAction : undefined,
   });
 
   if (!isUnlocked || !isVaultReady) {
     return <LoadingScreen message="Redirecting to sign in" statusText="Signing out" />;
   }
-
-  const showLevelUpToast = levelUpToast !== null && dismissedToastLevel !== levelUpToast.level;
 
   return (
     <div className="min-h-[100dvh] flex flex-col bg-main text-main font-sans">
@@ -647,9 +739,9 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
                 safeFocusedIndex={safeFocusedIndex}
                 focusRequestId={focusRequestId}
                 onFocusIndex={setFocusedIndex}
-                onToggleHabit={toggleHabit}
+                onToggleHabit={handleToggleHabitWithUndo}
                 onEditHabit={handleEditHabit}
-                onArchiveHabit={archiveHabit}
+                onArchiveHabit={handleArchiveHabitWithUndo}
                 onDeleteHabit={deleteHabit}
                 onReorderHabits={reorderHabits}
                 onOpenAddModal={handleOpenAddModal}
@@ -660,7 +752,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
                 ref={plannerSidebarRef}
                 tabIndex={-1}
                 aria-label="Daily planner"
-                className="hidden xl:block xl:col-span-5 sticky top-4 max-h-[calc(100dvh-2rem)] overflow-y-auto border-l border-subtle pl-6 pr-1 focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+                className="hidden xl:block xl:col-span-5 sticky top-4 max-h-[calc(100dvh-2rem)] overflow-y-auto border-l border-subtle pl-6 pr-1 focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent)"
               >
                 {isDesktopViewport && (
                   <DailyPlanner
@@ -700,7 +792,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
             logs={logs}
             selectedDate={selectedDate}
             onSelectDate={setSelectedDate}
-            onToggle={toggleHabit}
+            onToggle={handleToggleHabitWithUndo}
           />
         )}
 
@@ -731,6 +823,8 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
           onOpenShortcutsModal={() => setIsShortcutsModalOpen(true)}
           enableSingleKeyShortcuts={enableSingleKeyShortcuts}
           onToggleSingleKeyShortcuts={handleToggleSingleKeyShortcuts}
+          enableMilestoneNotifications={enableMilestoneNotifications}
+          onToggleMilestoneNotifications={handleToggleMilestoneNotifications}
           onOpenShareModal={() => setIsShareModalOpen(true)}
           onOpenNotificationModal={() => setIsNotificationModalOpen(true)}
           onOpenImportModal={() => setIsImportModalOpen(true)}
@@ -751,7 +845,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
           isOpen={isHabitModalOpen}
           onClose={() => setIsHabitModalOpen(false)}
           onSave={handleSaveHabit}
-          onArchive={archiveHabit}
+          onArchive={handleArchiveHabitWithUndo}
           editingHabit={editingHabit}
           initialNature={modalInitialNature}
           availableHabits={habits}
@@ -800,30 +894,40 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
         />
       )}
 
-      {/* Level Up Editorial Toast */}
-      {showLevelUpToast && levelUpToast && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="fixed bottom-24 md:bottom-6 right-4 sm:right-6 z-50 max-w-xs pl-4 pr-2 py-3 bg-card border border-main border-l-4 border-l-positive rounded-[12px] shadow-dialog dialog-panel-in flex items-center gap-3"
-        >
-          <div className="w-9 h-9 rounded-[8px] bg-positive-soft text-positive flex items-center justify-center shrink-0">
-            <Award className="w-5 h-5" aria-hidden="true" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="text-xs font-medium text-positive">Level reached</div>
-            <div className="text-sm font-medium text-main tabular-nums truncate">
-              Level {levelUpToast.level}, {levelUpToast.tierName}
+      {/* Stacked Editorial Toasts (Milestone + Undo) */}
+      {(milestoneToast || undoEntry) && (
+        <div className="fixed bottom-24 md:bottom-6 right-4 sm:right-6 z-50 flex flex-col items-end gap-3 pointer-events-none max-w-[calc(100vw-2rem)]">
+          {milestoneToast && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="pointer-events-auto max-w-xs pl-4 pr-2 py-3 bg-card border border-main border-l-4 border-l-positive rounded-[12px] shadow-dialog dialog-panel-in flex items-center gap-3"
+            >
+              <div className="w-9 h-9 rounded-[8px] bg-positive-soft text-positive flex items-center justify-center shrink-0">
+                {milestoneToast.kind === 'level-up' ? (
+                  <Award className="w-5 h-5" aria-hidden="true" />
+                ) : (
+                  <CheckCircle2 className="w-5 h-5" aria-hidden="true" />
+                )}
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="text-xs font-medium text-positive">{milestoneToast.eyebrow}</div>
+                <div className="text-sm font-medium text-main tabular-nums truncate">
+                  {milestoneToast.title}
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Dismiss notification"
+                onClick={dismissMilestoneToast}
+                className="flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-[8px] text-sub hover:text-main hover:bg-subtle transition-colors"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
             </div>
-          </div>
-          <button
-            type="button"
-            aria-label="Dismiss notification"
-            onClick={() => setDismissedToastLevel(levelUpToast.level)}
-            className="flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-[8px] text-sub hover:text-main hover:bg-subtle transition-colors"
-          >
-            <X className="w-4 h-4" aria-hidden="true" />
-          </button>
+          )}
+
+          <UndoToast entry={undoEntry} onUndo={handleUndoAction} onDismiss={handleDismissUndo} />
         </div>
       )}
     </div>

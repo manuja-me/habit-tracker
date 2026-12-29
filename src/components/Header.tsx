@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Plus, Settings, RefreshCw, Sun, Moon, Check, AlertCircle } from 'lucide-react';
 import { useHabitStoreSelector, shallowEqual, syncWithCloud } from '../lib/store';
 import {
@@ -10,6 +10,7 @@ import {
 } from './ui/focusManagement';
 import { PrestigeTier } from '../lib/utils/gamification';
 import { useTheme } from '../lib/theme';
+import { useIsHydrated } from '../lib/hooks/useIsHydrated';
 
 export interface HeaderUser {
   displayName: string;
@@ -25,16 +26,6 @@ interface HeaderProps {
   totalXp?: number;
   progressPercent?: number;
   user?: HeaderUser | null;
-}
-
-const emptySubscribe = () => () => {};
-
-function useIsHydrated() {
-  return useSyncExternalStore(
-    emptySubscribe,
-    () => true,
-    () => false
-  );
 }
 
 export function Header({
@@ -148,7 +139,7 @@ export function Header({
             <>
               <span
                 aria-hidden="true"
-                className="hidden sm:block h-4 w-px bg-[var(--border-subtle)] shrink-0"
+                className="hidden sm:block h-4 w-px bg-(--border-subtle) shrink-0"
               />
               <span
                 className="inline-flex items-center gap-1.5 min-w-0"

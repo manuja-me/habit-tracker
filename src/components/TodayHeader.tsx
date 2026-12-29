@@ -1,9 +1,9 @@
 'use client';
 
-import { useSyncExternalStore } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { addDays, subDays } from 'date-fns';
 import { formatDate, formatDisplayDate, getTodayDateString, parseDate } from '../lib/utils/date';
+import { useIsHydrated } from '../lib/hooks/useIsHydrated';
 import { Progress } from './ui/progress';
 
 interface TodayHeaderProps {
@@ -11,16 +11,6 @@ interface TodayHeaderProps {
   onSelectDate: (date: string) => void;
   completedCount: number;
   totalCount: number;
-}
-
-const emptySubscribe = () => () => {};
-
-function useIsHydrated() {
-  return useSyncExternalStore(
-    emptySubscribe,
-    () => true,
-    () => false
-  );
 }
 
 export function TodayHeader({

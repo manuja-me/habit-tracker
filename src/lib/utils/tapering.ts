@@ -4,12 +4,6 @@ import { differenceInCalendarDays, parseISO, format, addDays } from 'date-fns';
 
 export type WeaningProtocol = 'exponential' | 'linear' | 'rapid' | 'custom' | 'none';
 
-export interface WeaningLevel {
-  level: number;
-  targetDaysClean: number;
-  title: string;
-}
-
 export const WEANING_PROTOCOLS: Record<WeaningProtocol, number[]> = {
   // Exponential Expansion: 1d -> 2d -> 4d -> 7d -> 14d -> 21d -> 30d -> 60d
   exponential: [1, 2, 4, 7, 14, 21, 30, 60],
@@ -197,7 +191,7 @@ export function calculateWeaningStatus(
   let lastSlipUpDateStr: string | null = null;
   let skippedDates: Set<string> | undefined;
   for (const key in logs) {
-    if (!Object.prototype.hasOwnProperty.call(logs, key)) continue;
+    if (!Object.hasOwn(logs, key)) continue;
     const log = logs[key];
     if (!log || log.habit_id !== habit.id) continue;
     if (log.status === 'skipped') {
@@ -249,7 +243,7 @@ export function calculateWeaningStatusMap(
   const latestSlipUpByHabit = new Map<string, string>();
   const skippedDatesByHabit = new Map<string, Set<string>>();
   for (const key in logs) {
-    if (!Object.prototype.hasOwnProperty.call(logs, key)) continue;
+    if (!Object.hasOwn(logs, key)) continue;
     const log = logs[key];
     if (!log) continue;
     const entry = activeWeaningHabits.get(log.habit_id);
