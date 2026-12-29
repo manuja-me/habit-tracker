@@ -32,6 +32,14 @@ import {
   saveProjectGroupAction,
   deleteProjectGroupAction,
 } from '../lib/server/actions';
+import {
+  getProjectBoardCoordinator,
+  type GroupChanges,
+  type ProjectActionResult,
+  type ProjectBoard,
+  type ProjectEdit,
+  type ProjectsServerActions,
+} from '../lib/utils/projectWriteQueue';
 import { ModalShell } from './ui/ModalShell';
 import { Select, type SelectItem } from './ui/Select';
 
@@ -45,8 +53,6 @@ const GROUP_KIND_OPTIONS: SelectItem[] = [
   { value: 'person', label: 'Person' },
 ];
 
-const LOCAL_KEY = 'zenith_projects_v1';
-const getProjectsStorageKey = (uid?: string) => (uid ? `zenith_projects_v1_${uid}` : LOCAL_KEY);
 const DEFAULT_GROUP_COLOR = COLOR_PALETTES[0]?.hex || '#FE8019';
 
 const SessionExpiredContext = createContext<(() => void) | undefined>(undefined);
@@ -70,9 +76,7 @@ function getSwatchCheckColor(hex: string): string {
   return luminance > 0.58 ? '#161513' : '#FAF8F4';
 }
 
-type Result = { success: boolean; error?: string };
-type ProjectEdit = (project: Project) => Project;
-type GroupChanges = Partial<Pick<ProjectGroup, 'name' | 'color'>>;
+type Result = ProjectActionResult;
 type FilterTab = 'all' | 'active' | 'planned';
 
 type PendingDelete =
@@ -80,9 +84,13 @@ type PendingDelete =
   | { type: 'group'; group: ProjectGroup; projectCount: number }
   | null;
 
-type ProjectBoard = { projects: Project[]; groups: ProjectGroup[] };
-type BoardEdit = (board: ProjectBoard) => ProjectBoard;
-const boardWrites = new Map<string, Promise<void>>();
+const PROJECT_SERVER_ACTIONS: ProjectsServerActions = {
+  getProjects: getProjectsAction,
+  saveProject: saveProjectAction,
+  deleteProject: deleteProjectAction,
+  saveGroup: saveProjectGroupAction,
+  deleteGroup: deleteProjectGroupAction,
+};
 
 function AddForm({
   onAdd,
@@ -1327,10 +1335,10 @@ export function ProjectsView({
   userId: string;
   onSessionExpired?: () => void;
 }) {
-  const [board, setBoard] = useState<ProjectBoard>({ projects: [], groups: [] });
+  const coordinator = getProjectBoardCoordinator(userId);
+  const [board, setBoard] = useState<ProjectBoard>(() => coordinator.getBoard());
   const { projects, groups } = board;
-  const saved = useRef(board);
-  const pending = useRef<BoardEdit[]>([]);
+  const mountedRef = useRef(true);
   const firstAddInputRef = useRef<HTMLInputElement | null>(null);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
@@ -1347,59 +1355,44 @@ export function ProjectsView({
   const tablistId = useId();
 
   useEffect(() => {
+    mountedRef.current = true;
+    const unsubscribe = coordinator.subscribe((nextBoard) => {
+      setBoard(nextBoard);
+    });
+    return () => {
+      mountedRef.current = false;
+      unsubscribe();
+      coordinator.flushCacheWrite();
+    };
+  }, [coordinator]);
+
+  useEffect(() => {
     let active = true;
     const load = async () => {
       setLoading(true);
       setLoadFailed(false);
       setError('');
+
+      const hydrated = coordinator.hydrateFromCache();
+      if (hydrated) {
+        setBoard(hydrated);
+        setHasLoadedData(true);
+      } else {
+        setBoard({ projects: [], groups: [] });
+        setHasLoadedData(false);
+      }
+
       try {
-        await boardWrites.get(userId);
+        const res = await coordinator.reconcile(PROJECT_SERVER_ACTIONS);
         if (!active) return;
-        const res = await getProjectsAction(userId);
-        if (!active) return;
-        if (!res.success) throw new Error(res.error || 'Failed to load projects');
-        let initial: ProjectBoard = { projects: res.projects || [], groups: res.groups || [] };
-        if (!res.isConfigured) {
-          const raw = JSON.parse(localStorage.getItem(getProjectsStorageKey(userId)) || '{}');
-          const local = Array.isArray(raw) ? { projects: raw, groups: [] } : raw;
-          initial = {
-            projects: (local.projects || []).map((p: Project) => ({
-              ...p,
-              group_id: p.group_id ?? null,
-            })),
-            groups: local.groups || [],
-          };
-        } else {
-          localStorage.setItem(getProjectsStorageKey(userId), JSON.stringify(initial));
-        }
-        saved.current = initial;
-        setBoard(initial);
+        setBoard(res.board);
         setIsCloud(res.isConfigured);
         setHasLoadedData(true);
         setLoadFailed(false);
         setLoading(false);
       } catch (err) {
         if (!active) return;
-        let recoveredFromCache = false;
-        try {
-          const raw = JSON.parse(localStorage.getItem(getProjectsStorageKey(userId)) || '{}');
-          const local = Array.isArray(raw) ? { projects: raw, groups: [] } : raw;
-          if (local.projects && local.projects.length > 0) {
-            const normalized: ProjectBoard = {
-              projects: local.projects.map((p: Project) => ({
-                ...p,
-                group_id: p.group_id ?? null,
-              })),
-              groups: local.groups || [],
-            };
-            saved.current = normalized;
-            setBoard(normalized);
-            setHasLoadedData(true);
-            recoveredFromCache = true;
-          }
-        } catch {
-          // Ignore malformed localStorage cache.
-        }
+        const recoveredFromCache = hydrated !== null;
         const msg = err instanceof Error ? err.message : 'Failed to load projects';
         if (isAuthError(msg)) {
           onSessionExpired?.();
@@ -1413,83 +1406,37 @@ export function ProjectsView({
     return () => {
       active = false;
     };
-  }, [userId, onSessionExpired, reloadTick]);
+  }, [coordinator, onSessionExpired, reloadTick]);
 
-  // Replay pending edits over confirmed data so one failed save only rolls back its own change.
-  const apply = useCallback(
-    (op: (next: ProjectBoard) => Promise<Result>, edit: BoardEdit): Promise<Result> => {
-      pending.current.push(edit);
-      setBoard(edit);
+  const handleMutation = useCallback(
+    (promise: Promise<Result>): Promise<Result> => {
       setError('');
-      const write = (boardWrites.get(userId) ?? Promise.resolve()).then(async () => {
-        let result: Result;
-        try {
-          const next = edit(saved.current);
-          result = isCloud ? await op(next) : { success: true };
-          if (result.success) {
-            saved.current = next;
-            localStorage.setItem(getProjectsStorageKey(userId), JSON.stringify(next));
-          }
-        } catch {
-          result = { success: false, error: 'Could not save changes. Try again.' };
-        }
-        pending.current.shift();
-        setBoard(pending.current.reduce((state, change) => change(state), saved.current));
+      return promise.then((result) => {
         if (!result.success) {
-          setError(result.error || 'Save failed');
+          if (mountedRef.current) {
+            setError(result.error || 'Save failed');
+          }
           if (isAuthError(result.error)) {
             onSessionExpired?.();
           }
         }
         return result;
       });
-      const settled = write.then(
-        () => {},
-        () => {}
-      );
-      boardWrites.set(userId, settled);
-      void settled.then(() => {
-        if (boardWrites.get(userId) === settled) boardWrites.delete(userId);
-      });
-      return write;
     },
-    [userId, isCloud, onSessionExpired]
+    [onSessionExpired]
   );
 
   const addProject = (p: Project) =>
-    apply(
-      () => saveProjectAction(p, userId),
-      (state) => ({
-        ...state,
-        projects: [...state.projects, p],
-      })
-    );
+    handleMutation(coordinator.addProject(p, PROJECT_SERVER_ACTIONS, isCloud));
 
   const updateProject = useCallback(
     (id: string, edit: ProjectEdit) =>
-      apply(
-        async (next) => {
-          const project = next.projects.find((item) => item.id === id);
-          return project
-            ? saveProjectAction(project, userId)
-            : { success: false, error: 'Project no longer exists.' };
-        },
-        (state) => ({
-          ...state,
-          projects: state.projects.map((p) => (p.id === id ? edit(p) : p)),
-        })
-      ),
-    [apply, userId]
+      handleMutation(coordinator.updateProject(id, edit, PROJECT_SERVER_ACTIONS, isCloud)),
+    [coordinator, handleMutation, isCloud]
   );
 
   const removeProject = (id: string) =>
-    apply(
-      () => deleteProjectAction(id, userId),
-      (state) => ({
-        ...state,
-        projects: state.projects.filter((x) => x.id !== id),
-      })
-    );
+    handleMutation(coordinator.removeProject(id, PROJECT_SERVER_ACTIONS, isCloud));
 
   const createProject = (title: string, status: ProjectStatus, group_id: string | null) =>
     addProject({
@@ -1504,36 +1451,13 @@ export function ProjectsView({
     });
 
   const saveGroup = (g: ProjectGroup) =>
-    apply(
-      () => saveProjectGroupAction(g, userId),
-      (state) => ({
-        ...state,
-        groups: [...state.groups, g],
-      })
-    );
+    handleMutation(coordinator.saveGroup(g, PROJECT_SERVER_ACTIONS, isCloud));
 
   const updateGroup = (id: string, changes: GroupChanges) =>
-    apply(
-      async (next) => {
-        const group = next.groups.find((item) => item.id === id);
-        return group
-          ? saveProjectGroupAction(group, userId)
-          : { success: false, error: 'Organization or person no longer exists.' };
-      },
-      (state) => ({
-        ...state,
-        groups: state.groups.map((group) => (group.id === id ? { ...group, ...changes } : group)),
-      })
-    );
+    handleMutation(coordinator.updateGroup(id, changes, PROJECT_SERVER_ACTIONS, isCloud));
 
   const removeGroupConfirmed = (g: ProjectGroup) =>
-    apply(
-      () => deleteProjectGroupAction(g.id, userId),
-      (state) => ({
-        projects: state.projects.map((p) => (p.group_id === g.id ? { ...p, group_id: null } : p)),
-        groups: state.groups.filter((x) => x.id !== g.id),
-      })
-    );
+    handleMutation(coordinator.removeGroupConfirmed(g, PROJECT_SERVER_ACTIONS, isCloud));
 
   const requestDeleteGroup = (g: ProjectGroup) => {
     const projectCount = projects.filter((p) => p.group_id === g.id).length;
