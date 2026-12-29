@@ -370,33 +370,93 @@ function isUnlocked() {
   return typeof window !== 'undefined' && !!globalCurrentUser;
 }
 
-function recordPendingKey(userId: string, key: string) {
-  if (typeof window === 'undefined' || !userId) return;
-  try {
-    const raw = localStorage.getItem(`zenith_pending_keys_${userId}`);
-    const set = new Set(raw ? JSON.parse(raw) : []);
-    set.add(key);
-    localStorage.setItem(`zenith_pending_keys_${userId}`, JSON.stringify([...set]));
-  } catch {}
+const PENDING_KEYS_PERSIST_DELAY_MS = 250;
+let pendingKeysDirty = false;
+let pendingKeysUserId: string | null = null;
+let pendingKeysGeneration = -1;
+let pendingKeysDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingKeysIdleHandle: number | null = null;
+
+function clearPendingKeysTimers(): void {
+  if (pendingKeysDebounceTimer !== null) {
+    clearTimeout(pendingKeysDebounceTimer);
+    pendingKeysDebounceTimer = null;
+  }
+  if (
+    pendingKeysIdleHandle !== null &&
+    typeof window !== 'undefined' &&
+    typeof window.cancelIdleCallback === 'function'
+  ) {
+    window.cancelIdleCallback(pendingKeysIdleHandle);
+    pendingKeysIdleHandle = null;
+  }
 }
 
-function removePendingKey(userId: string, key: string) {
-  if (typeof window === 'undefined' || !userId) return;
+function cancelScheduledPendingKeysPersist(): void {
+  clearPendingKeysTimers();
+  pendingKeysDirty = false;
+  pendingKeysUserId = null;
+  pendingKeysGeneration = -1;
+}
+
+function flushPendingKeysPersistence(): boolean {
+  clearPendingKeysTimers();
+  if (!pendingKeysDirty) return false;
+  const userId = pendingKeysUserId;
+  const generation = pendingKeysGeneration;
+  pendingKeysDirty = false;
+  pendingKeysUserId = null;
+  pendingKeysGeneration = -1;
+
+  if (
+    typeof window === 'undefined' ||
+    !userId ||
+    generation !== sessionGeneration ||
+    globalCurrentUser?.id !== userId
+  ) {
+    return false;
+  }
+
   try {
-    const raw = localStorage.getItem(`zenith_pending_keys_${userId}`);
-    if (!raw) return;
-    const set = new Set(JSON.parse(raw));
-    set.delete(key);
-    if (set.size > 0) {
-      localStorage.setItem(`zenith_pending_keys_${userId}`, JSON.stringify([...set]));
+    const storageKey = `zenith_pending_keys_${userId}`;
+    if (pendingWrites.size > 0) {
+      localStorage.setItem(storageKey, JSON.stringify([...pendingWrites.keys()]));
     } else {
-      localStorage.removeItem(`zenith_pending_keys_${userId}`);
+      localStorage.removeItem(storageKey);
     }
-  } catch {}
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function schedulePersistPendingKeys(userId: string): void {
+  if (typeof window === 'undefined' || !userId) return;
+  pendingKeysDirty = true;
+  pendingKeysUserId = userId;
+  pendingKeysGeneration = sessionGeneration;
+  clearPendingKeysTimers();
+
+  pendingKeysDebounceTimer = setTimeout(() => {
+    pendingKeysDebounceTimer = null;
+    if (!pendingKeysDirty) return;
+    if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+      pendingKeysIdleHandle = window.requestIdleCallback(
+        () => {
+          pendingKeysIdleHandle = null;
+          flushPendingKeysPersistence();
+        },
+        { timeout: 1000 }
+      );
+    } else {
+      flushPendingKeysPersistence();
+    }
+  }, PENDING_KEYS_PERSIST_DELAY_MS);
 }
 
 function rehydratePendingWrites(userId: string) {
   if (typeof window === 'undefined' || !userId) return;
+  flushPendingKeysPersistence();
   try {
     const raw = localStorage.getItem(`zenith_pending_keys_${userId}`);
     if (!raw) return;
@@ -498,14 +558,18 @@ function flushPendingWrites() {
             result = { success: false, error: 'Could not save changes. Sync to retry.' };
           }
           if (generation !== sessionGeneration) return;
+          let removedAny = false;
           for (const [key, entry] of readyLogEntries) {
             if (pendingWrites.get(key) !== entry) continue;
             if (result.success) {
               pendingWrites.delete(key);
-              if (globalCurrentUser) removePendingKey(globalCurrentUser.id, key);
+              removedAny = true;
             } else {
               failure = result.error || 'Could not save changes. Sync to retry.';
             }
+          }
+          if (removedAny && globalCurrentUser) {
+            schedulePersistPendingKeys(globalCurrentUser.id);
           }
         });
       }
@@ -524,7 +588,7 @@ function flushPendingWrites() {
           if (result.success) {
             pendingWrites.delete(key);
             if (key === 'order') pendingReorderedHabitIds.clear();
-            if (globalCurrentUser) removePendingKey(globalCurrentUser.id, key);
+            if (globalCurrentUser) schedulePersistPendingKeys(globalCurrentUser.id);
           } else {
             failure = result.error || 'Could not save changes. Sync to retry.';
           }
@@ -556,7 +620,7 @@ function queueCloudWrite(
     log: meta?.log,
     userId: meta?.userId ?? globalCurrentUser?.id,
   });
-  if (globalCurrentUser) recordPendingKey(globalCurrentUser.id, key);
+  if (globalCurrentUser) schedulePersistPendingKeys(globalCurrentUser.id);
   queueMicrotask(() => {
     void flushPendingWrites();
   });
@@ -730,14 +794,7 @@ let hasRegisteredLifecycleFlush = false;
 
 export function flushPendingLocalPersistence() {
   flushScheduledPersistLocalData();
-  if (globalCurrentUser && pendingWrites.size > 0 && typeof window !== 'undefined') {
-    try {
-      localStorage.setItem(
-        `zenith_pending_keys_${globalCurrentUser.id}`,
-        JSON.stringify([...pendingWrites.keys()])
-      );
-    } catch {}
-  }
+  flushPendingKeysPersistence();
 }
 
 function ensurePersistenceLifecycleListeners() {
@@ -765,6 +822,7 @@ export function clearLocalUserData() {
 
   if (shouldPurgeVaultCache) {
     cancelScheduledPersistLocalData();
+    cancelScheduledPendingKeysPersist();
   } else {
     flushPendingLocalPersistence();
   }
@@ -867,6 +925,7 @@ export function loadLocalDataFromStorage(userId?: string): {
 export function hydrateHabitStore(data: InitialHabitStoreData): void {
   if (typeof window === 'undefined') return;
   if (globalCurrentUser?.id && globalCurrentUser.id !== data.user.id) {
+    cancelScheduledPendingKeysPersist();
     sessionGeneration++;
     activeSyncPromise = null;
     activeHistoryPromise = null;
@@ -919,6 +978,8 @@ export function reconcileHydratedLocalData(userId: string): boolean {
   if (typeof window === 'undefined' || !userId || globalCurrentUser?.id !== userId) {
     return false;
   }
+
+  flushPendingKeysPersistence();
 
   let pendingKeys: string[] = [];
   try {
@@ -1104,7 +1165,10 @@ async function executeCloudSync(isBackground = false): Promise<void> {
     }
     try {
       rehydratePendingWrites(user.id);
-      if (pendingWrites.size && !(await flushPendingWrites())) return;
+      if (pendingWrites.size) {
+        if (!(await flushPendingWrites())) return;
+        flushPendingKeysPersistence();
+      }
       if (generation !== sessionGeneration) return;
       const revision = localRevision;
       const validWatermark = normalizeValidWatermark(globalLogsWatermark);
@@ -1296,15 +1360,18 @@ function applyHabitLogMutations(
 
   const now = new Date().toISOString();
   const todayStr = getTodayDateString();
+  const habitsById = new Map<string, Habit>(globalHabits.map((h) => [h.id, h]));
   let nextLogs: Record<string, HabitLog> | null = null;
   const deltaLogs: Record<string, HabitLog> = {};
 
   for (const { habitId, dateStr, completed, value, status } of entries) {
-    const habit = globalHabits.find((h) => h.id === habitId);
+    const habit = habitsById.get(habitId);
     if (!habit) continue;
-    const createdDateStr = getHabitCreatedDateString(habit, todayStr);
-    if (status === 'skipped' && (dateStr > todayStr || dateStr < createdDateStr)) {
-      continue;
+    if (status === 'skipped') {
+      const createdDateStr = getHabitCreatedDateString(habit, todayStr);
+      if (dateStr > todayStr || dateStr < createdDateStr) {
+        continue;
+      }
     }
 
     if (!nextLogs) {
@@ -1337,11 +1404,22 @@ function applyHabitLogMutations(
   if (!nextLogs) return;
 
   globalLogs = nextLogs;
-  bumpHabitLogVersions(Object.values(deltaLogs).map((log) => log.habit_id));
-  for (const [key, updatedLog] of Object.entries(deltaLogs)) {
-    queueCloudWrite(`log:${key}`, () => saveHabitLogAction(updatedLog, sessionId), {
-      log: updatedLog,
-      userId: sessionId,
+  const deltaEntries = Object.entries(deltaLogs);
+  if (deltaEntries.length > 0) {
+    bumpHabitLogVersions(deltaEntries.map(([, log]) => log.habit_id));
+    const writeUserId = sessionId ?? globalCurrentUser?.id;
+    lastLocalMutationTime = Date.now();
+    localRevision += deltaEntries.length;
+    for (const [key, updatedLog] of deltaEntries) {
+      pendingWrites.set(`log:${key}`, {
+        run: () => saveHabitLogAction(updatedLog, sessionId),
+        log: updatedLog,
+        userId: writeUserId,
+      });
+    }
+    if (globalCurrentUser) schedulePersistPendingKeys(globalCurrentUser.id);
+    queueMicrotask(() => {
+      void flushPendingWrites();
     });
   }
   schedulePersistLocalData(globalHabits, globalLogs, sessionId);
@@ -1457,11 +1535,15 @@ export function useHabitStore(initialSnapshot?: HabitStoreState) {
         delete nextVersions[habitId];
         globalHabitLogVersions = nextVersions;
       }
+      let removedPendingLogs = false;
       for (const key of pendingWrites.keys()) {
         if (key.startsWith(`log:${habitId}_`)) {
           pendingWrites.delete(key);
-          if (sessionId) removePendingKey(sessionId, key);
+          removedPendingLogs = true;
         }
+      }
+      if (removedPendingLogs && sessionId) {
+        schedulePersistPendingKeys(sessionId);
       }
       queueCloudWrite(`habit:${habitId}`, () => deleteHabitAction(habitId, sessionId));
       persistHabitsAndLogs();
