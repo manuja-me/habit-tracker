@@ -430,6 +430,7 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
       title="Import habit data"
       description={stepDescription}
       footer={renderFooter()}
+      focusTransitionKey={step}
     >
       <div className="space-y-4">
         {errorMsg ? (
@@ -461,9 +462,13 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
                   <FileUp className="h-5 w-5" aria-hidden="true" />
                 )}
               </div>
-              <p className="text-sm font-medium text-main">
+              <h3
+                tabIndex={-1}
+                data-modal-focus-target=""
+                className="text-sm font-medium text-main focus:outline-none"
+              >
                 {isLoadingFile ? 'Reading file...' : 'Choose a JSON backup or CSV file'}
-              </p>
+              </h3>
               <p className="mt-1 max-w-sm text-xs text-sub">
                 Drag and drop here, or browse your device. Maximum 10 MB and 50,000 log rows.
               </p>
@@ -511,6 +516,9 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
         {/* STEP 2: CSV COLUMN MAPPING */}
         {step === 'mapping' && parsedCsv && csvMapping ? (
           <div className="space-y-4">
+            <h3 tabIndex={-1} data-modal-focus-target="" className="sr-only">
+              Map CSV columns
+            </h3>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               {PRIMARY_CSV_MAPPING_FIELDS.map((config) => (
                 <CsvColumnSelect
@@ -595,6 +603,9 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
         {/* STEP 3: DRY-RUN PREVIEW */}
         {step === 'preview' && preview ? (
           <div className="space-y-4">
+            <h3 tabIndex={-1} data-modal-focus-target="" className="sr-only">
+              Preview import
+            </h3>
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
               <div className="rounded-[8px] border border-subtle bg-main/60 p-3">
                 <div className="text-xs text-sub">Valid logs</div>
@@ -707,7 +718,7 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
                   className={`flex min-h-[56px] flex-col justify-center rounded-[8px] border px-3.5 py-2.5 text-left transition-colors ${
                     duplicateMode === 'skip'
                       ? 'border-accent bg-accent-soft text-main'
-                      : 'border-main bg-input text-sub hover:border-strong hover:text-main'
+                      : 'border-control bg-input text-sub hover:border-strong hover:text-main'
                   }`}
                 >
                   <span className="text-sm font-medium text-main">Skip existing logs</span>
@@ -720,7 +731,7 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
                   className={`flex min-h-[56px] flex-col justify-center rounded-[8px] border px-3.5 py-2.5 text-left transition-colors ${
                     duplicateMode === 'overwrite'
                       ? 'border-accent bg-accent-soft text-main'
-                      : 'border-main bg-input text-sub hover:border-strong hover:text-main'
+                      : 'border-control bg-input text-sub hover:border-strong hover:text-main'
                   }`}
                 >
                   <span className="text-sm font-medium text-main">Overwrite existing logs</span>
@@ -743,7 +754,13 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
             <div className="flex items-start gap-3 rounded-[8px] border border-subtle bg-positive-soft p-4">
               <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-positive" aria-hidden="true" />
               <div className="space-y-1">
-                <div className="text-sm font-medium text-main">Import complete</div>
+                <h3
+                  tabIndex={-1}
+                  data-modal-focus-target=""
+                  className="text-sm font-medium text-main focus:outline-none"
+                >
+                  Import complete
+                </h3>
                 <p className="text-xs text-sub">
                   {isCloudReady
                     ? 'Your habits and logs have been synced to your account and refreshed across open tabs.'

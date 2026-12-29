@@ -45,7 +45,7 @@ export function useGamificationFeedback({
     }
 
     const prevLevel = parseInt(storedLevelStr, 10);
-    if (!isNaN(prevLevel) && currentLevel > prevLevel) {
+    if (!Number.isNaN(prevLevel) && currentLevel > prevLevel) {
       localStorage.setItem('zenith_player_level', String(currentLevel));
       triggerDailyCelebration();
       const toastTimer = setTimeout(() => {
@@ -62,7 +62,7 @@ export function useGamificationFeedback({
         clearTimeout(toastTimer);
         clearTimeout(hideTimer);
       };
-    } else if (!isNaN(prevLevel) && currentLevel !== prevLevel) {
+    } else if (!Number.isNaN(prevLevel) && currentLevel !== prevLevel) {
       localStorage.setItem('zenith_player_level', String(currentLevel));
     }
   }, [gamificationProfile.level, gamificationProfile.tier.name, isUnlocked]);
