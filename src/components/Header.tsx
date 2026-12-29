@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import {
   Plus,
   Settings,
@@ -144,7 +144,7 @@ export function Header({
           </span>
           {playerLevel !== undefined && prestigeTier && (
             <span
-              className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] bg-subtle text-xs font-mono tabular-nums text-sub border border-subtle flex-shrink-0"
+              className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] bg-subtle text-xs font-mono tabular-nums text-sub border border-subtle shrink-0"
               title={`Level ${playerLevel}, ${totalXp?.toLocaleString() || 0} XP${progressPercent !== undefined ? ` (${progressPercent}%)` : ''}`}
             >
               <span>Lv. {playerLevel}</span>
@@ -164,12 +164,12 @@ export function Header({
                   alt=""
                   referrerPolicy="no-referrer"
                   onError={() => setFailedAvatarUrl(safeAvatar)}
-                  className="h-6 w-6 rounded-full object-cover border border-subtle flex-shrink-0"
+                  className="h-6 w-6 rounded-full object-cover border border-subtle shrink-0"
                 />
               ) : (
                 <span
                   aria-hidden="true"
-                  className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-subtle border border-subtle text-[11px] font-medium text-sub flex-shrink-0"
+                  className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-subtle border border-subtle text-[11px] font-medium text-sub shrink-0"
                 >
                   {userInitial}
                 </span>
@@ -181,7 +181,7 @@ export function Header({
           )}
         </div>
 
-        <div className="flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <button
             type="button"
             onClick={onOpenAddModal}
@@ -224,7 +224,7 @@ export function Header({
               type="button"
               onClick={handlePrevDay}
               aria-label="Previous day"
-              className="-ml-2 flex h-11 w-11 min-h-[44px] min-w-[44px] flex-shrink-0 items-center justify-center rounded-[8px] text-sub hover:text-main hover:bg-subtle transition-colors"
+              className="-ml-2 flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-[8px] text-sub hover:text-main hover:bg-subtle transition-colors"
             >
               <ChevronLeft className="w-5 h-5" aria-hidden="true" />
             </button>
@@ -237,7 +237,7 @@ export function Header({
               type="button"
               onClick={handleNextDay}
               aria-label="Next day"
-              className="flex h-11 w-11 min-h-[44px] min-w-[44px] flex-shrink-0 items-center justify-center rounded-[8px] text-sub hover:text-main hover:bg-subtle transition-colors"
+              className="flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-[8px] text-sub hover:text-main hover:bg-subtle transition-colors"
             >
               <ChevronRight className="w-5 h-5" aria-hidden="true" />
             </button>
@@ -247,25 +247,25 @@ export function Header({
             <button
               type="button"
               onClick={() => onSelectDate(todayStr)}
-              className="btn-secondary min-h-[44px] px-3 text-xs flex-shrink-0"
+              className="btn-secondary min-h-[44px] px-3 text-xs shrink-0"
             >
               Today
             </button>
           )}
         </div>
 
-        <div className="w-full sm:w-64 space-y-1.5 flex-shrink-0">
+        <div className="w-full sm:w-64 space-y-1.5 shrink-0">
           <div className="flex items-center justify-between gap-3 text-xs">
             <span className="text-sub tabular-nums">
               {totalCount === 0
                 ? 'No habits scheduled'
                 : `${completedCount} of ${totalCount} completed`}
             </span>
-            <div ref={syncContainerRef} className="relative flex-shrink-0">
+            <div ref={syncContainerRef} className="relative shrink-0">
               <span
                 role="status"
                 aria-live="polite"
-                className={`inline-flex items-center gap-1 flex-shrink-0 ${
+                className={`inline-flex items-center gap-1 shrink-0 ${
                   syncError && !isSyncing ? 'text-destructive' : 'text-muted'
                 }`}
               >
@@ -284,7 +284,7 @@ export function Header({
                     onClick={() => setIsSyncPopoverOpen((prev) => !prev)}
                     className="inline-flex items-center gap-1 min-h-[36px] -my-2.5 px-1.5 -mr-1.5 rounded-[6px] text-destructive hover:bg-destructive-soft transition-colors touch-manipulation whitespace-nowrap"
                   >
-                    <AlertCircle className="w-3 h-3 flex-shrink-0" aria-hidden="true" />
+                    <AlertCircle className="w-3 h-3 shrink-0" aria-hidden="true" />
                     <span>Sync issue</span>
                   </button>
                 ) : (
@@ -304,7 +304,7 @@ export function Header({
                 >
                   <div className="flex items-center gap-1.5 text-xs font-medium text-main">
                     <AlertCircle
-                      className="w-3.5 h-3.5 flex-shrink-0 text-destructive"
+                      className="w-3.5 h-3.5 shrink-0 text-destructive"
                       aria-hidden="true"
                     />
                     <span id={syncHeadingId}>Sync issue</span>
@@ -312,7 +312,7 @@ export function Header({
 
                   <p
                     role="alert"
-                    className="mt-2 rounded-[8px] border border-destructive/30 bg-destructive-soft px-3 py-2 text-xs leading-relaxed text-destructive break-words"
+                    className="mt-2 rounded-[8px] border border-destructive/30 bg-destructive-soft px-3 py-2 text-xs leading-relaxed text-destructive wrap-break-word"
                   >
                     {syncError}
                   </p>
@@ -327,7 +327,7 @@ export function Header({
                       className="btn-primary min-h-[40px] flex-1 px-3 py-2 text-xs whitespace-nowrap touch-manipulation"
                     >
                       <RefreshCw
-                        className={`w-3.5 h-3.5 flex-shrink-0 ${isSyncing ? 'animate-spin' : ''}`}
+                        className={`w-3.5 h-3.5 shrink-0 ${isSyncing ? 'animate-spin' : ''}`}
                         aria-hidden="true"
                       />
                       <span>Retry sync</span>
@@ -341,7 +341,7 @@ export function Header({
                       }}
                       className="btn-secondary min-h-[40px] px-3 py-2 text-xs whitespace-nowrap touch-manipulation"
                     >
-                      <Settings className="w-3.5 h-3.5 flex-shrink-0" aria-hidden="true" />
+                      <Settings className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                       <span>Open settings</span>
                     </button>
                   </div>

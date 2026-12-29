@@ -56,36 +56,6 @@ async function getAppOrigin(): Promise<string | null> {
   return null;
 }
 
-export async function getCurrentUserAction(): Promise<AppUser | null> {
-  try {
-    const supabase = await createServerSupabaseClient();
-    if (!supabase) return null;
-
-    const {
-      data: { user: authUser },
-      error,
-    } = await supabase.auth.getUser();
-    if (error || !authUser || !isValidUuid(authUser.id)) {
-      return null;
-    }
-
-    let profile: { display_name?: string | null; avatar_url?: string | null } | null = null;
-    const { data: profileRow, error: profileError } = await supabase
-      .from('profiles')
-      .select('display_name, avatar_url')
-      .eq('id', authUser.id)
-      .maybeSingle();
-
-    if (!profileError && profileRow) {
-      profile = profileRow;
-    }
-
-    return withSafeAvatar(mapAuthUser(authUser, profile));
-  } catch {
-    return null;
-  }
-}
-
 export async function requireAuth(options?: { includeProfile?: boolean }): Promise<{
   supabase: SupabaseClient;
   user: AppUser;

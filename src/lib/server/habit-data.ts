@@ -81,8 +81,6 @@ export interface DbDayNoteRecord {
 
 export const RECENT_LOG_WINDOW_DAYS = 60;
 export const MAX_HISTORY_DAYS = 370;
-export const WATERMARK_OVERLAP_MS = 5_000;
-export const MAX_FUTURE_WATERMARK_SKEW_MS = 5 * 60 * 1000;
 
 export type LogPage = {
   data: DbLogRecord[] | null;
@@ -163,21 +161,6 @@ export function formatCutoffDate(now: Date, daysAgo: number): string {
   const cutoff = new Date(now);
   cutoff.setDate(cutoff.getDate() - daysAgo);
   return cutoff.toISOString().split('T')[0];
-}
-
-export function resolveWatermarkIso(
-  sinceUpdatedAt: string | null | undefined,
-  now: Date
-): string | null {
-  if (!sinceUpdatedAt || typeof sinceUpdatedAt !== 'string') return null;
-  const parsedMs = Date.parse(sinceUpdatedAt);
-  if (!Number.isFinite(parsedMs)) return null;
-  const nowMs = now.getTime();
-  const oldestAllowedMs = nowMs - MAX_HISTORY_DAYS * 24 * 60 * 60 * 1000;
-  if (parsedMs < oldestAllowedMs || parsedMs > nowMs + MAX_FUTURE_WATERMARK_SKEW_MS) {
-    return null;
-  }
-  return new Date(Math.max(0, parsedMs - WATERMARK_OVERLAP_MS)).toISOString();
 }
 
 export function mapDbHabitRow(h: DbHabitRecord): Habit {

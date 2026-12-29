@@ -97,7 +97,7 @@ function AddForm({
   const [error, setError] = useState('');
   const onSessionExpired = useContext(SessionExpiredContext);
 
-  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
+  const submit = async (event: React.SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (pending) return;
     const input = event.currentTarget.elements.namedItem('name') as HTMLInputElement | null;
@@ -582,7 +582,7 @@ function ProjectSettingsModal({
                           </span>
                         </button>
                         <span
-                          className={`flex-1 min-w-0 break-words text-sm leading-snug ${
+                          className={`flex-1 min-w-0 wrap-break-word text-sm leading-snug ${
                             t.done ? 'line-through text-muted' : 'text-main'
                           }`}
                         >
@@ -951,7 +951,7 @@ function ProjectRow({
         {expanded ? (
           <div id={panelId} className="pl-7 sm:pl-8 pr-1 pb-4 pt-1 space-y-3 min-w-0">
             {project.notes ? (
-              <p className="border-l-2 border-main pl-3 text-sm text-sub whitespace-pre-wrap leading-relaxed break-words">
+              <p className="border-l-2 border-main pl-3 text-sm text-sub whitespace-pre-wrap leading-relaxed wrap-break-word">
                 {project.notes}
               </p>
             ) : null}
@@ -993,7 +993,7 @@ function ProjectRow({
                             </span>
                           </button>
                           <span
-                            className={`flex-1 min-w-0 break-words text-sm leading-snug ${
+                            className={`flex-1 min-w-0 wrap-break-word text-sm leading-snug ${
                               t.done ? 'line-through text-muted' : 'text-main'
                             }`}
                           >
@@ -1611,7 +1611,7 @@ export function ProjectsView({
             role="alert"
             className="flex flex-wrap items-center justify-between gap-3 rounded-[8px] border border-main bg-destructive-soft px-3.5 py-2.5 text-sm text-destructive"
           >
-            <span className="min-w-0 break-words">
+            <span className="min-w-0 wrap-break-word">
               {isAuthError(error) ? 'Session expired. Valid session required.' : error}
             </span>
             <div className="flex items-center gap-3 shrink-0">
@@ -1650,7 +1650,7 @@ export function ProjectsView({
         ) : loadFailed ? (
           <div role="alert" className="border-y border-main py-8 space-y-3">
             <h3 className="font-serif text-xl font-medium text-main">Could not load projects</h3>
-            <p className="text-sm text-destructive break-words">
+            <p className="text-sm text-destructive wrap-break-word">
               {isAuthError(error) ? 'Session expired. Valid session required.' : error}
             </p>
             <div className="flex flex-wrap items-center gap-2.5 pt-1">
