@@ -949,7 +949,7 @@ export async function exportFullHistoryAction(expectedUserId?: string): Promise<
         (cursor, pageSize) => {
           let query = supabase
             .from('habit_logs')
-            .select('id, habit_id, date, completed, value, status, created_at, updated_at')
+            .select('id, habit_id, date, completed, value, status, note, created_at, updated_at')
             .eq('user_id', user.id);
 
           if (cursor) {

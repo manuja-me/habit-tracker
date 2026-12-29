@@ -31,6 +31,7 @@ import {
   loadLocalData,
 } from './utils/storage';
 import { getHabitCreatedDateString, getTodayDateString, isPlannerNoteExpired } from './utils/date';
+import { normalizeHabitLogNote } from './utils/habit-input';
 
 export { generateId };
 
@@ -139,6 +140,7 @@ function areLogRecordsEqual(a: HabitLog | undefined, b: HabitLog): boolean {
     a.completed === b.completed &&
     a.value === b.value &&
     statusA === statusB &&
+    (a.note ?? null) === (b.note ?? null) &&
     a.created_at === b.created_at &&
     a.updated_at === b.updated_at
   );
@@ -1140,6 +1142,7 @@ interface HabitLogMutationInput {
   completed?: boolean;
   value?: number;
   status?: HabitLogStatus;
+  note?: string | null;
 }
 
 function applyHabitLogMutations(
@@ -1153,7 +1156,8 @@ function applyHabitLogMutations(
   let nextLogs: Record<string, HabitLog> | null = null;
   const deltaLogs: Record<string, HabitLog> = {};
 
-  for (const { habitId, dateStr, completed, value, status } of entries) {
+  for (const entry of entries) {
+    const { habitId, dateStr, completed, value, status } = entry;
     const habit = globalHabits.find((h) => h.id === habitId);
     if (!habit) continue;
     const createdDateStr = getHabitCreatedDateString(habit, todayStr);
@@ -1173,6 +1177,8 @@ function applyHabitLogMutations(
       ? 'skipped'
       : (status ?? (newCompleted ? 'completed' : 'incomplete'));
     const newValue = isSkipped ? 0 : (value ?? (newCompleted ? habit.target_value || 1 : 0));
+    const hasNoteUpdate = 'note' in entry && entry.note !== undefined;
+    const resolvedNote = hasNoteUpdate ? normalizeHabitLogNote(entry.note) : currentLog?.note;
     const updatedLog: HabitLog = {
       id: currentLog?.id || generateId(),
       habit_id: habitId,
@@ -1180,6 +1186,7 @@ function applyHabitLogMutations(
       completed: newCompleted,
       value: newValue,
       status: newStatus,
+      ...(resolvedNote !== undefined ? { note: resolvedNote } : {}),
       created_at: currentLog?.created_at || now,
       updated_at: now,
     };
@@ -1200,6 +1207,55 @@ function applyHabitLogMutations(
   schedulePersistLocalData(globalHabits, globalLogs, sessionId);
   updateStoreSnapshot();
   broadcastLogDelta(deltaLogs);
+}
+
+function applyHabitLogNoteMutation(
+  habitId: string,
+  dateStr: string,
+  note: string | null,
+  sessionId: string | undefined
+): void {
+  const habit = globalHabits.find((h) => h.id === habitId);
+  if (!habit) return;
+
+  const key = `${habitId}_${dateStr}`;
+  const currentLog = globalLogs[key];
+  const normalizedNote = normalizeHabitLogNote(note);
+
+  if (!currentLog && normalizedNote === null) return;
+  if (currentLog && (currentLog.note ?? null) === normalizedNote) return;
+
+  const now = new Date().toISOString();
+  const isDont = habit.nature === 'dont';
+  const defaultCompleted = isDont;
+  const defaultStatus: HabitLogStatus = isDont ? 'completed' : 'incomplete';
+
+  const updatedLog: HabitLog = currentLog
+    ? {
+        ...currentLog,
+        note: normalizedNote,
+        updated_at: now,
+      }
+    : {
+        id: generateId(),
+        habit_id: habitId,
+        date: dateStr,
+        completed: defaultCompleted,
+        value: 0,
+        status: defaultStatus,
+        note: normalizedNote,
+        created_at: now,
+        updated_at: now,
+      };
+
+  globalLogs = { ...globalLogs, [key]: updatedLog };
+  queueCloudWrite(`log:${key}`, () => saveHabitLogAction(updatedLog, sessionId), {
+    log: updatedLog,
+    userId: sessionId,
+  });
+  schedulePersistLocalData(globalHabits, globalLogs, sessionId);
+  updateStoreSnapshot();
+  broadcastLogDelta({ [key]: updatedLog });
 }
 
 export function useHabitStore(initialSnapshot?: HabitStoreState) {
@@ -1251,6 +1307,14 @@ export function useHabitStore(initialSnapshot?: HabitStoreState) {
       status?: HabitLogStatus
     ) => saveHabitLogsBatch([{ habitId, dateStr, completed, value, status }]),
     [saveHabitLogsBatch]
+  );
+
+  const saveHabitLogNote = useCallback(
+    async (habitId: string, dateStr: string, note: string | null) => {
+      if (!hasSession()) return;
+      applyHabitLogNoteMutation(habitId, dateStr, note, sessionId);
+    },
+    [hasSession, sessionId]
   );
 
   const addHabit = useCallback(
@@ -1434,6 +1498,7 @@ export function useHabitStore(initialSnapshot?: HabitStoreState) {
     isCloudReady: store.isCloudReady,
     toggleHabit,
     saveHabitLogsBatch,
+    saveHabitLogNote,
     addHabit,
     updateHabit,
     archiveHabit,

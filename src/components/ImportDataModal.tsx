@@ -525,6 +525,7 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
                 <div className="mt-2 grid grid-cols-1 gap-3 rounded-[8px] border border-subtle bg-main/40 p-3 sm:grid-cols-2">
                   {(
                     [
+                      ['note', 'Check-in note'],
                       ['category', 'Category'],
                       ['frequency', 'Frequency'],
                       ['type', 'Tracking type'],

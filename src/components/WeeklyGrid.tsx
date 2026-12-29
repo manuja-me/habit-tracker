@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { addDays, subDays } from 'date-fns';
 import {
   Check,
@@ -9,6 +9,8 @@ import {
   ShieldAlert,
   ShieldCheck,
   SkipForward,
+  StickyNote,
+  X,
 } from 'lucide-react';
 import { Habit, HabitLog, HabitLogStatus } from '../lib/types';
 import {
@@ -45,6 +47,14 @@ interface WeeklyGridProps {
   ) => void;
 }
 
+interface NotePreviewState {
+  habitId: string;
+  habitTitle: string;
+  dateStr: string;
+  note: string;
+  rect: { top: number; left: number; bottom: number; right: number };
+}
+
 export function WeeklyGrid({
   habits,
   logs,
@@ -53,8 +63,39 @@ export function WeeklyGrid({
   onToggle,
 }: WeeklyGridProps) {
   const [isSkipMode, setIsSkipMode] = useState(false);
+  const [hoveredNote, setHoveredNote] = useState<NotePreviewState | null>(null);
+  const [pinnedNote, setPinnedNote] = useState<NotePreviewState | null>(null);
+  const pinnedPopoverRef = useRef<HTMLDivElement | null>(null);
   const weekDays = useMemo(() => getWeekDays(selectedDate), [selectedDate]);
   const todayStr = getTodayDateString();
+
+  useEffect(() => {
+    if (!pinnedNote) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setPinnedNote(null);
+      }
+    };
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (pinnedPopoverRef.current?.contains(target)) return;
+      setPinnedNote(null);
+    };
+    const handleDismiss = () => setPinnedNote(null);
+
+    document.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('resize', handleDismiss);
+    window.addEventListener('scroll', handleDismiss, true);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('resize', handleDismiss);
+      window.removeEventListener('scroll', handleDismiss, true);
+    };
+  }, [pinnedNote]);
 
   const handlePrevWeek = () => {
     onSelectDate(formatDate(subDays(parseDate(selectedDate), 7)));
@@ -139,6 +180,61 @@ export function WeeklyGrid({
           const isSkipped = isHabitSkipped(log);
           const isCompleted = isHabitChecked(habit, log);
           const isSlippedUp = isHabitSlipped(habit, log);
+          const noteText =
+            typeof log?.note === 'string' && log.note.trim().length > 0 ? log.note.trim() : '';
+          const hasNote = noteText.length > 0;
+          const noteTitleSuffix = hasNote ? `\nNote: ${noteText.slice(0, 140)}` : '';
+          const noteAriaSuffix = hasNote ? '. Has check-in note' : '';
+
+          const captureRect = (el: HTMLElement) => {
+            const r = el.getBoundingClientRect();
+            return { top: r.top, left: r.left, bottom: r.bottom, right: r.right };
+          };
+
+          const handleCellMouseEnter = (e: React.MouseEvent<HTMLDivElement>) => {
+            if (!hasNote || pinnedNote) return;
+            setHoveredNote({
+              habitId: habit.id,
+              habitTitle: habit.title,
+              dateStr: dStr,
+              note: noteText,
+              rect: captureRect(e.currentTarget),
+            });
+          };
+
+          const handleCellMouseLeave = () => {
+            if (hoveredNote?.habitId === habit.id && hoveredNote?.dateStr === dStr) {
+              setHoveredNote(null);
+            }
+          };
+
+          const renderNoteIndicator = () =>
+            hasNote ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setHoveredNote(null);
+                  const rect = captureRect(e.currentTarget);
+                  setPinnedNote((prev) =>
+                    prev && prev.habitId === habit.id && prev.dateStr === dStr
+                      ? null
+                      : {
+                          habitId: habit.id,
+                          habitTitle: habit.title,
+                          dateStr: dStr,
+                          note: noteText,
+                          rect,
+                        }
+                  );
+                }}
+                aria-label={`View note for ${habit.title} on ${dayLabel}`}
+                title={`View note: ${noteText.slice(0, 120)}`}
+                className="absolute -top-1 -right-1 z-10 w-4 h-4 rounded-full flex items-center justify-center bg-card border border-accent-soft hover:border-accent transition-colors"
+              >
+                <span className="w-2 h-2 rounded-full bg-accent" aria-hidden="true" />
+              </button>
+            ) : null;
 
           const toggleSkip = () => {
             if (!canSkipDate) return;
@@ -179,28 +275,37 @@ export function WeeklyGrid({
           if (isSkipped) {
             return (
               <td key={dStr} className={`py-2 px-1 text-center align-middle ${todayCellClass}`}>
-                <button
-                  type="button"
-                  disabled={isDisabledInSkipMode}
-                  onClick={handleCellClick}
-                  onContextMenu={handleCellContextMenu}
-                  aria-pressed={isSkipMode ? true : false}
-                  aria-label={
-                    isSkipMode
-                      ? `${habit.title} on ${dayLabel}: skipped. Clear skipped status`
-                      : isDont
-                        ? `${habit.title} on ${dayLabel}: skipped. Mark as clean`
-                        : `${habit.title} on ${dayLabel}: skipped. Mark complete`
-                  }
-                  title={
-                    isSkipMode
-                      ? 'Skipped. Click to clear skipped status'
-                      : 'Skipped (streak protected). Click to log or Shift+click to unskip'
-                  }
-                  className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-[8px] inline-flex items-center justify-center transition-[background-color,border-color,color,transform] duration-150 active:scale-95 touch-manipulation border border-dashed border-strong bg-subtle text-sub hover:border-accent hover:text-main disabled:opacity-45"
+                <div
+                  className="relative inline-flex"
+                  onMouseEnter={handleCellMouseEnter}
+                  onMouseLeave={handleCellMouseLeave}
                 >
-                  <SkipForward className="w-4 h-4 stroke-[2.25]" aria-hidden="true" />
-                </button>
+                  <button
+                    type="button"
+                    disabled={isDisabledInSkipMode}
+                    onClick={handleCellClick}
+                    onContextMenu={handleCellContextMenu}
+                    aria-pressed={isSkipMode ? true : false}
+                    aria-label={
+                      (isSkipMode
+                        ? `${habit.title} on ${dayLabel}: skipped. Clear skipped status`
+                        : isDont
+                          ? `${habit.title} on ${dayLabel}: skipped. Mark as clean`
+                          : `${habit.title} on ${dayLabel}: skipped. Mark complete`) +
+                      noteAriaSuffix
+                    }
+                    title={
+                      (isSkipMode
+                        ? 'Skipped. Click to clear skipped status'
+                        : 'Skipped (streak protected). Click to log or Shift+click to unskip') +
+                      noteTitleSuffix
+                    }
+                    className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-[8px] inline-flex items-center justify-center transition-[background-color,border-color,color,transform] duration-150 active:scale-95 touch-manipulation border border-dashed border-strong bg-subtle text-sub hover:border-accent hover:text-main disabled:opacity-45"
+                  >
+                    <SkipForward className="w-4 h-4 stroke-[2.25]" aria-hidden="true" />
+                  </button>
+                  {renderNoteIndicator()}
+                </div>
               </td>
             );
           }
@@ -208,6 +313,59 @@ export function WeeklyGrid({
           if (isDont) {
             return (
               <td key={dStr} className={`py-2 px-1 text-center align-middle ${todayCellClass}`}>
+                <div
+                  className="relative inline-flex"
+                  onMouseEnter={handleCellMouseEnter}
+                  onMouseLeave={handleCellMouseLeave}
+                >
+                  <button
+                    type="button"
+                    disabled={isDisabledInSkipMode}
+                    onClick={handleCellClick}
+                    onContextMenu={handleCellContextMenu}
+                    aria-pressed={isSkipMode ? false : isCompleted}
+                    aria-label={
+                      (isSkipMode
+                        ? `${habit.title} on ${dayLabel}: ${isSlippedUp ? 'slipped' : 'clean'}. Mark as skipped`
+                        : isSlippedUp
+                          ? `${habit.title} on ${dayLabel}: slipped. Mark as clean`
+                          : `${habit.title} on ${dayLabel}: clean. Mark as slipped`) +
+                      noteAriaSuffix
+                    }
+                    title={
+                      (isDisabledInSkipMode
+                        ? 'Future dates cannot be skipped'
+                        : isSkipMode
+                          ? 'Click to mark day as skipped'
+                          : isSlippedUp
+                            ? 'Slipped. Click to mark clean (Shift+click to skip)'
+                            : 'Clean. Click if you slipped (Shift+click to skip)') + noteTitleSuffix
+                    }
+                    className={`w-11 h-11 min-w-[44px] min-h-[44px] rounded-[8px] inline-flex items-center justify-center transition-[background-color,border-color,color,transform] duration-150 active:scale-95 touch-manipulation border disabled:opacity-45 ${
+                      isSlippedUp
+                        ? 'bg-destructive text-[var(--destructive-fg)] border-[var(--destructive)]'
+                        : 'bg-positive-soft text-positive border-[var(--positive)]/40 hover:border-[var(--positive)]'
+                    }`}
+                  >
+                    {isSlippedUp ? (
+                      <ShieldAlert className="w-4 h-4 stroke-[2.25]" aria-hidden="true" />
+                    ) : (
+                      <ShieldCheck className="w-4 h-4 stroke-[2.25]" aria-hidden="true" />
+                    )}
+                  </button>
+                  {renderNoteIndicator()}
+                </div>
+              </td>
+            );
+          }
+
+          return (
+            <td key={dStr} className={`py-2 px-1 text-center align-middle ${todayCellClass}`}>
+              <div
+                className="relative inline-flex"
+                onMouseEnter={handleCellMouseEnter}
+                onMouseLeave={handleCellMouseLeave}
+              >
                 <button
                   type="button"
                   disabled={isDisabledInSkipMode}
@@ -215,74 +373,37 @@ export function WeeklyGrid({
                   onContextMenu={handleCellContextMenu}
                   aria-pressed={isSkipMode ? false : isCompleted}
                   aria-label={
-                    isSkipMode
-                      ? `${habit.title} on ${dayLabel}: ${isSlippedUp ? 'slipped' : 'clean'}. Mark as skipped`
-                      : isSlippedUp
-                        ? `${habit.title} on ${dayLabel}: slipped. Mark as clean`
-                        : `${habit.title} on ${dayLabel}: clean. Mark as slipped`
+                    (isSkipMode
+                      ? `${habit.title} on ${dayLabel}: ${isCompleted ? 'completed' : 'incomplete'}. Mark as skipped`
+                      : isCompleted
+                        ? `${habit.title} on ${dayLabel}: completed. Mark incomplete`
+                        : `${habit.title} on ${dayLabel}: incomplete. Mark complete`) +
+                    noteAriaSuffix
                   }
                   title={
-                    isDisabledInSkipMode
+                    (isDisabledInSkipMode
                       ? 'Future dates cannot be skipped'
                       : isSkipMode
                         ? 'Click to mark day as skipped'
-                        : isSlippedUp
-                          ? 'Slipped. Click to mark clean (Shift+click to skip)'
-                          : 'Clean. Click if you slipped (Shift+click to skip)'
+                        : isCompleted
+                          ? 'Completed. Click to mark incomplete (Shift+click to skip)'
+                          : 'Incomplete. Click to complete (Shift+click to skip)') + noteTitleSuffix
                   }
                   className={`w-11 h-11 min-w-[44px] min-h-[44px] rounded-[8px] inline-flex items-center justify-center transition-[background-color,border-color,color,transform] duration-150 active:scale-95 touch-manipulation border disabled:opacity-45 ${
-                    isSlippedUp
-                      ? 'bg-destructive text-[var(--destructive-fg)] border-[var(--destructive)]'
-                      : 'bg-positive-soft text-positive border-[var(--positive)]/40 hover:border-[var(--positive)]'
+                    isCompleted
+                      ? 'bg-positive text-[var(--positive-fg)] border-[var(--positive)]'
+                      : 'bg-input text-transparent border-main hover:border-strong'
                   }`}
                 >
-                  {isSlippedUp ? (
-                    <ShieldAlert className="w-4 h-4 stroke-[2.25]" aria-hidden="true" />
-                  ) : (
-                    <ShieldCheck className="w-4 h-4 stroke-[2.25]" aria-hidden="true" />
-                  )}
+                  <Check
+                    className={`w-4 h-4 stroke-[2.75] transition-opacity duration-150 ${
+                      isCompleted ? 'opacity-100' : 'opacity-0'
+                    }`}
+                    aria-hidden="true"
+                  />
                 </button>
-              </td>
-            );
-          }
-
-          return (
-            <td key={dStr} className={`py-2 px-1 text-center align-middle ${todayCellClass}`}>
-              <button
-                type="button"
-                disabled={isDisabledInSkipMode}
-                onClick={handleCellClick}
-                onContextMenu={handleCellContextMenu}
-                aria-pressed={isSkipMode ? false : isCompleted}
-                aria-label={
-                  isSkipMode
-                    ? `${habit.title} on ${dayLabel}: ${isCompleted ? 'completed' : 'incomplete'}. Mark as skipped`
-                    : isCompleted
-                      ? `${habit.title} on ${dayLabel}: completed. Mark incomplete`
-                      : `${habit.title} on ${dayLabel}: incomplete. Mark complete`
-                }
-                title={
-                  isDisabledInSkipMode
-                    ? 'Future dates cannot be skipped'
-                    : isSkipMode
-                      ? 'Click to mark day as skipped'
-                      : isCompleted
-                        ? 'Completed. Click to mark incomplete (Shift+click to skip)'
-                        : 'Incomplete. Click to complete (Shift+click to skip)'
-                }
-                className={`w-11 h-11 min-w-[44px] min-h-[44px] rounded-[8px] inline-flex items-center justify-center transition-[background-color,border-color,color,transform] duration-150 active:scale-95 touch-manipulation border disabled:opacity-45 ${
-                  isCompleted
-                    ? 'bg-positive text-[var(--positive-fg)] border-[var(--positive)]'
-                    : 'bg-input text-transparent border-main hover:border-strong'
-                }`}
-              >
-                <Check
-                  className={`w-4 h-4 stroke-[2.75] transition-opacity duration-150 ${
-                    isCompleted ? 'opacity-100' : 'opacity-0'
-                  }`}
-                  aria-hidden="true"
-                />
-              </button>
+                {renderNoteIndicator()}
+              </div>
             </td>
           );
         })}
@@ -495,11 +616,75 @@ export function WeeklyGrid({
                   </span>
                   <span>Skipped</span>
                 </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    className="w-3.5 h-3.5 rounded-full bg-card border border-accent-soft inline-flex items-center justify-center"
+                    aria-hidden="true"
+                  >
+                    <span className="w-2 h-2 rounded-full bg-accent" />
+                  </span>
+                  <span>Note</span>
+                </span>
               </div>
             </div>
           </>
         )}
       </div>
+
+      {/* Hover or Pinned Note Preview Popover */}
+      {(pinnedNote || hoveredNote) &&
+        (() => {
+          const active = pinnedNote ?? hoveredNote!;
+          const isPinned = Boolean(pinnedNote);
+          const viewportW = typeof window !== 'undefined' ? window.innerWidth : 1024;
+          const popoverWidth = 288;
+          const clampedLeft = Math.min(
+            Math.max(
+              12,
+              active.rect.left + (active.rect.right - active.rect.left) / 2 - popoverWidth / 2
+            ),
+            Math.max(12, viewportW - popoverWidth - 12)
+          );
+          const topPos = active.rect.bottom + 8;
+
+          return (
+            <div
+              ref={isPinned ? pinnedPopoverRef : undefined}
+              role={isPinned ? 'dialog' : 'tooltip'}
+              aria-label={`Check-in note for ${active.habitTitle} on ${formatShortDate(active.dateStr)}`}
+              style={{ top: `${topPos}px`, left: `${clampedLeft}px`, width: `${popoverWidth}px` }}
+              className={`fixed z-40 rounded-[12px] border border-main bg-card p-3.5 shadow-dialog ${
+                isPinned ? '' : 'pointer-events-none'
+              }`}
+            >
+              <div className="flex items-start justify-between gap-2 mb-1.5">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <StickyNote className="w-3.5 h-3.5 text-accent shrink-0" aria-hidden="true" />
+                  <span className="text-xs font-medium text-main truncate">
+                    {active.habitTitle} &middot; {formatShortDate(active.dateStr)}
+                  </span>
+                </div>
+                {isPinned && (
+                  <button
+                    type="button"
+                    onClick={() => setPinnedNote(null)}
+                    aria-label="Close note preview"
+                    className="w-6 h-6 flex items-center justify-center rounded-[6px] text-sub hover:text-main hover:bg-subtle transition-colors shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+              <p
+                className={`text-xs text-sub leading-relaxed whitespace-pre-wrap break-words ${
+                  isPinned ? 'max-h-48 overflow-y-auto' : 'line-clamp-4'
+                }`}
+              >
+                {active.note}
+              </p>
+            </div>
+          );
+        })()}
     </section>
   );
 }

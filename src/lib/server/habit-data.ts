@@ -68,6 +68,7 @@ export interface DbLogRecord {
   completed: boolean;
   value: number;
   status?: HabitLogStatus | null;
+  note?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -194,6 +195,7 @@ export function mapDbHabitRow(h: DbHabitRecord): Habit {
 export function mapDbLogRow(l: DbLogRecord): HabitLog {
   const status: HabitLogStatus =
     l.status === 'skipped' ? 'skipped' : l.completed ? 'completed' : 'incomplete';
+  const note = typeof l.note === 'string' && l.note.trim().length > 0 ? l.note.trim() : null;
   return {
     id: l.id,
     habit_id: l.habit_id,
@@ -201,6 +203,7 @@ export function mapDbLogRow(l: DbLogRecord): HabitLog {
     completed: status === 'skipped' ? false : Boolean(l.completed),
     value: status === 'skipped' ? 0 : Number(l.value) || 0,
     status,
+    ...(note !== null ? { note } : {}),
     created_at: l.created_at,
     updated_at: l.updated_at,
   };
@@ -366,7 +369,7 @@ export async function loadInitialHabitData(): Promise<InitialHabitDataResult> {
     readLogs((start, end) =>
       supabase
         .from('habit_logs')
-        .select('id, habit_id, date, completed, value, status, created_at, updated_at')
+        .select('id, habit_id, date, completed, value, status, note, created_at, updated_at')
         .eq('user_id', authUser.id)
         .gte('date', windowStartDateStr)
         .order('date', { ascending: false })

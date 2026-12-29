@@ -10,6 +10,7 @@ import type {
 import { isValidUuid } from '../auth/validation';
 import { parseHabitDescription, serializeHabitDescription } from './habit-serialization';
 import { isPlannerNoteExpired } from './date';
+import { normalizeHabitLogNote } from './habit-input';
 import { generateId } from './storage';
 
 export const EXPORT_SCHEMA_VERSION = 1 as const;
@@ -78,6 +79,7 @@ export interface CsvColumnMapping {
   targetValue: string | null;
   targetUnit: string | null;
   archived: string | null;
+  note: string | null;
 }
 
 export interface MatchedHabitSummary {
@@ -115,6 +117,7 @@ export const CSV_EXPORT_HEADERS = [
   'date',
   'completed',
   'value',
+  'note',
 ] as const;
 
 /**
@@ -296,6 +299,7 @@ export function buildCsvExport(
       escapeCsvCell(log.date, false),
       escapeCsvCell(Boolean(log.completed), false),
       escapeCsvCell(Number(log.value) || 0, false),
+      escapeCsvCell(log.note ?? '', true),
     ];
     lines.push(row.join(','));
   }
@@ -453,6 +457,7 @@ export function detectCsvColumnMapping(headers: string[]): CsvColumnMapping {
     targetValue: findMatchingHeader(headers, ['target_value', 'target', 'goal_value']),
     targetUnit: findMatchingHeader(headers, ['target_unit', 'unit', 'units']),
     archived: findMatchingHeader(headers, ['archived', 'is_archived']),
+    note: findMatchingHeader(headers, ['note', 'notes', 'comment', 'comments', 'memo', 'journal']),
   };
 }
 
@@ -812,6 +817,7 @@ export function previewJsonImport(
     }
 
     const completed = Boolean(obj.completed);
+    const normalizedNote = typeof obj.note === 'string' ? normalizeHabitLogNote(obj.note) : null;
     const key = `${resolvedHabitId}_${date}`;
     if (dedupedLogs.has(key)) {
       intraFileDuplicateCount++;
@@ -822,6 +828,7 @@ export function previewJsonImport(
       date,
       completed,
       value,
+      ...(normalizedNote !== null ? { note: normalizedNote } : {}),
       created_at:
         typeof obj.created_at === 'string' && !Number.isNaN(Date.parse(obj.created_at))
           ? obj.created_at
@@ -1074,6 +1081,9 @@ export function previewCsvImport(
       maxValByHabitId.set(habitId, finalValue);
     }
 
+    const rawNote = getCell(row, mapping.note);
+    const normalizedNote = normalizeHabitLogNote(rawNote);
+
     const key = `${habitId}_${date}`;
     if (dedupedLogs.has(key)) {
       intraFileDuplicateCount++;
@@ -1084,6 +1094,7 @@ export function previewCsvImport(
       date,
       completed,
       value: finalValue,
+      ...(normalizedNote !== null ? { note: normalizedNote } : {}),
       created_at: nowIso,
       updated_at: nowIso,
     });

@@ -174,6 +174,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     isHistoryLoaded,
     toggleHabit,
     saveHabitLogsBatch,
+    saveHabitLogNote,
     addHabit,
     updateHabit,
     archiveHabit,
@@ -604,6 +605,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
                   focusRequestId={focusRequestId}
                   onFocusIndex={setFocusedIndex}
                   onToggleHabit={toggleHabit}
+                  onSaveHabitLogNote={saveHabitLogNote}
                   onEditHabit={handleEditHabit}
                   onArchiveHabit={archiveHabit}
                   onDeleteHabit={deleteHabit}

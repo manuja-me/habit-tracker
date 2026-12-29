@@ -28,6 +28,7 @@ interface DailyHabitsListProps {
     value?: number,
     status?: HabitLogStatus
   ) => void;
+  onSaveHabitLogNote?: (habitId: string, date: string, note: string | null) => void;
   onEditHabit: (habit: Habit) => void;
   onArchiveHabit: (habitId: string) => void;
   onDeleteHabit: (habitId: string) => void;
@@ -64,6 +65,7 @@ export function DailyHabitsList({
   focusRequestId = 0,
   onFocusIndex,
   onToggleHabit,
+  onSaveHabitLogNote,
   onEditHabit,
   onArchiveHabit,
   onDeleteHabit,
@@ -237,6 +239,7 @@ export function DailyHabitsList({
               onRegisterToggleButton={registerToggleButton}
               onFocusRow={handleFocusRow}
               onToggle={onToggleHabit}
+              onSaveNote={onSaveHabitLogNote}
               onEdit={onEditHabit}
               onArchive={onArchiveHabit}
               onDelete={onDeleteHabit}
