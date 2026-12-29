@@ -243,10 +243,8 @@ test('actions.ts validates UUIDs, numeric bounds, cross-row ownership, and suppr
     'utf8'
   );
   assert.ok(
-    habitDataSource.includes(
-      "select('id, habit_id, date, completed, value, status, created_at, updated_at')"
-    ),
-    'habit-data.ts must select status column from habit_logs'
+    habitDataSource.includes('fetchActiveHabitLogs('),
+    'habit-data.ts must load habit_logs via fetchActiveHabitLogs (which selects status column)'
   );
 
   const reorder = extractExportedFunction(actionsSource, 'reorderHabitsAction');

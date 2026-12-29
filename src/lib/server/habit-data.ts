@@ -16,6 +16,7 @@ import {
   isPlannerNoteExpired,
 } from '../utils/date';
 import { parseHabitDescription } from '../utils/habit-serialization';
+import { fetchActiveHabitLogs } from './log-sync';
 
 export interface AppUser {
   id: string;
@@ -82,11 +83,6 @@ export interface DbDayNoteRecord {
 export const RECENT_LOG_WINDOW_DAYS = 60;
 export const MAX_HISTORY_DAYS = 370;
 
-export type LogPage = {
-  data: DbLogRecord[] | null;
-  error: { code: string; message: string } | null;
-};
-
 export interface InitialHabitDataResult {
   isConfigured: boolean;
   user: ActionUserSummary | null;
@@ -143,18 +139,6 @@ export function toActionUserSummary(user: AppUser): ActionUserSummary {
     avatarUrl: user.avatarUrl,
     provider: user.provider,
   };
-}
-
-export async function readLogs(readPage: (start: number, end: number) => PromiseLike<LogPage>) {
-  const rows: DbLogRecord[] = [];
-  const pageSize = 500;
-  for (;;) {
-    const page = await readPage(rows.length, rows.length + pageSize - 1);
-    if (page.error) return { data: null, error: page.error };
-    if (!page.data?.length) return { data: rows, error: null };
-    rows.push(...page.data);
-    if (page.data.length < pageSize) return { data: rows, error: null };
-  }
 }
 
 export function formatCutoffDate(now: Date, daysAgo: number): string {
@@ -363,16 +347,12 @@ export async function loadInitialHabitData(): Promise<InitialHabitDataResult> {
       .select('*')
       .eq('user_id', authUser.id)
       .order('sort_order', { ascending: true }),
-    readLogs((start, end) =>
-      supabase
-        .from('habit_logs')
-        .select('id, habit_id, date, completed, value, status, created_at, updated_at')
-        .eq('user_id', authUser.id)
-        .gte('date', windowStartDateStr)
-        .order('date', { ascending: false })
-        .order('id')
-        .range(start, end)
-    ),
+    fetchActiveHabitLogs({
+      supabase,
+      userId: authUser.id,
+      cutoffDateStr: windowStartDateStr,
+      now,
+    }),
     supabase
       .from('day_notes')
       .select('date, content, created_at, updated_at')
