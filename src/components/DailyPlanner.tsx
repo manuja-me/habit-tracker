@@ -371,7 +371,7 @@ export const DailyPlanner = React.memo(function DailyPlanner({
         <div
           role="group"
           aria-label="Planner date range"
-          className="inline-flex items-center rounded-[8px] border border-main bg-card p-0.5"
+          className="inline-flex items-center rounded-[8px] border border-control bg-card p-0.5"
         >
           <button
             type="button"
