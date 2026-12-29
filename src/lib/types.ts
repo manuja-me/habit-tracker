@@ -7,6 +7,8 @@ export type HabitType = 'boolean' | 'number';
 
 export type HabitNature = 'do' | 'dont';
 
+export type HabitTimeOfDay = 'morning' | 'afternoon' | 'evening' | 'anytime';
+
 export interface WeaningConfig {
   enabled: boolean;
   protocol: 'exponential' | 'linear' | 'rapid' | 'custom' | 'none';
@@ -18,6 +20,7 @@ export interface Habit {
   title: string;
   description?: string;
   category: HabitCategory;
+  time_of_day?: HabitTimeOfDay;
   color: string;
   icon: string;
   type: HabitType;
@@ -88,6 +91,13 @@ export interface HeatmapDay {
   completedHabits: string[];
 }
 
+export interface PausePeriod {
+  id: string;
+  start_date: string; // YYYY-MM-DD (inclusive)
+  end_date: string; // YYYY-MM-DD (inclusive, start_date <= end_date)
+  label?: string; // Optional short label, e.g. "Holiday travel"
+}
+
 export type ProjectStatus = 'active' | 'planned';
 
 export type ProjectGroupKind = 'org' | 'person';
@@ -115,3 +125,5 @@ export interface Project {
   order: number;
   created_at: string;
 }
+
+export type ActionErrorKind = 'retryable' | 'permanent' | 'auth';

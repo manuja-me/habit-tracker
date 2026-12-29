@@ -125,6 +125,7 @@ test('mapDbHabitRow preserves weekly_target, parses quit metadata, and applies d
     title: 'Strength Training',
     description: 'Lift weights',
     category: 'fitness',
+    time_of_day: 'anytime',
     color: '#A83B24',
     icon: 'Dumbbell',
     type: 'number',
@@ -141,6 +142,29 @@ test('mapDbHabitRow preserves weekly_target, parses quit metadata, and applies d
     created_at: '2026-01-01T00:00:00.000Z',
     updated_at: '2026-01-05T00:00:00.000Z',
   });
+
+  const morningHabit = mapDbHabitRow({
+    id: HABIT_WEEKLY_ID,
+    user_id: USER_ID,
+    title: 'Morning Stretch',
+    description: '',
+    category: 'health',
+    time_of_day: 'morning',
+    color: '#A83B24',
+    icon: 'Flame',
+    type: 'boolean',
+    target_value: 1,
+    target_unit: '',
+    frequency: 'daily',
+    custom_days: [],
+    weekly_target: null,
+    replacement_habit_id: null,
+    archived: false,
+    sort_order: 0,
+    created_at: '2026-01-01T00:00:00.000Z',
+    updated_at: null,
+  });
+  assert.equal(morningHabit.time_of_day, 'morning');
 
   const quitHabit = mapDbHabitRow({
     id: HABIT_QUIT_ID,

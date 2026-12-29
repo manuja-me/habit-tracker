@@ -14,6 +14,7 @@ import type {
   HabitStats,
   HeatmapCalendarDay,
   HeatmapDay,
+  PausePeriod,
   StatsCalendarDay,
   StatsCalendarWindow,
 } from '../types';
@@ -25,6 +26,7 @@ import {
   isWeeklyQuotaHabit,
   getWeeklyTarget,
 } from './date';
+import { isDateInPausePeriod } from './pause-periods';
 
 export interface WeeklyQuotaProgress {
   completed: number;
@@ -41,7 +43,8 @@ export function getWeeklyQuotaProgress(
   logs: Record<string, HabitLog>,
   referenceDateStr: string = getTodayDateString(),
   todayStr: string = getTodayDateString(),
-  createdDateStr?: string
+  createdDateStr?: string,
+  pausePeriods?: readonly PausePeriod[]
 ): WeeklyQuotaProgress {
   const target = getWeeklyTarget(habit);
   const weekDays = getWeekDays(referenceDateStr);
@@ -50,7 +53,7 @@ export function getWeeklyQuotaProgress(
   let completed = 0;
 
   for (const dStr of weekDays) {
-    if (isDaySuccessful(habit, dStr, logs, effectiveTodayStr, createdStr)) {
+    if (isDaySuccessful(habit, dStr, logs, effectiveTodayStr, createdStr, pausePeriods)) {
       completed++;
     }
   }
@@ -71,34 +74,49 @@ export function isWeeklyHabitSatisfiedForWeek(
   dateStr: string,
   logs: Record<string, HabitLog>,
   todayStr: string = getTodayDateString(),
-  createdDateStr?: string
+  createdDateStr?: string,
+  pausePeriods?: readonly PausePeriod[]
 ): boolean {
   if (!isWeeklyQuotaHabit(habit)) return false;
-  return getWeeklyQuotaProgress(habit, logs, dateStr, todayStr, createdDateStr).isMet;
+  return getWeeklyQuotaProgress(habit, logs, dateStr, todayStr, createdDateStr, pausePeriods).isMet;
 }
 
 /**
- * Checks if a habit was explicitly marked as skipped on a specific date.
+ * Checks if a habit was explicitly marked as skipped or covered by a global pause period on a specific date.
  * Future dates and dates before habit creation can never be skipped.
+ * During a global pause period:
+ * - Quit ('dont') habits are always treated as neutral paused days so they neither artificially increment clean streaks nor record false slips.
+ * - Build ('do') habits are treated as neutral paused days unless the user voluntarily logged a completion.
  */
 export function isDaySkipped(
   habit: Habit,
   dateStr: string,
   logs: Record<string, HabitLog>,
   todayStr: string = getTodayDateString(),
-  createdDateStr?: string
+  createdDateStr?: string,
+  pausePeriods?: readonly PausePeriod[]
 ): boolean {
   const createdStr = createdDateStr || getHabitCreatedDateString(habit, todayStr);
   if (dateStr < createdStr || dateStr > todayStr) {
     return false;
   }
-  return logs[`${habit.id}_${dateStr}`]?.status === 'skipped';
+  const log = logs[`${habit.id}_${dateStr}`];
+  if (log?.status === 'skipped') {
+    return true;
+  }
+  if (isDateInPausePeriod(dateStr, pausePeriods)) {
+    if (habit.nature === 'dont') {
+      return true;
+    }
+    return !log?.completed;
+  }
+  return false;
 }
 
 /**
  * Checks if a habit was successful (clean/completed) on a specific date.
  * A habit can only be successful on or after its creation date and not in the future.
- * Skipped days are neutral and never count as successful completions.
+ * Skipped and paused days are neutral and never count as successful completions (except voluntary build completions).
  * For 'do' habits: requires log?.completed === true.
  * For 'dont' (addiction/quit) habits: clean by default on/after creation date unless explicitly logged as a slip-up.
  */
@@ -107,7 +125,8 @@ export function isDaySuccessful(
   dateStr: string,
   logs: Record<string, HabitLog>,
   todayStr: string = getTodayDateString(),
-  createdDateStr?: string
+  createdDateStr?: string,
+  pausePeriods?: readonly PausePeriod[]
 ): boolean {
   const createdStr = createdDateStr || getHabitCreatedDateString(habit, todayStr);
 
@@ -121,10 +140,11 @@ export function isDaySuccessful(
     return false;
   }
 
-  const log = logs[`${habit.id}_${dateStr}`];
-  if (log?.status === 'skipped') {
+  if (isDaySkipped(habit, dateStr, logs, todayStr, createdStr, pausePeriods)) {
     return false;
   }
+
+  const log = logs[`${habit.id}_${dateStr}`];
 
   if (habit.nature === 'dont') {
     if (habit.type === 'number') {
@@ -156,7 +176,8 @@ export function evaluateHabitDayState(
   logs: Record<string, HabitLog>,
   todayStr: string = getTodayDateString(),
   createdDateStr?: string,
-  dayOfWeekOverride?: number
+  dayOfWeekOverride?: number,
+  pausePeriods?: readonly PausePeriod[]
 ): HabitDayState {
   const createdStr = createdDateStr || getHabitCreatedDateString(habit, todayStr);
 
@@ -164,15 +185,15 @@ export function evaluateHabitDayState(
     return 'not_due';
   }
 
-  if (isDaySkipped(habit, dateStr, logs, todayStr, createdStr)) {
+  if (isDaySkipped(habit, dateStr, logs, todayStr, createdStr, pausePeriods)) {
     return 'skipped';
   }
 
-  if (isDaySuccessful(habit, dateStr, logs, todayStr, createdStr)) {
+  if (isDaySuccessful(habit, dateStr, logs, todayStr, createdStr, pausePeriods)) {
     return 'completed';
   }
 
-  if (isWeeklyHabitSatisfiedForWeek(habit, dateStr, logs, todayStr, createdStr)) {
+  if (isWeeklyHabitSatisfiedForWeek(habit, dateStr, logs, todayStr, createdStr, pausePeriods)) {
     return 'quota_satisfied';
   }
 
@@ -224,7 +245,8 @@ export interface DayOfWeekPerformance {
 export function calculateDayOfWeekPerformance(
   habits: Habit[],
   logs: Record<string, HabitLog>,
-  referenceDate: Date = new Date()
+  referenceDate: Date = new Date(),
+  pausePeriods?: readonly PausePeriod[]
 ): DayOfWeekPerformance[] {
   const dayCounts = [0, 0, 0, 0, 0, 0, 0];
   const dayTotals = [0, 0, 0, 0, 0, 0, 0];
@@ -241,7 +263,15 @@ export function calculateDayOfWeekPerformance(
     const dayIdx = d.getDay();
 
     for (const h of activeHabits) {
-      const state = evaluateHabitDayState(h, dStr, logs, todayStr, createdMap.get(h.id), dayIdx);
+      const state = evaluateHabitDayState(
+        h,
+        dStr,
+        logs,
+        todayStr,
+        createdMap.get(h.id),
+        dayIdx,
+        pausePeriods
+      );
       if (state === 'completed') {
         dayTotals[dayIdx]++;
         dayCounts[dayIdx]++;
@@ -315,13 +345,21 @@ function calculateWeeklyHabitStats(
   habit: Habit,
   logs: Record<string, HabitLog>,
   now: Date,
-  calendarWindow?: StatsCalendarWindow
+  calendarWindow?: StatsCalendarWindow,
+  pausePeriods?: readonly PausePeriod[]
 ): HabitStats {
   const effectiveNow = calendarWindow?.referenceDate ?? now;
   const todayStr = calendarWindow?.todayStr ?? format(effectiveNow, 'yyyy-MM-dd');
   const createdDateStr = getHabitCreatedDateString(habit, todayStr);
   const todayLog = logs[`${habit.id}_${todayStr}`];
-  const isCompletedToday = isDaySuccessful(habit, todayStr, logs, todayStr, createdDateStr);
+  const isCompletedToday = isDaySuccessful(
+    habit,
+    todayStr,
+    logs,
+    todayStr,
+    createdDateStr,
+    pausePeriods
+  );
   const todayValue = todayLog?.value ?? 0;
 
   if (createdDateStr > todayStr) {
@@ -389,6 +427,7 @@ function calculateWeeklyHabitStats(
 
     let weekCompletions = 0;
     let weekActiveDays = 0;
+    let weekPausedDays = 0;
     let activeDaysIn30 = 0;
     let completedDaysIn30 = 0;
 
@@ -396,14 +435,19 @@ function calculateWeeklyHabitStats(
       const dStr = weekDays ? weekDays[d] : format(addDays(fallbackWeekStart!, d), 'yyyy-MM-dd');
       if (dStr > todayStr) continue;
 
-      const skipped = isDaySkipped(habit, dStr, logs, todayStr, createdDateStr);
-      if (skipped) continue;
+      const skipped = isDaySkipped(habit, dStr, logs, todayStr, createdDateStr, pausePeriods);
+      if (skipped) {
+        if (dStr >= effectiveCreatedStr && isDateInPausePeriod(dStr, pausePeriods)) {
+          weekPausedDays++;
+        }
+        continue;
+      }
 
       if (dStr >= effectiveCreatedStr) {
         weekActiveDays++;
       }
 
-      const passed = isDaySuccessful(habit, dStr, logs, todayStr, createdDateStr);
+      const passed = isDaySuccessful(habit, dStr, logs, todayStr, createdDateStr, pausePeriods);
       if (dStr >= effectiveCreatedStr && passed) {
         weekCompletions++;
         totalCompletions++;
@@ -417,7 +461,7 @@ function calculateWeeklyHabitStats(
 
     if (weekActiveDays > 0) {
       const met = weekCompletions >= target;
-      if (weekOffset > 0 || met) {
+      if (met || (weekOffset > 0 && weekPausedDays === 0)) {
         weekMetFlags.push(met);
         const adherence = Math.min(1, weekCompletions / target);
         strengthSum += adherence * strengthWeight;
@@ -484,17 +528,25 @@ export function calculateHabitStats(
   habit: Habit,
   logs: Record<string, HabitLog>,
   now: Date = new Date(),
-  calendarWindow?: StatsCalendarWindow
+  calendarWindow?: StatsCalendarWindow,
+  pausePeriods?: readonly PausePeriod[]
 ): HabitStats {
   if (isWeeklyQuotaHabit(habit)) {
-    return calculateWeeklyHabitStats(habit, logs, now, calendarWindow);
+    return calculateWeeklyHabitStats(habit, logs, now, calendarWindow, pausePeriods);
   }
 
   const effectiveNow = calendarWindow?.referenceDate ?? now;
   const todayStr = calendarWindow?.todayStr ?? format(effectiveNow, 'yyyy-MM-dd');
   const createdDateStr = getHabitCreatedDateString(habit, todayStr);
   const todayLog = logs[`${habit.id}_${todayStr}`];
-  const isCompletedToday = isDaySuccessful(habit, todayStr, logs, todayStr, createdDateStr);
+  const isCompletedToday = isDaySuccessful(
+    habit,
+    todayStr,
+    logs,
+    todayStr,
+    createdDateStr,
+    pausePeriods
+  );
   const todayValue = todayLog?.value ?? 0;
 
   // Archived non-weekly habits are never due (isHabitDueOnDate returns false on every day).
@@ -549,11 +601,11 @@ export function calculateHabitStats(
       continue;
     }
 
-    if (isDaySkipped(habit, dStr, logs, todayStr, createdDateStr)) {
+    if (isDaySkipped(habit, dStr, logs, todayStr, createdDateStr, pausePeriods)) {
       continue;
     }
 
-    const isPassed = isDaySuccessful(habit, dStr, logs, todayStr, createdDateStr);
+    const isPassed = isDaySuccessful(habit, dStr, logs, todayStr, createdDateStr, pausePeriods);
 
     if (i <= daysSinceCreation) {
       if (isPassed) {
@@ -622,21 +674,23 @@ export interface HabitStatsCache {
     logs: Record<string, HabitLog>,
     habitLogVersions: Record<string, number>,
     todayStr?: string,
-    now?: Date
+    now?: Date,
+    pausePeriods?: readonly PausePeriod[]
   ): Record<string, HabitStats>;
   clear(): void;
 }
 
 /**
  * Creates a per-habit stats cache keyed by habit object reference, per-habit log revision,
- * and calendar day (`todayStr`). Recomputes only habits whose cache key changed and shares
- * one lazily-built StatsCalendarWindow across all recomputed habits for the day.
+ * calendar day (`todayStr`), and `pausePeriods` reference. Recomputes only habits whose cache key
+ * changed and shares one lazily-built StatsCalendarWindow across all recomputed habits for the day.
  */
 export function createHabitStatsCache(
   computeStats: typeof calculateHabitStats = calculateHabitStats
 ): HabitStatsCache {
   let cachedTodayStr: string | null = null;
   let cachedCalendarWindow: StatsCalendarWindow | null = null;
+  let cachedPausePeriods: readonly PausePeriod[] | undefined = undefined;
   let entries = new Map<string, HabitStatsCacheEntry>();
   let previousMap: Record<string, HabitStats> | null = null;
 
@@ -646,7 +700,8 @@ export function createHabitStatsCache(
       logs: Record<string, HabitLog>,
       habitLogVersions: Record<string, number>,
       todayStr?: string,
-      now?: Date
+      now?: Date,
+      pausePeriods?: readonly PausePeriod[]
     ): Record<string, HabitStats> {
       const effectiveNow = now ?? (todayStr ? parseISO(todayStr) : new Date());
       const effectiveTodayStr = todayStr ?? format(effectiveNow, 'yyyy-MM-dd');
@@ -655,6 +710,11 @@ export function createHabitStatsCache(
         entries.clear();
         cachedTodayStr = effectiveTodayStr;
         cachedCalendarWindow = null;
+        cachedPausePeriods = pausePeriods;
+        previousMap = null;
+      } else if (cachedPausePeriods !== pausePeriods) {
+        entries.clear();
+        cachedPausePeriods = pausePeriods;
         previousMap = null;
       }
 
@@ -683,7 +743,8 @@ export function createHabitStatsCache(
           habit,
           logs,
           effectiveNow,
-          needsCalendarWindow ? cachedCalendarWindow! : undefined
+          needsCalendarWindow ? cachedCalendarWindow! : undefined,
+          pausePeriods
         );
         nextEntries.set(habit.id, { habit, logVersion, stats });
         nextMap[habit.id] = stats;
@@ -700,6 +761,7 @@ export function createHabitStatsCache(
       entries.clear();
       cachedTodayStr = null;
       cachedCalendarWindow = null;
+      cachedPausePeriods = undefined;
       previousMap = null;
     },
   };
@@ -733,7 +795,8 @@ export function generateHeatmapData(
   logs: Record<string, HabitLog>,
   daysCount: number = 365,
   filterHabitId?: string,
-  calendarWindow?: HeatmapCalendarDay[]
+  calendarWindow?: HeatmapCalendarDay[],
+  pausePeriods?: readonly PausePeriod[]
 ): HeatmapDay[] {
   const activeHabits = filterHabitId
     ? habits.filter((h) => h.id === filterHabitId)
@@ -762,7 +825,8 @@ export function generateHeatmapData(
         logs,
         todayStr,
         createdMap.get(h.id),
-        dayOfWeek
+        dayOfWeek,
+        pausePeriods
       );
       if (state === 'completed') {
         totalDue++;

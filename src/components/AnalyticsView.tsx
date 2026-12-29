@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Award, Check, ChevronRight, Flame, Lock, Share2 } from 'lucide-react';
 import { loadHistoricalLogs, shallowEqual, useHabitStoreSelector } from '../lib/store';
-import { Habit, HabitLog, HabitStats } from '../lib/types';
+import { Habit, HabitLog, HabitStats, PausePeriod } from '../lib/types';
 import { getTodayDateString, hasHabitsOlderThanRecentWindow } from '../lib/utils/date';
 import {
   AchievementCategory,
@@ -26,6 +26,7 @@ interface AnalyticsViewProps {
   logs: Record<string, HabitLog>;
   profile?: GamificationProfile;
   statsMap?: Record<string, HabitStats>;
+  pausePeriods?: PausePeriod[];
   onOpenShareModal?: () => void;
   onOpenAddModal?: (nature?: 'do' | 'dont') => void;
   onOpenImportModal?: () => void;
@@ -68,6 +69,7 @@ export function AnalyticsView({
   logs,
   profile: propProfile,
   statsMap,
+  pausePeriods,
   onOpenShareModal,
   onOpenAddModal,
   onOpenImportModal,
@@ -110,10 +112,13 @@ export function AnalyticsView({
       activeHabits
         .map((habit) => ({
           habit,
-          stats: statsMap?.[habit.id] ?? calculateHabitStats(habit, logs),
+          stats: pausePeriods?.length
+            ? (statsMap?.[habit.id] ??
+              calculateHabitStats(habit, logs, undefined, undefined, pausePeriods))
+            : (statsMap?.[habit.id] ?? calculateHabitStats(habit, logs)),
         }))
         .sort((a, b) => b.stats.completionRate30Days - a.stats.completionRate30Days),
-    [activeHabits, logs, statsMap]
+    [activeHabits, logs, statsMap, pausePeriods]
   );
 
   const activeStreaks = useMemo(
@@ -152,8 +157,8 @@ export function AnalyticsView({
   }, [statsList]);
 
   const dayOfWeekPerformance = useMemo(
-    () => calculateDayOfWeekPerformance(activeHabits, logs),
-    [activeHabits, logs]
+    () => calculateDayOfWeekPerformance(activeHabits, logs, undefined, pausePeriods),
+    [activeHabits, logs, pausePeriods]
   );
 
   const categoryCounts = useMemo(() => {

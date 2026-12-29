@@ -22,7 +22,7 @@ import {
   Wind,
   X,
 } from 'lucide-react';
-import { Habit, HabitLog, HabitLogStatus, HabitStats } from '../lib/types';
+import { Habit, HabitLog, HabitLogStatus, HabitStats, PausePeriod } from '../lib/types';
 import {
   formatShortDate,
   getHabitCreatedDateString,
@@ -41,7 +41,13 @@ import {
   isHabitSlipped,
 } from '../lib/utils/habit-input';
 import { calculateWeaningStatus, type WeaningStatus } from '../lib/utils/tapering';
+import { getTimerDisplayState, isTimedHabit, type TimerSession } from '../lib/utils/session-timer';
 import type { ReorderDirection } from '../lib/utils/habit-reorder';
+import {
+  HabitFocusTimerPopover,
+  HabitSessionTimerPill,
+  useLiveTimerElapsedMs,
+} from './HabitSessionTimer';
 import { ActionMenu, type ActionMenuItem } from './ui/ActionMenu';
 import { Progress } from './ui/progress';
 import { InlineConfirm } from './ui/InlineConfirm';
@@ -72,6 +78,8 @@ export interface MinimalHabitItemProps {
   allLogs?: Record<string, HabitLog>;
   allHabits?: Habit[];
   dateStr: string;
+  isPaused?: boolean;
+  pausePeriods?: PausePeriod[];
   isFocused?: boolean;
   isDraggable?: boolean;
   isDragging?: boolean;
@@ -100,6 +108,15 @@ export interface MinimalHabitItemProps {
   onReorderPointerMove?: (e: React.PointerEvent<HTMLButtonElement>) => void;
   onReorderPointerUp?: (e: React.PointerEvent<HTMLButtonElement>) => void;
   onReorderPointerCancel?: (e: React.PointerEvent<HTMLButtonElement>) => void;
+  timerSession?: TimerSession | null;
+  isTimerPopoverOpen?: boolean;
+  onStartTimer?: (habit: Habit) => void;
+  onPauseTimer?: (habitId: string) => void;
+  onResumeTimer?: (habit: Habit) => void;
+  onResetTimer?: (habitId: string) => void;
+  onCommitTimer?: (habitId: string) => void;
+  onToggleTimerPopover?: (habitId: string) => void;
+  onCloseTimerPopover?: (habitId?: string) => void;
 }
 
 export const MinimalHabitItem = React.memo(function MinimalHabitItem({
@@ -114,6 +131,8 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
   allLogs = EMPTY_LOGS,
   allHabits = EMPTY_HABITS,
   dateStr,
+  isPaused = false,
+  pausePeriods,
   isFocused,
   isDraggable = true,
   isDragging = false,
@@ -136,6 +155,15 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
   onReorderPointerMove,
   onReorderPointerUp,
   onReorderPointerCancel,
+  timerSession = null,
+  isTimerPopoverOpen = false,
+  onStartTimer,
+  onPauseTimer,
+  onResumeTimer,
+  onResetTimer,
+  onCommitTimer,
+  onToggleTimerPopover,
+  onCloseTimerPopover,
 }: MinimalHabitItemProps) {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
@@ -342,14 +370,17 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
           target: weeklyQuotaTarget,
           isMet: weeklyQuotaCompleted >= weeklyQuotaTarget,
         }
-      : getWeeklyQuotaProgress(habit, allLogs, dateStr)
+      : getWeeklyQuotaProgress(habit, allLogs, dateStr, undefined, undefined, pausePeriods)
     : null;
   const todayStr = getTodayDateString();
   const createdDateStr = getHabitCreatedDateString(habit, todayStr);
   const canSkipDate = dateStr >= createdDateStr && dateStr <= todayStr;
+  const isTimerEligible = dateStr === todayStr && isTimedHabit(habit);
+  const timerElapsedMs = useLiveTimerElapsedMs(isTimerEligible ? timerSession : null);
   const isSkipped = isHabitSkipped(log);
   const isCompleted = isHabitChecked(habit, log);
   const isSlippedUp = isHabitSlipped(habit, log);
+  const isPausedRow = Boolean(isPaused && !isSkipped && (isDont || !isCompleted));
 
   const replacementHabit =
     replacementHabitProp !== undefined
@@ -439,6 +470,19 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
 
   const numericInputId = `habit-count-${habit.id}-${dateStr}`;
   const numericInputValue = numericDraft ?? String(currentValue);
+  const timerPopoverId = `habit-timer-popover-${habit.id}`;
+  const timerDisplay = isTimerEligible
+    ? getTimerDisplayState(habit, currentValue, timerElapsedMs)
+    : null;
+
+  const handleTimerPillClick = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!timerSession) {
+      onStartTimer?.(habit);
+    } else {
+      onToggleTimerPopover?.(habit.id);
+    }
+  };
 
   const stepAmount = getHabitStep(habit);
   const progressPercent =
@@ -473,11 +517,13 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
           ? 'opacity-60 bg-subtle/70'
           : isFocused
             ? 'bg-subtle/55 shadow-[inset_3px_0_0_var(--accent)]'
-            : isSkipped
-              ? 'bg-subtle/35 hover:bg-subtle/50'
-              : isSlippedUp
-                ? 'bg-destructive-soft/55 hover:bg-destructive-soft/75'
-                : 'hover:bg-subtle/35'
+            : isPausedRow
+              ? 'opacity-75 bg-subtle/20 hover:bg-subtle/40'
+              : isSkipped
+                ? 'bg-subtle/35 hover:bg-subtle/50'
+                : isSlippedUp
+                  ? 'bg-destructive-soft/55 hover:bg-destructive-soft/75'
+                  : 'hover:bg-subtle/35'
       }`}
     >
       {dropPosition === 'before' && (
@@ -521,38 +567,54 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
               <button
                 ref={setToggleButtonRef}
                 type="button"
+                disabled={isPausedRow && isDont}
                 onClick={handleToggleClick}
-                aria-pressed={!isDont && !isSkipped ? isCompleted : undefined}
-                aria-label={
-                  isSkipped
-                    ? isDont
-                      ? `${habit.title}: skipped. Mark as clean`
-                      : `${habit.title}: skipped. Mark complete`
-                    : isDont
-                      ? isSlippedUp
-                        ? `${habit.title}: slipped today. Mark as clean`
-                        : `${habit.title}: clean today. Mark as slipped`
-                      : isCompleted
-                        ? `${habit.title}: completed`
-                        : `${habit.title}: not completed`
+                aria-pressed={
+                  !isDont && !isSkipped ? (isPausedRow ? false : isCompleted) : undefined
                 }
-                className="inline-flex items-center gap-2 sm:gap-2.5 min-h-[44px] min-w-[44px] max-w-full rounded-[8px] px-1.5 py-1.5 -ml-1.5 text-left hover:bg-subtle/60 transition-colors touch-manipulation"
+                aria-label={
+                  isPausedRow
+                    ? isDont
+                      ? `${habit.title}: paused for vacation`
+                      : `${habit.title}: paused for vacation. Mark complete voluntarily`
+                    : isSkipped
+                      ? isDont
+                        ? `${habit.title}: skipped. Mark as clean`
+                        : `${habit.title}: skipped. Mark complete`
+                      : isDont
+                        ? isSlippedUp
+                          ? `${habit.title}: slipped today. Mark as clean`
+                          : `${habit.title}: clean today. Mark as slipped`
+                        : isCompleted
+                          ? `${habit.title}: completed`
+                          : `${habit.title}: not completed`
+                }
+                title={
+                  isPausedRow
+                    ? isDont
+                      ? 'Paused for vacation — resume early to log'
+                      : 'Paused for vacation — click to log voluntarily'
+                    : undefined
+                }
+                className="inline-flex items-center gap-2 sm:gap-2.5 min-h-[44px] min-w-[44px] max-w-full rounded-[8px] px-1.5 py-1.5 -ml-1.5 text-left hover:bg-subtle/60 transition-colors touch-manipulation disabled:cursor-default disabled:hover:bg-transparent"
               >
                 <span
                   aria-hidden="true"
                   className={`shrink-0 w-6 h-6 rounded-[6px] flex items-center justify-center border transition-colors ${
-                    isSkipped
-                      ? 'bg-subtle border-dashed border-strong text-sub'
-                      : isDont
-                        ? isSlippedUp
-                          ? 'bg-destructive border-(--destructive) text-(--destructive-fg)'
-                          : 'bg-positive border-(--positive) text-(--positive-fg)'
-                        : isCompleted
-                          ? 'bg-positive border-(--positive) text-(--positive-fg)'
-                          : 'bg-input border-strong hover:border-accent'
+                    isPausedRow
+                      ? 'bg-input border-dashed border-strong text-muted'
+                      : isSkipped
+                        ? 'bg-subtle border-dashed border-strong text-sub'
+                        : isDont
+                          ? isSlippedUp
+                            ? 'bg-destructive border-(--destructive) text-(--destructive-fg)'
+                            : 'bg-positive border-(--positive) text-(--positive-fg)'
+                          : isCompleted
+                            ? 'bg-positive border-(--positive) text-(--positive-fg)'
+                            : 'bg-input border-strong hover:border-accent'
                   }`}
                 >
-                  {isSkipped ? (
+                  {isPausedRow ? null : isSkipped ? (
                     <SkipForward className="w-3.5 h-3.5" aria-hidden="true" />
                   ) : isDont ? (
                     isSlippedUp ? (
@@ -575,20 +637,28 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
 
                 <span
                   className={`min-w-0 text-left text-[15px] font-sans font-medium leading-snug wrap-break-word transition-colors ${
-                    isSkipped
+                    isPausedRow
                       ? 'text-sub'
-                      : isDont
-                        ? isSlippedUp
-                          ? 'text-destructive line-through decoration-(--destructive)/60'
-                          : 'text-main'
-                        : isCompleted
-                          ? 'text-sub line-through decoration-(--border-strong)'
-                          : 'text-main'
+                      : isSkipped
+                        ? 'text-sub'
+                        : isDont
+                          ? isSlippedUp
+                            ? 'text-destructive line-through decoration-(--destructive)/60'
+                            : 'text-main'
+                          : isCompleted
+                            ? 'text-sub line-through decoration-(--border-strong)'
+                            : 'text-main'
                   }`}
                 >
                   {habit.title}
                 </span>
               </button>
+
+              {isPausedRow && (
+                <span className="inline-flex items-center rounded-[4px] border border-dashed border-strong bg-subtle px-1.5 py-0.5 text-xs font-medium text-sub">
+                  Paused
+                </span>
+              )}
 
               {isSkipped && (
                 <span className="inline-flex items-center gap-1 rounded-[4px] border border-dashed border-strong bg-subtle px-1.5 py-0.5 text-xs font-medium text-sub">
@@ -597,7 +667,7 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
                 </span>
               )}
 
-              {isDont && !isSkipped && (
+              {isDont && !isSkipped && !isPausedRow && (
                 <span
                   className={`inline-flex items-center rounded-[4px] px-1.5 py-0.5 text-xs font-medium ${
                     isSlippedUp
@@ -925,50 +995,63 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
               <span className="text-muted">({progressPercent}%)</span>
             </div>
 
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                disabled={currentValue <= 0}
-                onClick={(e) => handleIncrement(e, -stepAmount)}
-                aria-label={`Decrease ${habit.title} by ${stepAmount}`}
-                className="h-10 w-10 sm:h-9 sm:w-9 flex items-center justify-center rounded-[8px] border border-control bg-input text-sub hover:border-strong hover:text-main hover:bg-subtle disabled:opacity-45 transition-colors touch-manipulation"
-              >
-                <Minus className="w-3.5 h-3.5" aria-hidden="true" />
-              </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={currentValue <= 0}
+                  onClick={(e) => handleIncrement(e, -stepAmount)}
+                  aria-label={`Decrease ${habit.title} by ${stepAmount}`}
+                  className="h-10 w-10 sm:h-9 sm:w-9 flex items-center justify-center rounded-[8px] border border-control bg-input text-sub hover:border-strong hover:text-main hover:bg-subtle disabled:opacity-45 transition-colors touch-manipulation"
+                >
+                  <Minus className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
 
-              <label htmlFor={numericInputId} className="sr-only">
-                {habit.title} value ({habit.target_unit || 'count'})
-              </label>
-              <input
-                id={numericInputId}
-                type="number"
-                inputMode="numeric"
-                min={0}
-                step="any"
-                value={numericInputValue}
-                onClick={(e) => e.stopPropagation()}
-                onChange={handleNumericChange}
-                onBlur={(e) => commitNumericValue(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.currentTarget.blur();
-                  } else if (e.key === 'Escape') {
-                    setNumericDraft(null);
-                    e.currentTarget.blur();
-                  }
-                }}
-                className="input-editorial w-[4.5rem] h-10 sm:h-9 min-h-0 px-2 py-1 text-center font-mono text-sm tabular-nums"
-              />
+                <label htmlFor={numericInputId} className="sr-only">
+                  {habit.title} value ({habit.target_unit || 'count'})
+                </label>
+                <input
+                  id={numericInputId}
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  step="any"
+                  value={numericInputValue}
+                  onClick={(e) => e.stopPropagation()}
+                  onChange={handleNumericChange}
+                  onBlur={(e) => commitNumericValue(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.currentTarget.blur();
+                    } else if (e.key === 'Escape') {
+                      setNumericDraft(null);
+                      e.currentTarget.blur();
+                    }
+                  }}
+                  className="input-editorial w-[4.5rem] h-10 sm:h-9 min-h-0 px-2 py-1 text-center font-mono text-sm tabular-nums"
+                />
 
-              <button
-                type="button"
-                onClick={(e) => handleIncrement(e, stepAmount)}
-                aria-label={`Increase ${habit.title} by ${stepAmount}`}
-                className="h-10 sm:h-9 px-2.5 rounded-[8px] border border-accent-soft bg-accent-soft text-accent font-mono text-xs font-medium tabular-nums inline-flex items-center gap-1 hover:border-accent transition-colors touch-manipulation"
-              >
-                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{stepAmount}</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={(e) => handleIncrement(e, stepAmount)}
+                  aria-label={`Increase ${habit.title} by ${stepAmount}`}
+                  className="h-10 sm:h-9 px-2.5 rounded-[8px] border border-accent-soft bg-accent-soft text-accent font-mono text-xs font-medium tabular-nums inline-flex items-center gap-1 hover:border-accent transition-colors touch-manipulation"
+                >
+                  <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{stepAmount}</span>
+                </button>
+              </div>
+
+              {isTimerEligible && timerDisplay && onStartTimer && (
+                <HabitSessionTimerPill
+                  habit={habit}
+                  session={timerSession}
+                  display={timerDisplay}
+                  isPopoverOpen={isTimerPopoverOpen}
+                  popoverId={timerPopoverId}
+                  onClick={handleTimerPillClick}
+                />
+              )}
             </div>
           </div>
 
@@ -987,6 +1070,27 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
                   : 'var(--accent)'
             }
           />
+
+          {isTimerEligible && timerDisplay && isTimerPopoverOpen && (
+            <HabitFocusTimerPopover
+              habit={habit}
+              session={timerSession}
+              display={timerDisplay}
+              isCompleted={isCompleted}
+              popoverId={timerPopoverId}
+              onStartOrResume={() => {
+                if (timerSession) {
+                  onResumeTimer?.(habit);
+                } else {
+                  onStartTimer?.(habit);
+                }
+              }}
+              onPause={() => onPauseTimer?.(habit.id)}
+              onReset={() => onResetTimer?.(habit.id)}
+              onFinishAndLog={() => onCommitTimer?.(habit.id)}
+              onClose={() => onCloseTimerPopover?.(habit.id)}
+            />
+          )}
         </div>
       )}
 

@@ -54,7 +54,7 @@ registerHooks({
     }
     if (specifier === './server/actions') {
       return {
-        url: 'data:text/javascript,export const getHabitsAndLogsAction = (...a) => globalThis.__checkinNotesActions.getHabitsAndLogsAction(...a); export const getHistoricalHabitLogsAction = async () => ({ success: true, isConfigured: true, logs: {} }); export const saveHabitAction = async () => ({ success: true }); export const deleteHabitAction = async () => ({ success: true }); export const saveHabitLogAction = (...a) => globalThis.__checkinNotesActions.saveHabitLogAction(...a); export const saveHabitLogsBatchAction = (...a) => globalThis.__checkinNotesActions.saveHabitLogsBatchAction(...a); export const reorderHabitsAction = async () => ({ success: true }); export const saveDayNoteAction = async () => ({ success: true });',
+        url: 'data:text/javascript,export const getHabitsAndLogsAction = (...a) => globalThis.__checkinNotesActions.getHabitsAndLogsAction(...a); export const getHistoricalHabitLogsAction = async () => ({ success: true, isConfigured: true, logs: {} }); export const saveHabitAction = async () => ({ success: true }); export const deleteHabitAction = async () => ({ success: true }); export const saveHabitLogAction = (...a) => globalThis.__checkinNotesActions.saveHabitLogAction(...a); export const saveHabitLogsBatchAction = (...a) => globalThis.__checkinNotesActions.saveHabitLogsBatchAction(...a); export const reorderHabitsAction = async () => ({ success: true }); export const saveDayNoteAction = async () => ({ success: true }); export const savePausePeriodsAction = async () => ({ success: true, pausePeriods: [] });',
         shortCircuit: true,
       };
     }
@@ -93,7 +93,7 @@ const HABIT_DONT_ID = '22222222-2222-4222-8222-222222222222';
 test('schema.sql and migration define nullable habit_logs.note with 2000-char limit and no day_notes expiry', () => {
   const schemaSql = readFileSync(new URL('../supabase/schema.sql', import.meta.url), 'utf8');
   const migrationSql = readFileSync(
-    new URL('../supabase/migrations/20261229000000_add_habit_log_note.sql', import.meta.url),
+    new URL('../supabase/migrations/20261229000002_add_habit_log_note.sql', import.meta.url),
     'utf8'
   );
   const habitDataSrc = readFileSync(

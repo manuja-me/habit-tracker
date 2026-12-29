@@ -34,6 +34,7 @@ CREATE TABLE public.profiles (
     display_name TEXT NOT NULL DEFAULT '',
     avatar_url TEXT,
     last_seen_at TIMESTAMPTZ,
+    pause_periods JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(pause_periods) = 'array'),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT profiles_display_name_len CHECK (char_length(display_name) <= 80),
@@ -94,6 +95,9 @@ CREATE TABLE public.habits (
     description TEXT NOT NULL DEFAULT '' CHECK (char_length(description) <= 5000),
     category TEXT NOT NULL DEFAULT 'productivity' CHECK (category IN (
         'productivity', 'health', 'fitness', 'mindfulness', 'learning', 'finance', 'lifestyle'
+    )),
+    time_of_day TEXT NOT NULL DEFAULT 'anytime' CHECK (time_of_day IN (
+        'morning', 'afternoon', 'evening', 'anytime'
     )),
     color TEXT NOT NULL DEFAULT '#A83B24' CHECK (color ~ '^#[0-9a-fA-F]{3,8}$'),
     icon TEXT NOT NULL DEFAULT 'Flame' CHECK (icon ~ '^[A-Za-z0-9_-]{1,64}$'),
