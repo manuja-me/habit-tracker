@@ -32,7 +32,7 @@ import {
 import { useGamificationFeedback } from '../lib/hooks/useGamificationFeedback';
 
 import { Header } from './Header';
-import { ViewTabs, ActiveTab, getViewTabId, getViewTabPanelId } from './ViewTabs';
+import { ViewTabs, ActiveTab } from './ViewTabs';
 import { DailyHabitsList } from './DailyHabitsList';
 import type { HabitFormData } from './HabitModal';
 import { LoadingScreen } from './LoadingScreen';
@@ -596,104 +596,97 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
 
       {/* Main View Content */}
       <main id="main-content" tabIndex={-1} className="w-full flex-1 pb-24 md:pb-10">
-        <div
-          role="tabpanel"
-          id={getViewTabPanelId(activeTab)}
-          aria-labelledby={getViewTabId(activeTab)}
-          tabIndex={0}
-        >
-          {activeTab === 'today' && (
-            <div className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6">
-              <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 xl:gap-8 items-start">
-                {/* Left Column: Habits Section with Drag & Drop */}
-                <DailyHabitsList
-                  habits={habits}
-                  displayedDailyHabits={displayedDailyHabits}
-                  doHabits={doHabits}
-                  dontHabits={dontHabits}
-                  filterCategory={filterCategory}
-                  onSelectFilterCategory={setFilterCategory}
-                  logs={logs}
-                  statsMap={statsMap}
-                  selectedDate={selectedDate}
-                  safeFocusedIndex={safeFocusedIndex}
-                  focusRequestId={focusRequestId}
-                  onFocusIndex={setFocusedIndex}
-                  onToggleHabit={toggleHabit}
-                  onInspectHabit={handleInspectHabit}
-                  onEditHabit={handleEditHabit}
-                  onArchiveHabit={archiveHabit}
-                  onDeleteHabit={deleteHabit}
-                  onReorderHabits={reorderHabits}
-                  onOpenAddModal={handleOpenAddModal}
-                />
+        {activeTab === 'today' && (
+          <div className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6">
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 xl:gap-8 items-start">
+              {/* Left Column: Habits Section with Drag & Drop */}
+              <DailyHabitsList
+                habits={habits}
+                displayedDailyHabits={displayedDailyHabits}
+                doHabits={doHabits}
+                dontHabits={dontHabits}
+                filterCategory={filterCategory}
+                onSelectFilterCategory={setFilterCategory}
+                logs={logs}
+                statsMap={statsMap}
+                selectedDate={selectedDate}
+                safeFocusedIndex={safeFocusedIndex}
+                focusRequestId={focusRequestId}
+                onFocusIndex={setFocusedIndex}
+                onToggleHabit={toggleHabit}
+                onInspectHabit={handleInspectHabit}
+                onEditHabit={handleEditHabit}
+                onArchiveHabit={archiveHabit}
+                onDeleteHabit={deleteHabit}
+                onReorderHabits={reorderHabits}
+                onOpenAddModal={handleOpenAddModal}
+              />
 
-                {/* Right Column: Desktop Daily Planner Sidebar separated by hairline */}
-                <aside
-                  aria-label="Daily planner"
-                  className="hidden xl:block xl:col-span-5 sticky top-4 max-h-[calc(100dvh-2rem)] overflow-y-auto border-l border-subtle pl-6 pr-1"
-                >
-                  {isDesktopViewport && (
-                    <DailyPlanner
-                      selectedDate={selectedDate}
-                      onSelectDate={setSelectedDate}
-                      initialSnapshot={initialSnapshot}
-                    />
-                  )}
-                </aside>
-              </div>
+              {/* Right Column: Desktop Daily Planner Sidebar separated by hairline */}
+              <aside
+                aria-label="Daily planner"
+                className="hidden xl:block xl:col-span-5 sticky top-4 max-h-[calc(100dvh-2rem)] overflow-y-auto border-l border-subtle pl-6 pr-1"
+              >
+                {isDesktopViewport && (
+                  <DailyPlanner
+                    selectedDate={selectedDate}
+                    onSelectDate={setSelectedDate}
+                    initialSnapshot={initialSnapshot}
+                  />
+                )}
+              </aside>
             </div>
-          )}
+          </div>
+        )}
 
-          {activeTab === 'planner' && (
-            <div className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6">
-              <div className="pt-2 border-t border-subtle md:border-t-0 md:pt-0">
-                <DailyPlanner
-                  selectedDate={selectedDate}
-                  onSelectDate={setSelectedDate}
-                  initialSnapshot={initialSnapshot}
-                />
-              </div>
+        {activeTab === 'planner' && (
+          <div className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6">
+            <div className="pt-2 border-t border-subtle md:border-t-0 md:pt-0">
+              <DailyPlanner
+                selectedDate={selectedDate}
+                onSelectDate={setSelectedDate}
+                initialSnapshot={initialSnapshot}
+              />
             </div>
-          )}
+          </div>
+        )}
 
-          {activeTab === 'projects' && currentUser && (
-            <ProjectsView
-              key={currentUser.id}
-              userId={currentUser.id}
-              onSessionExpired={handleSessionExpired}
-            />
-          )}
+        {activeTab === 'projects' && currentUser && (
+          <ProjectsView
+            key={currentUser.id}
+            userId={currentUser.id}
+            onSessionExpired={handleSessionExpired}
+          />
+        )}
 
-          {activeTab === 'week' && (
-            <WeeklyGrid
-              habits={habits}
-              logs={logs}
-              selectedDate={selectedDate}
-              onSelectDate={setSelectedDate}
-              onToggle={toggleHabit}
-            />
-          )}
+        {activeTab === 'week' && (
+          <WeeklyGrid
+            habits={habits}
+            logs={logs}
+            selectedDate={selectedDate}
+            onSelectDate={setSelectedDate}
+            onToggle={toggleHabit}
+          />
+        )}
 
-          {activeTab === 'heatmap' && (
-            <MinimalHeatmap
-              habits={habits}
-              logs={logs}
-              statsMap={statsMap}
-              onInspectHabit={handleInspectHabit}
-            />
-          )}
+        {activeTab === 'heatmap' && (
+          <MinimalHeatmap
+            habits={habits}
+            logs={logs}
+            statsMap={statsMap}
+            onInspectHabit={handleInspectHabit}
+          />
+        )}
 
-          {activeTab === 'analytics' && (
-            <AnalyticsView
-              habits={habits}
-              logs={logs}
-              profile={gamificationProfile}
-              statsMap={statsMap}
-              onInspectHabit={handleInspectHabit}
-            />
-          )}
-        </div>
+        {activeTab === 'analytics' && (
+          <AnalyticsView
+            habits={habits}
+            logs={logs}
+            profile={gamificationProfile}
+            statsMap={statsMap}
+            onInspectHabit={handleInspectHabit}
+          />
+        )}
       </main>
 
       {/* Minimal Footer */}
