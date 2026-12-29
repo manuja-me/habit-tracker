@@ -129,6 +129,7 @@ const {
   saveProjectAction,
   saveProjectGroupAction,
 } = await import('../src/lib/server/actions.ts');
+const { purgeExpiredDayNotes } = await import('../src/lib/server/habit-data.ts');
 const { useHabitStore, setCurrentUser, clearLocalUserData } = await import('../src/lib/store.ts');
 
 function createMockSupabase(handler) {
@@ -972,4 +973,99 @@ test('store batches absence logs into 2 total hops and sends only changed habits
   );
 
   clearLocalUserData();
+});
+
+test('getHabitsAndLogsAction skips day_notes deletes on delta syncs and runs 1 combined delete on full syncs', async () => {
+  const createSyncMock = () =>
+    createMockSupabase({
+      query(state) {
+        if (state.table === 'profiles' && state.op === 'select') {
+          return {
+            data: {
+              display_name: 'Alice',
+              avatar_url: null,
+              last_seen_at: null,
+              updated_at: null,
+            },
+            error: null,
+          };
+        }
+        if (
+          state.table === 'habits' ||
+          state.table === 'habit_logs' ||
+          state.table === 'day_notes'
+        ) {
+          return { data: [], error: null, count: 0 };
+        }
+        return { data: null, error: null };
+      },
+    });
+
+  // 1. Delta sync must issue 0 day_notes DELETE queries
+  const deltaMock = createSyncMock();
+  harness.supabaseClient = deltaMock;
+  const recentSince = new Date(Date.now() - 60_000).toISOString();
+  const deltaRes = await getHabitsAndLogsAction(USER_ID, { sinceUpdatedAt: recentSince });
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(deltaRes.success, true);
+  assert.equal(deltaRes.syncMode, 'delta');
+  const deltaNoteDeletes = deltaMock.calls.filter(
+    (c) => c.kind === 'db' && c.table === 'day_notes' && c.op === 'delete'
+  );
+  assert.equal(
+    deltaNoteDeletes.length,
+    0,
+    'Delta sync must not execute any day_notes DELETE queries'
+  );
+
+  // 2. Full window sync must issue exactly 1 combined user-scoped day_notes DELETE query
+  const fullMock = createSyncMock();
+  harness.supabaseClient = fullMock;
+  const fullRes = await getHabitsAndLogsAction(USER_ID);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(fullRes.success, true);
+  assert.equal(fullRes.syncMode, 'window');
+  const fullNoteDeletes = fullMock.calls.filter(
+    (c) => c.kind === 'db' && c.table === 'day_notes' && c.op === 'delete'
+  );
+  assert.equal(
+    fullNoteDeletes.length,
+    1,
+    'Full sync must execute exactly 1 combined day_notes DELETE query'
+  );
+  assert.deepEqual(
+    fullNoteDeletes[0].filters.find((f) => f[0] === 'eq' && f[1] === 'user_id'),
+    ['eq', 'user_id', USER_ID]
+  );
+  const orFilter = fullNoteDeletes[0].filters.find((f) => f[0] === 'or')?.[1];
+  assert.match(
+    orFilter ?? '',
+    /^created_at\.lte\.\d{4}-\d{2}-\d{2}T.*Z,date\.lte\.\d{4}-\d{2}-\d{2}$/,
+    'Combined DELETE must filter by created_at.lte.<cutoffIso>,date.lte.<cutoffDateStr>'
+  );
+});
+
+test('purgeExpiredDayNotes runs one combined user-scoped delete and swallows transient errors', async () => {
+  const now = new Date('2026-12-28T12:00:00.000Z');
+  const mock = createMockSupabase();
+  await purgeExpiredDayNotes(mock, USER_ID, now);
+
+  const deletes = mock.calls.filter(
+    (c) => c.kind === 'db' && c.table === 'day_notes' && c.op === 'delete'
+  );
+  assert.equal(deletes.length, 1);
+  assert.deepEqual(deletes[0].filters, [
+    ['eq', 'user_id', USER_ID],
+    ['or', 'created_at.lte.2026-09-28T12:00:00.000Z,date.lte.2026-09-28'],
+  ]);
+
+  // Transient error must not propagate
+  const failingMock = createMockSupabase({
+    query() {
+      throw new Error('transient db error');
+    },
+  });
+  await assert.doesNotReject(() => purgeExpiredDayNotes(failingMock, USER_ID, now));
 });
