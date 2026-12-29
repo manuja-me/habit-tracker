@@ -30,6 +30,7 @@ import {
 } from '../lib/utils/habit-input';
 import { getHabitIcon } from '../lib/utils/icons';
 import { getWeeklyQuotaProgress } from '../lib/utils/streaks';
+import { EmptyHabitsState } from './EmptyHabitsState';
 
 interface WeeklyGridProps {
   habits: Habit[];
@@ -43,6 +44,8 @@ interface WeeklyGridProps {
     value?: number,
     status?: HabitLogStatus
   ) => void;
+  onOpenAddModal?: (nature?: 'do' | 'dont') => void;
+  onOpenImportModal?: () => void;
 }
 
 export function WeeklyGrid({
@@ -51,6 +54,8 @@ export function WeeklyGrid({
   selectedDate,
   onSelectDate,
   onToggle,
+  onOpenAddModal,
+  onOpenImportModal,
 }: WeeklyGridProps) {
   const [isSkipMode, setIsSkipMode] = useState(false);
   const weekDays = useMemo(() => getWeekDays(selectedDate), [selectedDate]);
@@ -364,13 +369,13 @@ export function WeeklyGrid({
         </div>
 
         {activeHabits.length === 0 ? (
-          <div className="py-12 px-4 text-center max-w-md mx-auto">
-            <h3 className="font-serif text-xl font-medium text-main">No active habits yet</h3>
-            <p className="text-sm text-sub mt-2 leading-relaxed">
-              This grid shows Monday through Sunday check-ins once you have active habits. Add a
-              habit from the Today view to start tracking your week.
-            </p>
-          </div>
+          <EmptyHabitsState
+            headingLevel="h3"
+            title="No active habits yet"
+            description="This grid shows Monday through Sunday check-ins once you have active habits. Add a habit or import existing data to start tracking your week."
+            onOpenAddModal={onOpenAddModal}
+            onOpenImportModal={onOpenImportModal}
+          />
         ) : (
           <>
             <div className="overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0 mt-2">
