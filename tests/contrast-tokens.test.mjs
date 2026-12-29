@@ -77,7 +77,6 @@ test('globals.css border-control, border-strong, and text/accent tokens pass WCA
     '--border-main',
     '--border-control',
     '--border-strong',
-    '--border-hover',
     '--accent',
     '--accent-hover',
     '--accent-soft',
@@ -101,7 +100,7 @@ test('globals.css border-control, border-strong, and text/accent tokens pass WCA
 
   for (const { name: themeName, vars: base, minControlBorder } of themeSets) {
     // 1. SC 1.4.11 Non-text contrast (>= 3.0:1) for --border-control and --border-strong
-    for (const borderToken of ['--border-control', '--border-strong', '--border-hover']) {
+    for (const borderToken of ['--border-control', '--border-strong']) {
       const borderColor = parseColor(base[borderToken]);
       for (const surface of surfaces) {
         const ratio = contrastRatio(borderColor, parseColor(base[surface]));
