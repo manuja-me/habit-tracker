@@ -302,7 +302,7 @@ export function DailyHabitsList({
                 className={`min-h-[44px] sm:min-h-[32px] rounded-[8px] border px-3 text-xs font-medium transition-colors ${
                   active
                     ? 'border-accent bg-accent text-[var(--accent-fg)]'
-                    : 'border-main bg-card text-sub hover:border-strong hover:text-main'
+                    : 'border-control bg-card text-sub hover:border-strong hover:text-main'
                 }`}
               >
                 {category.label}
