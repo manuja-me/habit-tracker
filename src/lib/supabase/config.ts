@@ -48,7 +48,3 @@ export function getPublicSupabaseConfig(): PublicSupabaseConfig | null {
 
   return { url, anonKey };
 }
-
-export function isSupabaseConfigured(): boolean {
-  return getPublicSupabaseConfig() !== null;
-}

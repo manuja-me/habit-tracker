@@ -434,10 +434,10 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
                       ? 'bg-subtle border-dashed border-strong text-sub'
                       : isDont
                         ? isSlippedUp
-                          ? 'bg-destructive border-[var(--destructive)] text-[var(--destructive-fg)]'
-                          : 'bg-positive border-[var(--positive)] text-[var(--positive-fg)]'
+                          ? 'bg-destructive border-(--destructive) text-(--destructive-fg)'
+                          : 'bg-positive border-(--positive) text-(--positive-fg)'
                         : isCompleted
-                          ? 'bg-positive border-[var(--positive)] text-[var(--positive-fg)]'
+                          ? 'bg-positive border-(--positive) text-(--positive-fg)'
                           : 'bg-input border-strong hover:border-accent'
                   }`}
                 >
@@ -468,10 +468,10 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
                       ? 'text-sub'
                       : isDont
                         ? isSlippedUp
-                          ? 'text-destructive line-through decoration-[var(--destructive)]/60'
+                          ? 'text-destructive line-through decoration-(--destructive)/60'
                           : 'text-main'
                         : isCompleted
-                          ? 'text-sub line-through decoration-[var(--border-strong)]'
+                          ? 'text-sub line-through decoration-(--border-strong)'
                           : 'text-main'
                   }`}
                 >

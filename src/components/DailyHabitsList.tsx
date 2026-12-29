@@ -344,7 +344,7 @@ export function DailyHabitsList({
 
       <div
         role="list"
-        className="divide-y divide-[var(--border-subtle)] border-t border-b border-main bg-card"
+        className="divide-y divide-(--border-subtle) border-t border-b border-main bg-card"
       >
         {sectionHabits.map((habit, sectionIndex) => {
           const globalIdx = habitIndexMap.get(habit.id);

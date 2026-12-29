@@ -192,6 +192,10 @@ test('HabitTrackerClient splits status/category filters and wires 6s archive und
     path.join(rootDir, 'src/components/HabitTrackerClient.tsx'),
     'utf8'
   );
+  const undoToastSource = fs.readFileSync(
+    path.join(rootDir, 'src/components/UndoToast.tsx'),
+    'utf8'
+  );
 
   assert.doesNotMatch(source, /filterCategory/);
   assert.match(source, /const \[statusFilter, setStatusFilter\] = useState<HabitStatusFilter>/);
@@ -200,11 +204,12 @@ test('HabitTrackerClient splits status/category filters and wires 6s archive und
     /const \[categoryFilter, setCategoryFilter\] = useState<HabitCategoryFilter>/
   );
   assert.match(source, /restoreHabit/);
-  assert.match(source, /6000/);
-  assert.match(source, /handleArchiveHabit/);
-  assert.match(source, /handleUndoArchive/);
-  assert.match(source, /onArchiveHabit=\{handleArchiveHabit\}/);
-  assert.match(source, /onArchive=\{handleArchiveHabit\}/);
-  assert.match(source, /role="status"/);
-  assert.match(source, /aria-live="polite"/);
+  assert.match(source, /handleArchiveHabitWithUndo/);
+  assert.match(source, /handleUndoAction/);
+  assert.match(source, /onArchiveHabit=\{handleArchiveHabitWithUndo\}/);
+  assert.match(source, /onArchive=\{handleArchiveHabitWithUndo\}/);
+  assert.match(source, /<UndoToast/);
+  assert.match(undoToastSource, /UNDO_TOAST_DURATION_MS/);
+  assert.match(undoToastSource, /role="status"/);
+  assert.match(undoToastSource, /aria-live="polite"/);
 });
