@@ -493,6 +493,10 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     setIsHabitModalOpen(true);
   }, []);
 
+  const handleOpenImportModal = useCallback(() => {
+    setIsImportModalOpen(true);
+  }, []);
+
   const handleEditHabit = useCallback((habit: Habit) => {
     setEditingHabit(habit);
     setIsHabitModalOpen(true);
@@ -609,6 +613,8 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
                   onDeleteHabit={deleteHabit}
                   onReorderHabits={reorderHabits}
                   onOpenAddModal={handleOpenAddModal}
+                  onOpenImportModal={handleOpenImportModal}
+                  onQuickAddHabit={handleSaveHabit}
                 />
 
                 {/* Right Column: Desktop Daily Planner Sidebar separated by hairline */}
@@ -655,11 +661,19 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
               selectedDate={selectedDate}
               onSelectDate={setSelectedDate}
               onToggle={toggleHabit}
+              onOpenAddModal={handleOpenAddModal}
+              onOpenImportModal={handleOpenImportModal}
             />
           )}
 
           {activeTab === 'heatmap' && (
-            <MinimalHeatmap habits={habits} logs={logs} statsMap={statsMap} />
+            <MinimalHeatmap
+              habits={habits}
+              logs={logs}
+              statsMap={statsMap}
+              onOpenAddModal={handleOpenAddModal}
+              onOpenImportModal={handleOpenImportModal}
+            />
           )}
 
           {activeTab === 'analytics' && (
@@ -668,6 +682,8 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
               logs={logs}
               profile={gamificationProfile}
               statsMap={statsMap}
+              onOpenAddModal={handleOpenAddModal}
+              onOpenImportModal={handleOpenImportModal}
             />
           )}
         </div>
@@ -704,7 +720,10 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
       {isHabitModalOpen && (
         <HabitModal
           isOpen={isHabitModalOpen}
-          onClose={() => setIsHabitModalOpen(false)}
+          onClose={() => {
+            setIsHabitModalOpen(false);
+            setEditingHabit(null);
+          }}
           onSave={handleSaveHabit}
           onArchive={archiveHabit}
           editingHabit={editingHabit}

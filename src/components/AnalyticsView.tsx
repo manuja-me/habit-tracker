@@ -14,12 +14,15 @@ import {
 import { getHabitIcon } from '../lib/utils/icons';
 import { calculateHabitStats, isDaySkipped, isDaySuccessful } from '../lib/utils/streaks';
 import { Progress } from './ui/progress';
+import { EmptyHabitsState } from './EmptyHabitsState';
 
 interface AnalyticsViewProps {
   habits: Habit[];
   logs: Record<string, HabitLog>;
   profile?: GamificationProfile;
   statsMap?: Record<string, HabitStats>;
+  onOpenAddModal?: (nature?: 'do' | 'dont') => void;
+  onOpenImportModal?: () => void;
 }
 
 const CATEGORY_LABELS: Record<'all' | AchievementCategory, string> = {
@@ -58,6 +61,8 @@ export function AnalyticsView({
   logs,
   profile: propProfile,
   statsMap,
+  onOpenAddModal,
+  onOpenImportModal,
 }: AnalyticsViewProps) {
   const { loadHistoricalLogs } = useHabitStore();
   const [milestoneFilter, setMilestoneFilter] = useState<'all' | AchievementCategory>('all');
@@ -169,13 +174,14 @@ export function AnalyticsView({
     return (
       <section className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6">
         <div className="bg-card border border-main rounded-[12px] py-14 px-6 text-center">
-          <h2 className="font-serif text-2xl font-medium tracking-[-0.02em] text-main">
-            No habit data yet
-          </h2>
-          <p className="text-sm text-sub mt-2 max-w-md mx-auto leading-relaxed">
-            Add at least one habit from the Today view and check it off. Consistency, streaks, and
-            milestones are calculated strictly from your recorded logs.
-          </p>
+          <EmptyHabitsState
+            headingLevel="h2"
+            title="No habit data yet"
+            description="Add a habit or import existing data to start logging. Consistency, streaks, and milestones are calculated strictly from your recorded logs."
+            onOpenAddModal={onOpenAddModal}
+            onOpenImportModal={onOpenImportModal}
+            className="max-w-md mx-auto text-center"
+          />
         </div>
       </section>
     );
