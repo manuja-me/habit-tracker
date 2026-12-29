@@ -26,7 +26,7 @@ import {
   isWeeklyQuotaHabit,
 } from '../lib/utils/date';
 import { AVAILABLE_ICONS } from '../lib/utils/icons';
-import { getWeeklyQuotaProgress } from '../lib/utils/streaks';
+import { formatHabitStreak, getWeeklyQuotaProgress } from '../lib/utils/streaks';
 import {
   getHabitStep,
   getSteppedLog,
@@ -458,10 +458,7 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
               {stats.currentStreak > 0 && (
                 <span className="inline-flex items-center gap-1 font-mono text-xs tabular-nums text-sub">
                   <Flame className="w-3.5 h-3.5 text-accent" aria-hidden="true" />
-                  <span>
-                    {stats.currentStreak}
-                    {isWeekly ? 'w' : 'd'} streak
-                  </span>
+                  <span>{formatHabitStreak(habit, stats.currentStreak, 'short')} streak</span>
                 </span>
               )}
             </div>
