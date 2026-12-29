@@ -156,7 +156,7 @@ CREATE TABLE public.day_notes (
 );
 
 CREATE INDEX idx_day_notes_user_date ON public.day_notes(user_id, date);
-CREATE INDEX idx_day_notes_created_at ON public.day_notes(created_at);
+CREATE INDEX idx_day_notes_user_created_at ON public.day_notes(user_id, created_at);
 
 CREATE TRIGGER set_day_notes_updated_at
     BEFORE UPDATE ON public.day_notes

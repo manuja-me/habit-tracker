@@ -28,8 +28,16 @@ globalThis.addEventListener = (event, handler) => {
   if (!windowListeners.has(event)) windowListeners.set(event, []);
   windowListeners.get(event).push(handler);
 };
-globalThis.dispatchWindowEvent = (event) => {
-  for (const handler of windowListeners.get(event) || []) handler();
+globalThis.removeEventListener = (event, handler) => {
+  const handlers = windowListeners.get(event);
+  if (!handlers) return;
+  windowListeners.set(
+    event,
+    handlers.filter((h) => h !== handler)
+  );
+};
+globalThis.dispatchWindowEvent = (event, payload) => {
+  for (const handler of [...(windowListeners.get(event) || [])]) handler(payload);
 };
 globalThis.document = {
   visibilityState: 'visible',
@@ -117,8 +125,16 @@ registerHooks({
   },
 });
 
-const { useHabitStore, setCurrentUser, clearLocalUserData, loadLocalDataFromStorage } =
-  await import('../src/lib/store.ts');
+const {
+  useHabitStore,
+  setCurrentUser,
+  clearLocalUserData,
+  loadLocalDataFromStorage,
+  broadcastSignOut,
+  subscribeToSignOut,
+  SIGN_OUT_STORAGE_KEY,
+} = await import('../src/lib/store.ts');
+const { isAuthError } = await import('../src/lib/auth/errors.ts');
 const { getTodayDateString } = await import('../src/lib/utils/date.ts');
 
 test('habit store uses StoreUser model, isolates accounts, deduplicates reads, and retries failed note writes', async () => {
@@ -773,4 +789,102 @@ test('rapid habit toggles debounce localStorage writes, send compact SYNC_DELTA,
     1,
     'debounced timer must coalesce 5 rapid toggles into a single localStorage write'
   );
+});
+
+test('broadcastSignOut and subscribeToSignOut coordinate cross-tab sign-out via BroadcastChannel and storage fallback without loops', async () => {
+  clearLocalUserData();
+  storage.clear();
+  postedMessages.length = 0;
+  rejectNote = true;
+  activeUserId = '77777777-7777-4777-8777-777777777777';
+  const user = {
+    id: activeUserId,
+    username: 'SignOutTester',
+    email: 'signout@example.com',
+    avatarUrl: null,
+    provider: 'email',
+  };
+
+  let signOutCount = 0;
+  const unsubscribe = subscribeToSignOut(() => {
+    signOutCount++;
+    clearLocalUserData();
+  });
+
+  try {
+    // 1. No active user -> incoming BroadcastChannel and storage events are ignored (no redirect loop)
+    receive({ data: { type: 'SIGNED_OUT', userId: activeUserId, timestamp: Date.now() } });
+    globalThis.dispatchWindowEvent('storage', {
+      key: SIGN_OUT_STORAGE_KEY,
+      newValue: `${Date.now()}:1`,
+    });
+    assert.equal(signOutCount, 0);
+
+    // 2. broadcastSignOut sends BroadcastChannel SIGNED_OUT and writes timestamped localStorage key
+    setCurrentUser(user);
+    broadcastSignOut();
+    assert.equal(postedMessages.length, 1);
+    assert.equal(postedMessages[0].type, 'SIGNED_OUT');
+    assert.equal(postedMessages[0].userId, activeUserId);
+    assert.equal(typeof postedMessages[0].timestamp, 'number');
+    assert.ok(storage.get(SIGN_OUT_STORAGE_KEY), 'SIGN_OUT_STORAGE_KEY must be written');
+
+    // 3. Incoming BroadcastChannel SIGNED_OUT triggers listener even with pending writes, and duplicate storage event is ignored after clearLocalUserData
+    useHabitStore().saveDayNote(getTodayDateString(), 'pending note');
+    receive({ data: { type: 'SIGNED_OUT', userId: activeUserId, timestamp: Date.now() } });
+    assert.equal(signOutCount, 1);
+    assert.equal(useHabitStore().currentUser, null);
+
+    // Subsequent storage fallback event after user is cleared does not double-fire
+    globalThis.dispatchWindowEvent('storage', {
+      key: SIGN_OUT_STORAGE_KEY,
+      newValue: `${Date.now()}:2`,
+    });
+    assert.equal(signOutCount, 1);
+
+    // 4. Storage fallback triggers sign-out when BroadcastChannel was not received
+    setCurrentUser(user);
+    globalThis.dispatchWindowEvent('storage', {
+      key: 'unrelated_key',
+      newValue: 'ignored',
+    });
+    assert.equal(signOutCount, 1);
+
+    globalThis.dispatchWindowEvent('storage', {
+      key: SIGN_OUT_STORAGE_KEY,
+      newValue: `${Date.now()}:3`,
+    });
+    assert.equal(signOutCount, 2);
+    assert.equal(useHabitStore().currentUser, null);
+  } finally {
+    unsubscribe();
+  }
+
+  // 5. Auth errors returned from Server Actions surface in syncError and match isAuthError
+  setCurrentUser(user);
+  const expiredSync = useHabitStore().syncWithCloud();
+  finishSync({
+    success: false,
+    isConfigured: true,
+    error: 'Unauthorized: Valid session required.',
+  });
+  await expiredSync;
+  assert.equal(useHabitStore().syncError, 'Unauthorized: Valid session required.');
+  assert.equal(isAuthError(useHabitStore().syncError), true);
+
+  clearLocalUserData();
+  setCurrentUser(user);
+  const changedAccountSync = useHabitStore().syncWithCloud();
+  finishSync({
+    success: true,
+    isConfigured: true,
+    user: { ...user, id: '88888888-8888-4888-8888-888888888888' },
+    habits: [],
+    logs: {},
+    dayNotes: {},
+  });
+  await changedAccountSync;
+  assert.equal(useHabitStore().syncError, 'The signed-in account changed. Please sign in again.');
+  assert.equal(isAuthError(useHabitStore().syncError), true);
+  assert.equal(isAuthError('Network timeout'), false);
 });

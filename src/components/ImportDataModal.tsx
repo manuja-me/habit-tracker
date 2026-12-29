@@ -728,7 +728,7 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
                   className={`flex min-h-[56px] flex-col justify-center rounded-[8px] border px-3.5 py-2.5 text-left transition-colors ${
                     duplicateMode === 'skip'
                       ? 'border-accent bg-accent-soft text-main'
-                      : 'border-main bg-input text-sub hover:border-strong hover:text-main'
+                      : 'border-control bg-input text-sub hover:border-strong hover:text-main'
                   }`}
                 >
                   <span className="text-sm font-medium text-main">Skip existing logs</span>
@@ -741,7 +741,7 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
                   className={`flex min-h-[56px] flex-col justify-center rounded-[8px] border px-3.5 py-2.5 text-left transition-colors ${
                     duplicateMode === 'overwrite'
                       ? 'border-accent bg-accent-soft text-main'
-                      : 'border-main bg-input text-sub hover:border-strong hover:text-main'
+                      : 'border-control bg-input text-sub hover:border-strong hover:text-main'
                   }`}
                 >
                   <span className="text-sm font-medium text-main">Overwrite existing logs</span>

@@ -29,6 +29,7 @@ import {
 import { addDays } from 'date-fns';
 import { GithubIcon } from './ui/GithubIcon';
 import { ModalShell } from './ui/ModalShell';
+import { Switch } from './ui/Switch';
 import { useHabitStore } from '../lib/store';
 import { AccentId, Theme, useTheme } from '../lib/theme';
 import { formatLastVisitReadable, getLastVisitKey } from '../lib/utils/presence';
@@ -70,11 +71,11 @@ const THEMES: { id: Theme; label: string; desc: string; icon: typeof Sun }[] = [
 ];
 
 const ACCENTS: { id: AccentId; label: string; light: string; dark: string }[] = [
-  { id: 'terracotta', label: 'Terracotta', light: '#A83B24', dark: '#E07456' },
+  { id: 'terracotta', label: 'Terracotta', light: '#9C341E', dark: '#ED886A' },
   { id: 'forest', label: 'Forest', light: '#2A5C43', dark: '#6BB88F' },
-  { id: 'ochre', label: 'Ochre', light: '#8A5A10', dark: '#D8A84E' },
+  { id: 'ochre', label: 'Ochre', light: '#7D500C', dark: '#D8A84E' },
   { id: 'slate', label: 'Slate', light: '#2F566B', dark: '#7AA9C2' },
-  { id: 'plum', label: 'Plum', light: '#6E3B5B', dark: '#C98CB0' },
+  { id: 'plum', label: 'Plum', light: '#6E3B5B', dark: '#D194B8' },
 ];
 
 export function SettingsModal(props: SettingsModalProps) {
@@ -455,7 +456,7 @@ function SettingsModalDialog({
                     className={`flex min-h-[60px] items-center gap-3 rounded-[8px] border px-3.5 py-2.5 text-left transition-colors ${
                       isSelected
                         ? 'border-accent bg-accent-soft text-main'
-                        : 'border-main bg-input text-sub hover:border-strong hover:text-main'
+                        : 'border-control bg-input text-sub hover:border-strong hover:text-main'
                     }`}
                   >
                     <Icon
@@ -487,7 +488,7 @@ function SettingsModalDialog({
                     className={`flex min-h-[44px] items-center gap-2.5 rounded-[8px] border px-3 py-2 text-left text-xs font-medium transition-colors ${
                       isSelected
                         ? 'border-accent bg-accent-soft text-main'
-                        : 'border-main bg-input text-sub hover:border-strong hover:text-main'
+                        : 'border-control bg-input text-sub hover:border-strong hover:text-main'
                     }`}
                   >
                     <span
@@ -903,33 +904,12 @@ function SettingsModalDialog({
                         : 'Single-key shortcuts are turned off. Esc still closes dialogs.'}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={enableSingleKeyShortcuts}
+                  <Switch
+                    checked={enableSingleKeyShortcuts}
+                    onCheckedChange={onToggleSingleKeyShortcuts}
                     aria-labelledby="settings-single-key-shortcuts-label"
                     aria-describedby="settings-single-key-shortcuts-desc"
-                    onClick={() => onToggleSingleKeyShortcuts(!enableSingleKeyShortcuts)}
-                    className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-end gap-2 rounded-[8px] px-1.5 transition-colors hover:bg-subtle"
-                  >
-                    <span className="text-xs font-medium text-sub">
-                      {enableSingleKeyShortcuts ? 'On' : 'Off'}
-                    </span>
-                    <span
-                      aria-hidden="true"
-                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
-                        enableSingleKeyShortcuts
-                          ? 'border-accent bg-accent'
-                          : 'border-strong bg-subtle'
-                      }`}
-                    >
-                      <span
-                        className={`inline-block h-4 w-4 rounded-full bg-[var(--bg-card)] shadow-sm transition-transform ${
-                          enableSingleKeyShortcuts ? 'translate-x-5' : 'translate-x-1'
-                        }`}
-                      />
-                    </span>
-                  </button>
+                  />
                 </div>
               ) : null}
 
@@ -1112,7 +1092,7 @@ function SettingsModalDialog({
                 type="button"
                 disabled={isSigningOut}
                 onClick={handleSignOutClick}
-                className="btn-ghost min-h-[44px] shrink-0 border border-main text-destructive hover:bg-destructive-soft hover:text-destructive disabled:opacity-50"
+                className="btn-ghost min-h-[44px] shrink-0 border border-control text-destructive hover:border-strong hover:bg-destructive-soft hover:text-destructive disabled:opacity-50"
               >
                 <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{isSigningOut ? 'Signing out...' : 'Sign out'}</span>
