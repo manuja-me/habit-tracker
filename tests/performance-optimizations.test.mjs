@@ -123,9 +123,11 @@ const { requireAuth, updateProfileAction } = await import('../src/lib/server/aut
 const {
   getHabitsAndLogsAction,
   saveHabitAction,
+  saveHabitLogAction,
   saveHabitLogsBatchAction,
   saveDayNoteAction,
   saveProjectAction,
+  saveProjectGroupAction,
 } = await import('../src/lib/server/actions.ts');
 const { purgeExpiredDayNotes } = await import('../src/lib/server/habit-data.ts');
 const { useHabitStore, setCurrentUser, clearLocalUserData } = await import('../src/lib/store.ts');
@@ -421,31 +423,9 @@ test('getHabitsAndLogsAction runs one profiles query and populates user summary 
   );
 });
 
-test('saveHabitAction and saveProjectAction execute existence and ownership SELECTs in parallel with zero profiles queries', async () => {
+test('saveHabitAction, saveHabitLogAction, saveProjectAction, and saveProjectGroupAction execute in 2 total hops with 0 pre-write SELECTs', async () => {
   // 1. saveHabitAction with replacement_habit_id
-  let habitSelectsStarted = 0;
-  let releaseHabitSelects;
-  const habitBarrier = new Promise((resolve) => {
-    releaseHabitSelects = resolve;
-  });
-
-  const habitMock = createMockSupabase({
-    async query(state) {
-      if (state.table === 'habits' && state.op === 'select') {
-        habitSelectsStarted++;
-        if (habitSelectsStarted === 2) releaseHabitSelects();
-        await Promise.race([
-          habitBarrier,
-          new Promise((_, reject) =>
-            setTimeout(() => reject(new Error('saveHabitAction SELECTs were serialized')), 200)
-          ),
-        ]);
-        const idFilter = state.filters.find((f) => f[0] === 'eq' && f[1] === 'id')?.[2];
-        return { data: idFilter === HABIT_2 ? { id: HABIT_2 } : null, error: null };
-      }
-      return { data: null, error: null };
-    },
-  });
+  const habitMock = createMockSupabase();
   harness.supabaseClient = habitMock;
 
   const habitRes = await saveHabitAction(
@@ -470,38 +450,49 @@ test('saveHabitAction and saveProjectAction execute existence and ownership SELE
     USER_ID
   );
   assert.equal(habitRes.success, true);
-  assert.ok(habitMock.maxConcurrency >= 2, 'saveHabitAction SELECTs must overlap in-flight');
-  assert.equal(habitMock.calls.filter((c) => c.kind === 'db' && c.table === 'profiles').length, 0);
+  assert.equal(habitMock.calls.length, 2, 'saveHabitAction must take exactly 2 Supabase hops');
+  assert.equal(habitMock.calls[0].kind, 'auth.getUser');
+  assert.equal(habitMock.calls[1].table, 'habits');
+  assert.equal(habitMock.calls[1].op, 'upsert');
+  assert.equal(habitMock.calls[1].payload.user_id, USER_ID);
+  assert.deepEqual(habitMock.calls[1].options, { onConflict: 'id' });
+  assert.equal(
+    habitMock.calls.filter((c) => c.kind === 'db' && c.op === 'select').length,
+    0,
+    'saveHabitAction must not issue pre-write SELECT queries'
+  );
 
-  // 2. saveProjectAction with group_id
-  let projectSelectsStarted = 0;
-  let releaseProjectSelects;
-  const projectBarrier = new Promise((resolve) => {
-    releaseProjectSelects = resolve;
-  });
+  // 2. saveHabitLogAction
+  const logMock = createMockSupabase();
+  harness.supabaseClient = logMock;
 
-  const projectMock = createMockSupabase({
-    async query(state) {
-      if (
-        (state.table === 'project_groups' || state.table === 'projects') &&
-        state.op === 'select'
-      ) {
-        projectSelectsStarted++;
-        if (projectSelectsStarted === 2) releaseProjectSelects();
-        await Promise.race([
-          projectBarrier,
-          new Promise((_, reject) =>
-            setTimeout(() => reject(new Error('saveProjectAction SELECTs were serialized')), 200)
-          ),
-        ]);
-        return {
-          data: state.table === 'project_groups' ? { id: GROUP_1 } : null,
-          error: null,
-        };
-      }
-      return { data: null, error: null };
+  const logRes = await saveHabitLogAction(
+    {
+      id: 'log-1',
+      habit_id: HABIT_1,
+      date: '2026-12-25',
+      completed: true,
+      value: 1,
+      created_at: '2026-12-25T00:00:00.000Z',
+      updated_at: '2026-12-25T00:00:00.000Z',
     },
-  });
+    USER_ID
+  );
+  assert.equal(logRes.success, true);
+  assert.equal(logMock.calls.length, 2, 'saveHabitLogAction must take exactly 2 Supabase hops');
+  assert.equal(logMock.calls[0].kind, 'auth.getUser');
+  assert.equal(logMock.calls[1].table, 'habit_logs');
+  assert.equal(logMock.calls[1].op, 'upsert');
+  assert.equal(logMock.calls[1].payload.user_id, USER_ID);
+  assert.deepEqual(logMock.calls[1].options, { onConflict: 'habit_id,date' });
+  assert.equal(
+    logMock.calls.filter((c) => c.kind === 'db' && c.op === 'select').length,
+    0,
+    'saveHabitLogAction must not issue pre-write SELECT queries'
+  );
+
+  // 3. saveProjectAction with group_id
+  const projectMock = createMockSupabase();
   harness.supabaseClient = projectMock;
 
   const projectRes = await saveProjectAction(
@@ -518,10 +509,46 @@ test('saveHabitAction and saveProjectAction execute existence and ownership SELE
     USER_ID
   );
   assert.equal(projectRes.success, true);
-  assert.ok(projectMock.maxConcurrency >= 2, 'saveProjectAction SELECTs must overlap in-flight');
+  assert.equal(projectMock.calls.length, 2, 'saveProjectAction must take exactly 2 Supabase hops');
+  assert.equal(projectMock.calls[0].kind, 'auth.getUser');
+  assert.equal(projectMock.calls[1].table, 'projects');
+  assert.equal(projectMock.calls[1].op, 'upsert');
+  assert.equal(projectMock.calls[1].payload.user_id, USER_ID);
+  assert.deepEqual(projectMock.calls[1].options, { onConflict: 'id' });
   assert.equal(
-    projectMock.calls.filter((c) => c.kind === 'db' && c.table === 'profiles').length,
-    0
+    projectMock.calls.filter((c) => c.kind === 'db' && c.op === 'select').length,
+    0,
+    'saveProjectAction must not issue pre-write SELECT queries'
+  );
+
+  // 4. saveProjectGroupAction
+  const groupMock = createMockSupabase();
+  harness.supabaseClient = groupMock;
+
+  const groupRes = await saveProjectGroupAction(
+    {
+      id: GROUP_1,
+      name: 'Acme Corp',
+      kind: 'org',
+      color: '#A83B24',
+    },
+    USER_ID
+  );
+  assert.equal(groupRes.success, true);
+  assert.equal(
+    groupMock.calls.length,
+    2,
+    'saveProjectGroupAction must take exactly 2 Supabase hops'
+  );
+  assert.equal(groupMock.calls[0].kind, 'auth.getUser');
+  assert.equal(groupMock.calls[1].table, 'project_groups');
+  assert.equal(groupMock.calls[1].op, 'upsert');
+  assert.equal(groupMock.calls[1].payload.user_id, USER_ID);
+  assert.deepEqual(groupMock.calls[1].options, { onConflict: 'id' });
+  assert.equal(
+    groupMock.calls.filter((c) => c.kind === 'db' && c.op === 'select').length,
+    0,
+    'saveProjectGroupAction must not issue pre-write SELECT queries'
   );
 });
 
@@ -563,15 +590,8 @@ test('saveDayNoteAction returns in 2 awaited hops without awaiting purgeExpiredD
   );
 });
 
-test('saveHabitLogsBatchAction validates ownership in one .in() query and bulk upserts in 3 total hops', async () => {
-  const mock = createMockSupabase({
-    query(state) {
-      if (state.table === 'habits' && state.op === 'select') {
-        return { data: [{ id: HABIT_1 }, { id: HABIT_2 }], error: null };
-      }
-      return { data: null, error: null };
-    },
-  });
+test('saveHabitLogsBatchAction bulk upserts directly in 2 total hops and maps 42501/23503 safely across write actions', async () => {
+  const mock = createMockSupabase();
   harness.supabaseClient = mock;
 
   const res = await saveHabitLogsBatchAction(
@@ -608,34 +628,44 @@ test('saveHabitLogsBatchAction validates ownership in one .in() query and bulk u
   );
 
   assert.equal(res.success, true);
-  assert.equal(mock.calls.length, 3, 'Batch log save must take exactly 3 Supabase hops');
+  assert.equal(mock.calls.length, 2, 'Batch log save must take exactly 2 Supabase hops');
   assert.equal(mock.calls[0].kind, 'auth.getUser');
-  assert.equal(mock.calls[1].table, 'habits');
-  assert.equal(mock.calls[1].op, 'select');
-  assert.deepEqual(
-    mock.calls[1].filters.find((f) => f[0] === 'in'),
-    ['in', 'id', [HABIT_1, HABIT_2]]
+  assert.equal(mock.calls[1].table, 'habit_logs');
+  assert.equal(mock.calls[1].op, 'upsert');
+  assert.equal(mock.calls[1].payload.length, 3);
+  assert.equal(
+    mock.calls.filter((c) => c.kind === 'db' && c.op === 'select').length,
+    0,
+    'saveHabitLogsBatchAction must not issue pre-write SELECT queries'
   );
-  assert.deepEqual(
-    mock.calls[1].filters.find((f) => f[0] === 'eq' && f[1] === 'user_id'),
-    ['eq', 'user_id', USER_ID]
-  );
-  assert.equal(mock.calls[2].table, 'habit_logs');
-  assert.equal(mock.calls[2].op, 'upsert');
-  assert.equal(mock.calls[2].payload.length, 3);
 
-  // Rejects unowned habit
-  const unownedMock = createMockSupabase({
-    query(state) {
-      if (state.table === 'habits' && state.op === 'select') {
-        return { data: [{ id: HABIT_1 }], error: null };
-      }
-      return { data: null, error: null };
-    },
-  });
-  harness.supabaseClient = unownedMock;
-  const rejected = await saveHabitLogsBatchAction(
-    [
+  // SQLSTATE 42501 (RLS violation) and 23503 (FK violation) map to safe messages without leaking raw DB errors
+  for (const code of ['42501', '23503']) {
+    const rawError = { code, message: `secret postgres detail for ${code}` };
+    harness.supabaseClient = createMockSupabase({
+      query() {
+        return { data: null, error: rawError };
+      },
+    });
+
+    const batchErr = await saveHabitLogsBatchAction(
+      [
+        {
+          id: 'a',
+          habit_id: HABIT_1,
+          date: '2026-12-24',
+          completed: true,
+          value: 1,
+          created_at: '2026-12-25T00:00:00.000Z',
+          updated_at: '2026-12-25T00:00:00.000Z',
+        },
+      ],
+      USER_ID
+    );
+    assert.equal(batchErr.success, false);
+    assert.equal(batchErr.error, 'Habit not found.');
+
+    const singleLogErr = await saveHabitLogAction(
       {
         id: 'a',
         habit_id: HABIT_1,
@@ -645,28 +675,114 @@ test('saveHabitLogsBatchAction validates ownership in one .in() query and bulk u
         created_at: '2026-12-25T00:00:00.000Z',
         updated_at: '2026-12-25T00:00:00.000Z',
       },
+      USER_ID
+    );
+    assert.equal(singleLogErr.success, false);
+    assert.equal(singleLogErr.error, 'Habit not found.');
+
+    const habitWithRepErr = await saveHabitAction(
       {
-        id: 'b',
-        habit_id: HABIT_2,
-        date: '2026-12-24',
-        completed: true,
-        value: 1,
+        id: HABIT_1,
+        title: 'Quit scrolling',
+        description: '',
+        category: 'mindfulness',
+        color: '#A83B24',
+        icon: 'Flame',
+        type: 'boolean',
+        nature: 'dont',
+        replacement_habit_id: HABIT_2,
+        target_value: 1,
+        target_unit: '',
+        frequency: 'daily',
+        custom_days: [],
+        archived: false,
+        order: 0,
         created_at: '2026-12-25T00:00:00.000Z',
-        updated_at: '2026-12-25T00:00:00.000Z',
       },
-    ],
+      USER_ID
+    );
+    assert.equal(habitWithRepErr.success, false);
+    assert.equal(habitWithRepErr.error, 'Replacement habit not found.');
+
+    const habitNoRepErr = await saveHabitAction(
+      {
+        id: HABIT_1,
+        title: 'Read daily',
+        description: '',
+        category: 'learning',
+        color: '#A83B24',
+        icon: 'Flame',
+        type: 'boolean',
+        nature: 'do',
+        target_value: 1,
+        target_unit: '',
+        frequency: 'daily',
+        custom_days: [],
+        archived: false,
+        order: 0,
+        created_at: '2026-12-25T00:00:00.000Z',
+      },
+      USER_ID
+    );
+    assert.equal(habitNoRepErr.success, false);
+    assert.equal(habitNoRepErr.error, 'Failed to save habit');
+
+    const projectWithGroupErr = await saveProjectAction(
+      {
+        id: PROJECT_1,
+        title: 'Ship v2',
+        notes: '',
+        status: 'active',
+        group_id: GROUP_1,
+        tasks: [],
+        order: 0,
+        created_at: '2026-12-25T00:00:00.000Z',
+      },
+      USER_ID
+    );
+    assert.equal(projectWithGroupErr.success, false);
+    assert.equal(projectWithGroupErr.error, 'Organization / person not found.');
+
+    const projectNoGroupErr = await saveProjectAction(
+      {
+        id: PROJECT_1,
+        title: 'Ship v2',
+        notes: '',
+        status: 'active',
+        group_id: null,
+        tasks: [],
+        order: 0,
+        created_at: '2026-12-25T00:00:00.000Z',
+      },
+      USER_ID
+    );
+    assert.equal(projectNoGroupErr.success, false);
+    assert.equal(projectNoGroupErr.error, 'Failed to save project');
+  }
+
+  // Unmapped DB error codes fall back to the action's generic default error message
+  harness.supabaseClient = createMockSupabase({
+    query() {
+      return { data: null, error: { code: '57014', message: 'internal statement timeout detail' } };
+    },
+  });
+  const unmappedErr = await saveHabitLogAction(
+    {
+      id: 'a',
+      habit_id: HABIT_1,
+      date: '2026-12-24',
+      completed: true,
+      value: 1,
+      created_at: '2026-12-25T00:00:00.000Z',
+      updated_at: '2026-12-25T00:00:00.000Z',
+    },
     USER_ID
   );
-  assert.equal(rejected.success, false);
-  assert.equal(rejected.error, 'Habit not found.');
-  assert.equal(
-    unownedMock.calls.filter((c) => c.table === 'habit_logs').length,
-    0,
-    'Unowned habit must abort before habit_logs upsert'
-  );
+  assert.equal(unmappedErr.success, false);
+  assert.equal(unmappedErr.error, 'Failed to save habit log');
 });
 
-test('store batches absence logs into 3 total hops and sends only changed habits on reorder', async () => {
+test('store batches absence logs into 2 total hops and sends only changed habits on reorder', async () => {
   clearLocalUserData();
   storage.clear();
 
@@ -716,14 +832,7 @@ test('store batches absence logs into 3 total hops and sends only changed habits
   assert.equal(useHabitStore().habits.length, 5);
 
   // 1. Batch 4 missed logs (simulating handleSaveAbsenceLogs)
-  const batchMock = createMockSupabase({
-    query(state) {
-      if (state.table === 'habits' && state.op === 'select') {
-        return { data: [{ id: HABIT_1 }, { id: HABIT_2 }], error: null };
-      }
-      return { data: null, error: null };
-    },
-  });
+  const batchMock = createMockSupabase();
   harness.supabaseClient = batchMock;
 
   await useHabitStore().saveHabitLogsBatch([
@@ -734,10 +843,16 @@ test('store batches absence logs into 3 total hops and sends only changed habits
   ]);
   await new Promise((resolve) => setTimeout(resolve, 20));
 
-  assert.equal(batchMock.calls.length, 3, '4 missed logs must flush in 3 total Supabase hops');
-  assert.equal(batchMock.calls[2].table, 'habit_logs');
-  assert.equal(batchMock.calls[2].op, 'upsert');
-  assert.equal(batchMock.calls[2].payload.length, 4);
+  assert.equal(batchMock.calls.length, 2, '4 missed logs must flush in 2 total Supabase hops');
+  assert.equal(batchMock.calls[0].kind, 'auth.getUser');
+  assert.equal(batchMock.calls[1].table, 'habit_logs');
+  assert.equal(batchMock.calls[1].op, 'upsert');
+  assert.equal(batchMock.calls[1].payload.length, 4);
+  assert.equal(
+    batchMock.calls.filter((c) => c.kind === 'db' && c.op === 'select').length,
+    0,
+    'Batched log flush must not issue pre-write SELECT queries'
+  );
 
   // 2. Reorder only swaps habit 0 and habit 1 out of 5 habits -> only 2 UPDATEs sent
   const reorderMock = createMockSupabase({
