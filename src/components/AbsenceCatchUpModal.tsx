@@ -1,14 +1,23 @@
 'use client';
 
 import { useState } from 'react';
-import { Calendar, Check, ShieldAlert, ShieldCheck, SkipForward } from 'lucide-react';
+import { CheckCircle2, ShieldAlert, ShieldCheck, SkipForward } from 'lucide-react';
 import { Habit, HabitLog, HabitLogStatus } from '../lib/types';
 import {
   AbsenceDetectionResult,
   acknowledgeAbsence,
   formatLastVisitReadable,
 } from '../lib/utils/presence';
-import { formatShortDate, getHabitCreatedDateString, getTodayDateString } from '../lib/utils/date';
+import { getHabitCreatedDateString, getTodayDateString } from '../lib/utils/date';
+import {
+  formatCatchUpDateLabel,
+  getBuildDayAriaLabel,
+  getBuildStatusLabel,
+  getNextBuildStatus,
+  getNextQuitStatus,
+  getQuitDayAriaLabel,
+  getQuitStatusLabel,
+} from '../lib/utils/absenceCatchUp';
 import { getHabitIcon } from '../lib/utils/icons';
 import { ModalShell } from './ui/ModalShell';
 
@@ -76,8 +85,7 @@ function AbsenceCatchUpModalDialog({
     if (!isDateEligibleForHabit(habit, dateStr)) return;
     const key = `${habit.id}_${dateStr}`;
     const current = getEffectiveStatus(habit, key, pendingStatuses, logs);
-    const next: HabitLogStatus =
-      current === 'incomplete' ? 'completed' : current === 'completed' ? 'skipped' : 'incomplete';
+    const next = getNextBuildStatus(current);
     setPendingStatuses((prev) => ({
       ...prev,
       [key]: next,
@@ -87,10 +95,9 @@ function AbsenceCatchUpModalDialog({
   const handleCycleDont = (habit: Habit, dateStr: string) => {
     if (!isDateEligibleForHabit(habit, dateStr)) return;
     const key = `${habit.id}_${dateStr}`;
-    // Quit habits default to clean ('completed'). Cycle: clean -> slipped -> skipped -> clean.
+    // Quit habits default to clean ('completed'). Cycle: clean -> slipped -> rest day -> clean.
     const current = getEffectiveStatus(habit, key, pendingStatuses, logs);
-    const next: HabitLogStatus =
-      current === 'completed' ? 'incomplete' : current === 'incomplete' ? 'skipped' : 'completed';
+    const next = getNextQuitStatus(current);
     setPendingStatuses((prev) => ({
       ...prev,
       [key]: next,
@@ -107,7 +114,7 @@ function AbsenceCatchUpModalDialog({
       .map((dStr) => `${habit.id}_${dStr}`)
   );
 
-  const handleSkipAllUnloggedBuild = () => {
+  const handleMarkAllAsRestDays = () => {
     if (unloggedDoPairs.length === 0) return;
     setPendingStatuses((prev) => {
       const next = { ...prev };
@@ -165,23 +172,23 @@ function AbsenceCatchUpModalDialog({
     <ModalShell
       isOpen={isOpen}
       onClose={handleDismiss}
-      maxWidth="lg"
+      maxWidth="2xl"
       title="Catch up on recent days"
       description={`${absence.hoursAway} hours since your last check-in (${formatLastVisitReadable(
         absence.previousVisitIso
-      )}). Mark missed days as completed, slipped, or skipped to protect your streaks.`}
+      )}). Review missed days or mark rest days to protect your streaks.`}
       footer={
-        <>
+        <div className="flex w-full flex-wrap items-center justify-between gap-2">
           <button type="button" onClick={handleDismiss} className="btn-secondary min-h-[44px]">
-            Skip for now
+            Close without saving
           </button>
           <button type="button" onClick={handleConfirm} className="btn-primary min-h-[44px]">
             Save updates
           </button>
-        </>
+        </div>
       }
     >
-      <div className="space-y-5">
+      <div className="space-y-6">
         {!hasContent ? (
           <p className="text-sm text-sub">
             No missed days need review. Continue whenever you are ready.
@@ -189,15 +196,35 @@ function AbsenceCatchUpModalDialog({
         ) : null}
 
         {dontHabits.length > 0 && missedDates.length > 0 ? (
-          <section className="space-y-2.5">
-            <div className="flex items-center gap-2 text-xs font-medium text-sub">
-              <ShieldCheck className="h-4 w-4 text-positive" aria-hidden="true" />
-              <span>Quit habits</span>
+          <section className="space-y-3" aria-labelledby="catchup-quit-heading">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3
+                id="catchup-quit-heading"
+                className="font-serif text-lg font-medium tracking-[-0.01em] text-main"
+              >
+                Quit habits
+              </h3>
             </div>
-            <p className="text-xs leading-relaxed text-muted">
-              Click a date to cycle between Clean, Slipped, and Skipped (rest day).
-            </p>
-            <div className="divide-y divide-[var(--border-subtle)] rounded-[8px] border border-subtle bg-main/60">
+
+            <div
+              aria-label="Quit habit states"
+              className="flex flex-wrap items-center gap-x-5 gap-y-1.5 font-mono text-[11px] text-sub"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <ShieldCheck className="h-3.5 w-3.5 text-positive" aria-hidden="true" />
+                <span>Clean</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <ShieldAlert className="h-3.5 w-3.5 text-destructive" aria-hidden="true" />
+                <span>Slipped</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <SkipForward className="h-3.5 w-3.5 text-sub" aria-hidden="true" />
+                <span>Rest day</span>
+              </span>
+            </div>
+
+            <div className="space-y-2.5">
               {dontHabits.map((habit) => {
                 const Icon = getHabitIcon(habit.icon);
                 const eligibleDates = missedDates.filter((dStr) =>
@@ -208,54 +235,58 @@ function AbsenceCatchUpModalDialog({
                 return (
                   <div
                     key={habit.id}
-                    className="flex flex-col gap-2.5 p-3 sm:flex-row sm:items-center sm:justify-between"
+                    className="flex flex-col gap-3 rounded-[8px] border border-subtle bg-main/60 p-3.5 sm:flex-row sm:items-center sm:justify-between"
                   >
-                    <div className="flex min-w-0 items-center gap-2.5">
+                    <div className="flex min-w-0 items-center gap-2 sm:w-36 sm:shrink-0">
                       <Icon className="h-4 w-4 shrink-0 text-sub" aria-hidden="true" />
                       <span className="truncate text-sm font-medium text-main">{habit.title}</span>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="grid flex-1 grid-cols-2 gap-2 sm:grid-cols-3">
                       {eligibleDates.map((dStr) => {
                         const key = `${habit.id}_${dStr}`;
                         const status = getEffectiveStatus(habit, key, pendingStatuses, logs);
                         const isSlipped = status === 'incomplete';
                         const isSkipped = status === 'skipped';
-                        const shortLabel = formatShortDate(dStr);
-                        const dayNumber = shortLabel.split(' ')[1] || shortLabel;
+                        const dateLabel = formatCatchUpDateLabel(dStr);
+                        const statusLabel = getQuitStatusLabel(status);
 
                         return (
                           <button
                             key={dStr}
                             type="button"
                             aria-pressed={isSlipped || isSkipped}
-                            aria-label={`${habit.title}, ${shortLabel}: ${
-                              isSkipped
-                                ? 'skipped. Mark clean'
-                                : isSlipped
-                                  ? 'slip logged. Mark skipped'
-                                  : 'clean. Mark slipped'
-                            }.`}
+                            aria-label={getQuitDayAriaLabel(habit.title, dStr, status)}
                             onClick={() => handleCycleDont(habit, dStr)}
-                            className={`flex h-11 min-w-[44px] items-center justify-center gap-1 rounded-[8px] border px-2 font-mono text-xs font-medium transition-colors tabular-nums ${
+                            className={`flex min-h-[44px] flex-col items-start justify-center rounded-[8px] border px-3 py-2 text-left transition-colors ${
                               isSkipped
-                                ? 'border-dashed border-strong bg-subtle text-sub'
+                                ? 'border-dashed border-strong bg-subtle/60 hover:border-strong'
                                 : isSlipped
-                                  ? 'border-destructive bg-destructive text-[var(--destructive-fg)]'
-                                  : 'border-main bg-card text-sub hover:border-strong hover:text-main'
+                                  ? 'border-destructive bg-destructive-soft hover:border-destructive'
+                                  : 'border-main bg-card hover:border-strong'
                             }`}
                           >
-                            {isSkipped ? (
-                              <SkipForward className="h-3.5 w-3.5" aria-hidden="true" />
-                            ) : isSlipped ? (
-                              <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
-                            ) : (
-                              <ShieldCheck
-                                className="h-3.5 w-3.5 text-positive"
-                                aria-hidden="true"
-                              />
-                            )}
-                            <span>{dayNumber}</span>
+                            <span className="font-mono text-[11px] leading-tight text-muted tabular-nums">
+                              {dateLabel}
+                            </span>
+                            <span
+                              className={`mt-1 inline-flex items-center gap-1.5 font-mono text-xs font-medium ${
+                                isSkipped
+                                  ? 'text-sub'
+                                  : isSlipped
+                                    ? 'text-destructive'
+                                    : 'text-positive'
+                              }`}
+                            >
+                              {isSkipped ? (
+                                <SkipForward className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              ) : isSlipped ? (
+                                <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              ) : (
+                                <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              )}
+                              <span>{statusLabel}</span>
+                            </span>
                           </button>
                         );
                       })}
@@ -268,27 +299,51 @@ function AbsenceCatchUpModalDialog({
         ) : null}
 
         {doHabits.length > 0 && missedDates.length > 0 ? (
-          <section className="space-y-2.5 border-t border-subtle pt-4">
+          <section
+            className={`space-y-3 ${dontHabits.length > 0 ? 'border-t border-subtle pt-5' : ''}`}
+            aria-labelledby="catchup-build-heading"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-medium text-sub">
-                <Calendar className="h-4 w-4 text-accent" aria-hidden="true" />
-                <span>Build habits</span>
-              </div>
+              <h3
+                id="catchup-build-heading"
+                className="font-serif text-lg font-medium tracking-[-0.01em] text-main"
+              >
+                Build habits
+              </h3>
               <button
                 type="button"
                 disabled={unloggedDoPairs.length === 0}
-                onClick={handleSkipAllUnloggedBuild}
-                aria-label={`Skip all ${unloggedDoPairs.length} unlogged build habit dates`}
-                className="btn-secondary min-h-[36px] px-2.5 py-1 text-xs"
+                onClick={handleMarkAllAsRestDays}
+                aria-label={`Mark all ${unloggedDoPairs.length} unlogged build habit dates as rest days`}
+                className="btn-secondary min-h-[44px] px-3 py-1.5 text-xs"
               >
                 <SkipForward className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Skip all unlogged</span>
+                <span>Mark all as rest days</span>
               </button>
             </div>
-            <p className="text-xs leading-relaxed text-muted">
-              Click a date to cycle between Not logged, Completed, and Skipped (protects streak).
-            </p>
-            <div className="divide-y divide-[var(--border-subtle)] rounded-[8px] border border-subtle bg-main/60">
+
+            <div
+              aria-label="Build habit states"
+              className="flex flex-wrap items-center gap-x-5 gap-y-1.5 font-mono text-[11px] text-sub"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  className="inline-block h-3.5 w-3.5 rounded-full border border-strong"
+                  aria-hidden="true"
+                />
+                <span>Unlogged</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <CheckCircle2 className="h-3.5 w-3.5 text-positive" aria-hidden="true" />
+                <span>Done</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <SkipForward className="h-3.5 w-3.5 text-sub" aria-hidden="true" />
+                <span>Rest day</span>
+              </span>
+            </div>
+
+            <div className="space-y-2.5">
               {doHabits.map((habit) => {
                 const Icon = getHabitIcon(habit.icon);
                 const eligibleDates = missedDates.filter((dStr) =>
@@ -299,49 +354,57 @@ function AbsenceCatchUpModalDialog({
                 return (
                   <div
                     key={habit.id}
-                    className="flex flex-col gap-2.5 p-3 sm:flex-row sm:items-center sm:justify-between"
+                    className="flex flex-col gap-3 rounded-[8px] border border-subtle bg-main/60 p-3.5 sm:flex-row sm:items-center sm:justify-between"
                   >
-                    <div className="flex min-w-0 items-center gap-2.5">
+                    <div className="flex min-w-0 items-center gap-2 sm:w-36 sm:shrink-0">
                       <Icon className="h-4 w-4 shrink-0 text-sub" aria-hidden="true" />
                       <span className="truncate text-sm font-medium text-main">{habit.title}</span>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="grid flex-1 grid-cols-2 gap-2 sm:grid-cols-3">
                       {eligibleDates.map((dStr) => {
                         const key = `${habit.id}_${dStr}`;
                         const status = getEffectiveStatus(habit, key, pendingStatuses, logs);
                         const isDone = status === 'completed';
                         const isSkipped = status === 'skipped';
-                        const shortLabel = formatShortDate(dStr);
-                        const dayNumber = shortLabel.split(' ')[1] || shortLabel;
+                        const dateLabel = formatCatchUpDateLabel(dStr);
+                        const statusLabel = getBuildStatusLabel(status);
 
                         return (
                           <button
                             key={dStr}
                             type="button"
                             aria-pressed={isDone || isSkipped}
-                            aria-label={`${habit.title}, ${shortLabel}: ${
-                              isSkipped
-                                ? 'skipped. Mark not logged'
-                                : isDone
-                                  ? 'completed. Mark skipped'
-                                  : 'not logged. Mark completed'
-                            }.`}
+                            aria-label={getBuildDayAriaLabel(habit.title, dStr, status)}
                             onClick={() => handleCycleDo(habit, dStr)}
-                            className={`flex h-11 min-w-[44px] items-center justify-center gap-1 rounded-[8px] border px-2 font-mono text-xs font-medium transition-colors tabular-nums ${
+                            className={`flex min-h-[44px] flex-col items-start justify-center rounded-[8px] border px-3 py-2 text-left transition-colors ${
                               isSkipped
-                                ? 'border-dashed border-strong bg-subtle text-sub'
+                                ? 'border-dashed border-strong bg-subtle/60 hover:border-strong'
                                 : isDone
-                                  ? 'border-positive bg-positive text-[var(--positive-fg)]'
-                                  : 'border-main bg-card text-sub hover:border-strong hover:text-main'
+                                  ? 'border-positive bg-positive-soft hover:border-positive'
+                                  : 'border-main bg-card hover:border-strong'
                             }`}
                           >
-                            {isSkipped ? (
-                              <SkipForward className="h-3.5 w-3.5" aria-hidden="true" />
-                            ) : isDone ? (
-                              <Check className="h-3.5 w-3.5 stroke-[2.5]" aria-hidden="true" />
-                            ) : null}
-                            <span>{dayNumber}</span>
+                            <span className="font-mono text-[11px] leading-tight text-muted tabular-nums">
+                              {dateLabel}
+                            </span>
+                            <span
+                              className={`mt-1 inline-flex items-center gap-1.5 font-mono text-xs font-medium ${
+                                isSkipped ? 'text-sub' : isDone ? 'text-positive' : 'text-sub'
+                              }`}
+                            >
+                              {isSkipped ? (
+                                <SkipForward className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              ) : isDone ? (
+                                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              ) : (
+                                <span
+                                  className="inline-block h-3.5 w-3.5 shrink-0 rounded-full border border-strong"
+                                  aria-hidden="true"
+                                />
+                              )}
+                              <span>{statusLabel}</span>
+                            </span>
                           </button>
                         );
                       })}

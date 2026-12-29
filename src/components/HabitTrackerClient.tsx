@@ -34,17 +34,20 @@ import { useGamificationFeedback } from '../lib/hooks/useGamificationFeedback';
 import { Header } from './Header';
 import { ViewTabs, ActiveTab, getViewTabId, getViewTabPanelId } from './ViewTabs';
 import { DailyHabitsList } from './DailyHabitsList';
+import { AbsenceCatchUpBanner } from './AbsenceCatchUpBanner';
 import type { HabitFormData } from './HabitModal';
 import { LoadingScreen } from './LoadingScreen';
 import { AppFooter } from './AppFooter';
 import {
+  acknowledgeAbsence,
   checkInactivity,
+  getLastVisitKey,
   recordCurrentVisit,
   recordLocalVisit,
   AbsenceDetectionResult,
-  LAST_VISIT_STORAGE_KEY,
   LAST_ACKNOWLEDGED_ABSENCE_KEY,
 } from '../lib/utils/presence';
+import { shouldShowAbsenceBanner } from '../lib/utils/absenceCatchUp';
 
 function ViewLoadingFallback({ label, compact = false }: { label: string; compact?: boolean }) {
   return (
@@ -247,8 +250,11 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
         if (simulatedHours) {
           const hours = parseInt(simulatedHours, 10) || 24;
           const fakePast = new Date(Date.now() - hours * 3600 * 1000).toISOString();
-          localStorage.setItem(LAST_VISIT_STORAGE_KEY, fakePast);
-          localStorage.removeItem(LAST_ACKNOWLEDGED_ABSENCE_KEY);
+          const ackKey = currentUser?.id
+            ? `${LAST_ACKNOWLEDGED_ABSENCE_KEY}_${currentUser.id}`
+            : LAST_ACKNOWLEDGED_ABSENCE_KEY;
+          localStorage.setItem(getLastVisitKey(currentUser?.id), fakePast);
+          localStorage.removeItem(ackKey);
         }
 
         const result = checkInactivity(
@@ -258,7 +264,6 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
         );
         if (result.wasAway && (result.missedDates.length > 0 || result.hoursAway >= 24)) {
           setAbsenceInfo(result);
-          setIsAbsenceModalOpen(true);
         } else {
           recordLocalVisit(currentUser?.id);
         }
@@ -282,6 +287,18 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     setAbsenceInfo(result);
     setIsAbsenceModalOpen(true);
   };
+
+  const handleDismissAbsenceBanner = useCallback(() => {
+    if (currentUser?.id) {
+      acknowledgeAbsence(currentUser.id);
+    }
+    setAbsenceInfo(null);
+  }, [currentUser]);
+
+  const handleCloseAbsenceModal = useCallback(() => {
+    setIsAbsenceModalOpen(false);
+    setAbsenceInfo(null);
+  }, []);
 
   // Periodic heartbeat & unload listener to keep visit timestamp updated
   useEffect(() => {
@@ -589,27 +606,36 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
           {activeTab === 'today' && (
             <div className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6">
               <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 xl:gap-8 items-start">
-                {/* Left Column: Habits Section with Drag & Drop */}
-                <DailyHabitsList
-                  habits={habits}
-                  displayedDailyHabits={displayedDailyHabits}
-                  doHabits={doHabits}
-                  dontHabits={dontHabits}
-                  filterCategory={filterCategory}
-                  onSelectFilterCategory={setFilterCategory}
-                  logs={logs}
-                  statsMap={statsMap}
-                  selectedDate={selectedDate}
-                  safeFocusedIndex={safeFocusedIndex}
-                  focusRequestId={focusRequestId}
-                  onFocusIndex={setFocusedIndex}
-                  onToggleHabit={toggleHabit}
-                  onEditHabit={handleEditHabit}
-                  onArchiveHabit={archiveHabit}
-                  onDeleteHabit={deleteHabit}
-                  onReorderHabits={reorderHabits}
-                  onOpenAddModal={handleOpenAddModal}
-                />
+                {/* Left Column: Inline Absence Banner & Habits Section with Drag & Drop */}
+                <div className="xl:col-span-7 space-y-5">
+                  {shouldShowAbsenceBanner(absenceInfo) && absenceInfo && (
+                    <AbsenceCatchUpBanner
+                      absence={absenceInfo}
+                      onReview={() => setIsAbsenceModalOpen(true)}
+                      onDismiss={handleDismissAbsenceBanner}
+                    />
+                  )}
+                  <DailyHabitsList
+                    habits={habits}
+                    displayedDailyHabits={displayedDailyHabits}
+                    doHabits={doHabits}
+                    dontHabits={dontHabits}
+                    filterCategory={filterCategory}
+                    onSelectFilterCategory={setFilterCategory}
+                    logs={logs}
+                    statsMap={statsMap}
+                    selectedDate={selectedDate}
+                    safeFocusedIndex={safeFocusedIndex}
+                    focusRequestId={focusRequestId}
+                    onFocusIndex={setFocusedIndex}
+                    onToggleHabit={toggleHabit}
+                    onEditHabit={handleEditHabit}
+                    onArchiveHabit={archiveHabit}
+                    onDeleteHabit={deleteHabit}
+                    onReorderHabits={reorderHabits}
+                    onOpenAddModal={handleOpenAddModal}
+                  />
+                </div>
 
                 {/* Right Column: Desktop Daily Planner Sidebar separated by hairline */}
                 <aside
@@ -749,7 +775,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
           absence={absenceInfo}
           habits={habits}
           logs={logs}
-          onClose={() => setIsAbsenceModalOpen(false)}
+          onClose={handleCloseAbsenceModal}
           onSaveLogs={handleSaveAbsenceLogs}
         />
       )}

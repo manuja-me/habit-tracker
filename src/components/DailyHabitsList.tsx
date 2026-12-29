@@ -252,7 +252,7 @@ export function DailyHabitsList({
   );
 
   return (
-    <div className="xl:col-span-7 space-y-5">
+    <div className="space-y-5">
       {/* Filter Controls & Count */}
       <div className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-subtle pb-1">
