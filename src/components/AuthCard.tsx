@@ -40,6 +40,7 @@ export function AuthCard({ title, description, children, footer }: AuthCardProps
 
       <main
         id="main-content"
+        tabIndex={-1}
         className="flex-1 flex items-center justify-center px-4 pb-12 sm:px-6 sm:pb-16"
       >
         <div className="w-full max-w-[420px] bg-card border border-main rounded-[12px] p-6 sm:p-8">
