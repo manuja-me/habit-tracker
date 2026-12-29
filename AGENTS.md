@@ -14,8 +14,15 @@ This repository uses [Lefthook](https://github.com/evilmartians/lefthook), ESLin
 
 ### Install Git Hooks
 
+Running `npm install` or `npm ci` installs Git hooks automatically via the `prepare` script in `package.json`:
+
 ```bash
 npm ci
+```
+
+If you ever reset or modify your local Git hooks, you can re-sync them manually with:
+
+```bash
 npx lefthook install
 ```
 

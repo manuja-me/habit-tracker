@@ -226,7 +226,7 @@ const HabitHeatmapRow = React.memo(function HabitHeatmapRow({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">
           <span
-            className={`w-7 h-7 rounded-[6px] flex items-center justify-center flex-shrink-0 ${
+            className={`w-7 h-7 rounded-[6px] flex items-center justify-center shrink-0 ${
               habit.nature === 'dont'
                 ? 'bg-destructive-soft text-destructive'
                 : 'bg-subtle text-sub'
@@ -236,12 +236,12 @@ const HabitHeatmapRow = React.memo(function HabitHeatmapRow({
             <IconComp className="w-3.5 h-3.5" />
           </span>
           <span className="text-sm font-medium text-main truncate">{habit.title}</span>
-          <span className="text-xs text-muted px-2 py-0.5 rounded-[4px] bg-subtle flex-shrink-0">
+          <span className="text-xs text-muted px-2 py-0.5 rounded-[4px] bg-subtle shrink-0">
             {habit.category}
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 text-xs font-mono tabular-nums text-sub flex-shrink-0">
+        <div className="flex flex-wrap items-center gap-3 text-xs font-mono tabular-nums text-sub shrink-0">
           <span className="inline-flex items-center gap-1 text-accent font-medium">
             <Flame className="w-3.5 h-3.5" aria-hidden="true" />
             {stats.currentStreak}d streak

@@ -460,3 +460,93 @@ test('page.tsx decouples gamificationProfile from selectedDate and passes statsM
     'MinimalHeatmap must reuse statsMap[habit.id] and fall back to calculateHabitStats'
   );
 });
+
+test('no-op toggleHabit and saveHabitLogsBatch preserve logs reference identity and repeated batch keys compose sequentially', async () => {
+  clearLocalUserData();
+  storage.clear();
+
+  const user = {
+    id: '66666666-6666-4666-8666-666666666666',
+    username: 'BatchTester',
+    email: 'batch@example.com',
+    avatarUrl: null,
+    provider: 'email',
+  };
+  const today = getTodayDateString();
+  const [y, m, d] = today.split('-').map(Number);
+  const tomorrowDate = new Date(y, m - 1, d + 1);
+  const tomorrow = `${tomorrowDate.getFullYear()}-${String(tomorrowDate.getMonth() + 1).padStart(2, '0')}-${String(tomorrowDate.getDate()).padStart(2, '0')}`;
+  const habit = {
+    id: 'h-batch-1',
+    title: 'Drink water',
+    icon: 'droplet',
+    category: 'Health',
+    type: 'boolean',
+    nature: 'do',
+    target_value: 1,
+    unit: '',
+    frequency: 'daily',
+    target_days: [0, 1, 2, 3, 4, 5, 6],
+    archived: false,
+    order: 0,
+    created_at: `${today}T08:00:00.000Z`,
+  };
+
+  useHabitStore();
+  setCurrentUser(user);
+  const initialSync = useHabitStore().syncWithCloud(false);
+  resolveCloudSync({
+    success: true,
+    isConfigured: true,
+    user: { ...user },
+    lastActiveAt: '2026-12-25T10:00:00.000Z',
+    habits: [habit],
+    logs: {},
+    dayNotes: {},
+  });
+  await initialSync;
+
+  const baselineLogs = useHabitStore().logs;
+  subscriberNotifications = 0;
+
+  // No-op toggleHabit calls (missing habit and out-of-bounds skipped date)
+  await useHabitStore().toggleHabit('missing-habit', today, true, 1);
+  await useHabitStore().toggleHabit(habit.id, tomorrow, false, 0, 'skipped');
+  assert.strictEqual(
+    useHabitStore().logs,
+    baselineLogs,
+    'no-op toggleHabit must preserve logs reference identity'
+  );
+  assert.equal(subscriberNotifications, 0, 'no-op toggleHabit must not notify subscribers');
+
+  // No-op saveHabitLogsBatch calls (empty array and all-invalid entries)
+  await useHabitStore().saveHabitLogsBatch([]);
+  await useHabitStore().saveHabitLogsBatch([
+    { habitId: 'missing-habit', dateStr: today, completed: true },
+    { habitId: habit.id, dateStr: tomorrow, completed: false, value: 0, status: 'skipped' },
+  ]);
+  assert.strictEqual(
+    useHabitStore().logs,
+    baselineLogs,
+    'no-op saveHabitLogsBatch must preserve logs reference identity'
+  );
+  assert.equal(subscriberNotifications, 0, 'no-op saveHabitLogsBatch must not notify subscribers');
+
+  // Repeated keys in one batch compose sequentially in a single snapshot update
+  await useHabitStore().saveHabitLogsBatch([
+    { habitId: habit.id, dateStr: today },
+    { habitId: habit.id, dateStr: today },
+  ]);
+  await flushMicrotasks();
+
+  const key = `${habit.id}_${today}`;
+  assert.notStrictEqual(useHabitStore().logs, baselineLogs);
+  assert.equal(
+    subscriberNotifications,
+    1,
+    'saveHabitLogsBatch with repeated keys must emit a single snapshot update'
+  );
+  assert.equal(useHabitStore().logs[key]?.completed, false);
+  assert.equal(useHabitStore().logs[key]?.status, 'incomplete');
+  assert.equal(useHabitStore().logs[key]?.value, 0);
+});

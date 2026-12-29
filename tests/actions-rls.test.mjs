@@ -21,7 +21,7 @@ function extractExportedFunction(source, name) {
 }
 
 function extractInternalFunction(source, name) {
-  const match = source.match(new RegExp(`async function ${name}[\\s\\S]*?\\n\\}`));
+  const match = source.match(new RegExp(`(?:async )?function ${name}[\\s\\S]*?\\n\\}`));
   assert.ok(match, `Expected internal function ${name}`);
   return match[0];
 }
@@ -145,44 +145,83 @@ test('actions.ts enforces requireAuth via requireExpectedAccount and scopes ever
 });
 
 test('actions.ts validates UUIDs, numeric bounds, cross-row ownership, and suppresses raw DB error messages', () => {
-  const saveHabit = extractExportedFunction(actionsSource, 'saveHabitAction');
-  assert.ok(saveHabit.includes('isValidUuid(habit.id)'));
+  const validateHabit = extractInternalFunction(actionsSource, 'validateHabitFields');
+  assert.ok(validateHabit.includes('isValidUuid(habit.id)'));
   assert.match(
-    saveHabit,
+    validateHabit,
     /habit\.target_value\s*<=\s*0\s*\|\|\s*habit\.target_value\s*>\s*1_000_000/
   );
-  assert.match(saveHabit, /habit\.order\s*<\s*0\s*\|\|\s*habit\.order\s*>\s*100_000/);
-  assert.ok(saveHabit.includes('isValidUuid(replacementId)'));
+  assert.match(validateHabit, /habit\.order\s*<\s*0\s*\|\|\s*habit\.order\s*>\s*100_000/);
+  assert.ok(validateHabit.includes('isValidUuid(replacementId)'));
+  assert.ok(
+    validateHabit.includes('replacementId === habit.id'),
+    'validateHabitFields must forbid self-replacement'
+  );
+  assert.ok(actionsSource.includes("'weekly'"), 'actions.ts must allow weekly frequency');
+  assert.match(
+    validateHabit,
+    /Number\.isInteger\(habit\.weekly_target\)[\s\S]*?<\s*1[\s\S]*?>\s*7/,
+    'validateHabitFields must validate weekly_target is an integer between 1 and 7'
+  );
+  assert.ok(
+    validateHabit.includes("habit.frequency === 'weekly' && habit.nature === 'dont'"),
+    'validateHabitFields must reject weekly frequency on quit habits'
+  );
+
+  const saveHabit = extractExportedFunction(actionsSource, 'saveHabitAction');
+  assert.ok(
+    saveHabit.includes('validateHabitFields(habit,'),
+    'saveHabitAction must delegate validation to validateHabitFields'
+  );
   assert.match(
     saveHabit,
     /\.from\('habits'\)[\s\S]*?\.eq\('id',\s*replacementId\)[\s\S]*?\.eq\('user_id',\s*user\.id\)/,
     'saveHabitAction must verify replacement_habit_id belongs to user.id'
   );
-  assert.ok(
-    saveHabit.includes('replacementId === habit.id'),
-    'saveHabitAction must forbid self-replacement'
-  );
-  assert.ok(actionsSource.includes("'weekly'"), 'actions.ts must allow weekly frequency');
-  assert.match(
-    saveHabit,
-    /Number\.isInteger\(habit\.weekly_target\)[\s\S]*?<\s*1[\s\S]*?>\s*7/,
-    'saveHabitAction must validate weekly_target is an integer between 1 and 7'
-  );
-  assert.ok(
-    saveHabit.includes("habit.frequency === 'weekly' && habit.nature === 'dont'"),
-    'saveHabitAction must reject weekly frequency on quit habits'
-  );
 
   const saveLog = extractExportedFunction(actionsSource, 'saveHabitLogAction');
-  assert.ok(saveLog.includes('isValidUuid(log.habit_id)'));
-  assert.match(saveLog, /log\.value\s*<\s*0\s*\|\|\s*log\.value\s*>\s*1_000_000/);
-  assert.ok(saveLog.includes('VALID_LOG_STATUSES.has(log.status)'));
-  assert.ok(saveLog.includes('status: resolvedStatus'));
+  assert.ok(
+    saveLog.includes('validateHabitLogInput('),
+    'saveHabitLogAction must delegate log validation to validateHabitLogInput'
+  );
+  assert.ok(
+    saveLog.includes('buildHabitLogUpsertRow('),
+    'saveHabitLogAction must delegate row normalization to buildHabitLogUpsertRow'
+  );
   assert.match(
     saveLog,
     /\.from\('habits'\)[\s\S]*?\.eq\('id',\s*log\.habit_id\)[\s\S]*?\.eq\('user_id',\s*user\.id\)/,
     'saveHabitLogAction must verify parent habit belongs to user.id'
   );
+
+  const saveLogsBatch = extractExportedFunction(actionsSource, 'saveHabitLogsBatchAction');
+  assert.ok(
+    saveLogsBatch.includes('validateHabitLogInput('),
+    'saveHabitLogsBatchAction must delegate log validation to validateHabitLogInput'
+  );
+  assert.ok(
+    saveLogsBatch.includes('buildHabitLogUpsertRow('),
+    'saveHabitLogsBatchAction must delegate row normalization to buildHabitLogUpsertRow'
+  );
+
+  const bulkImport = extractExportedFunction(actionsSource, 'bulkImportDataAction');
+  assert.ok(
+    bulkImport.includes('validateHabitLogInput('),
+    'bulkImportDataAction must delegate log validation to validateHabitLogInput'
+  );
+  assert.ok(
+    bulkImport.includes('buildHabitLogUpsertRow('),
+    'bulkImportDataAction must delegate row normalization to buildHabitLogUpsertRow'
+  );
+
+  const habitLogValidationSource = readFileSync(
+    new URL('../src/lib/server/habit-log-validation.ts', import.meta.url),
+    'utf8'
+  );
+  assert.ok(habitLogValidationSource.includes('isValidUuid(log.habit_id)'));
+  assert.match(habitLogValidationSource, /log\.value\s*<\s*0\s*\|\|\s*log\.value\s*>\s*1_000_000/);
+  assert.ok(habitLogValidationSource.includes('VALID_LOG_STATUSES.has(log.status)'));
+  assert.ok(habitLogValidationSource.includes('status: resolvedStatus'));
 
   const getHabitsAndLogs = extractExportedFunction(actionsSource, 'getHabitsAndLogsAction');
   assert.ok(
@@ -250,10 +289,6 @@ test('auth.ts verifies sessions with getUser(), never getSession(), and avoids a
     false,
     'auth.ts must never trust getSession() alone'
   );
-
-  const getCurrentUser = extractExportedFunction(authSource, 'getCurrentUserAction');
-  assert.ok(getCurrentUser.includes('supabase.auth.getUser()'));
-  assert.ok(getCurrentUser.includes('isValidUuid(authUser.id)'));
 
   const requireAuthBody = extractExportedFunction(authSource, 'requireAuth');
   assert.ok(requireAuthBody.includes('supabase.auth.getUser()'));

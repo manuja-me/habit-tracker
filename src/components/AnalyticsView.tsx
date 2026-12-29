@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { format, getDay, subDays } from 'date-fns';
 import { Award, Check, Flame, Lock } from 'lucide-react';
 import { useHabitStore } from '../lib/store';
@@ -317,7 +317,7 @@ export function AnalyticsView({
                   <li key={habit.id} className="py-3.5 flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span
-                        className={`w-7 h-7 rounded-[6px] flex items-center justify-center flex-shrink-0 ${
+                        className={`w-7 h-7 rounded-[6px] flex items-center justify-center shrink-0 ${
                           habit.nature === 'dont'
                             ? 'bg-destructive-soft text-destructive'
                             : 'bg-subtle text-sub'
@@ -335,7 +335,7 @@ export function AnalyticsView({
                       </div>
                     </div>
 
-                    <div className="inline-flex items-center gap-1.5 text-sm font-mono tabular-nums font-medium text-accent flex-shrink-0">
+                    <div className="inline-flex items-center gap-1.5 text-sm font-mono tabular-nums font-medium text-accent shrink-0">
                       <Flame className="w-3.5 h-3.5" aria-hidden="true" />
                       <span>
                         {stats.currentStreak}{' '}
@@ -392,7 +392,7 @@ export function AnalyticsView({
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span
-                        className={`w-7 h-7 rounded-[6px] flex items-center justify-center flex-shrink-0 ${
+                        className={`w-7 h-7 rounded-[6px] flex items-center justify-center shrink-0 ${
                           habit.nature === 'dont'
                             ? 'bg-destructive-soft text-destructive'
                             : 'bg-subtle text-sub'
@@ -404,7 +404,7 @@ export function AnalyticsView({
                       <span className="text-sm font-medium text-main truncate">{habit.title}</span>
                     </div>
 
-                    <div className="flex items-center gap-3 text-xs font-mono tabular-nums flex-shrink-0">
+                    <div className="flex items-center gap-3 text-xs font-mono tabular-nums shrink-0">
                       <span className="text-muted">
                         {stats.totalCompletions} {habit.nature === 'dont' ? 'clean' : 'logged'}
                       </span>
@@ -495,7 +495,7 @@ export function AnalyticsView({
               >
                 <div className="sm:col-span-6 flex items-start gap-3 min-w-0">
                   <span
-                    className={`w-8 h-8 rounded-[8px] flex items-center justify-center flex-shrink-0 ${
+                    className={`w-8 h-8 rounded-[8px] flex items-center justify-center shrink-0 ${
                       ach.unlocked ? 'bg-positive-soft text-positive' : 'bg-subtle text-muted'
                     }`}
                     aria-hidden="true"
