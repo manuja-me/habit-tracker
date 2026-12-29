@@ -193,6 +193,20 @@ async function upsertOwnedRecord(
   if (error) throw error;
 }
 
+async function findOwnedHabitIds(
+  supabase: SupabaseClient,
+  userId: string,
+  habitIds: string[]
+): Promise<Set<string>> {
+  const { data: ownedHabits, error } = await supabase
+    .from('habits')
+    .select('id')
+    .in('id', habitIds)
+    .eq('user_id', userId);
+  if (error) throw error;
+  return new Set((ownedHabits ?? []).map((h: { id: string }) => h.id));
+}
+
 export interface GetHabitsAndLogsOptions {
   sinceUpdatedAt?: string | null;
   logsSince?: string | null;
@@ -618,14 +632,14 @@ export async function saveHabitLogAction(
 export async function saveHabitLogsBatchAction(
   logs: HabitLog[],
   expectedUserId?: string
-): Promise<{ success: boolean; error?: string }> {
+): Promise<{ success: boolean; error?: string; missingHabitIds?: string[] }> {
   try {
     const { supabase, user } = await requireExpectedAccount(expectedUserId);
     if (!Array.isArray(logs) || logs.length > 500) {
       return { success: false, error: 'Invalid habit logs payload.' };
     }
     if (logs.length === 0) {
-      return { success: true };
+      return { success: true, missingHabitIds: [] };
     }
 
     const dedupedByKey = new Map<string, HabitLog>();
@@ -644,8 +658,32 @@ export async function saveHabitLogsBatchAction(
     const { error } = await supabase
       .from('habit_logs')
       .upsert(rows, { onConflict: 'habit_id,date' });
-    if (error) throw error;
-    return { success: true };
+    if (!error) {
+      return { success: true, missingHabitIds: [] };
+    }
+
+    const errorCode = getPostgresErrorCode(error);
+    if (!errorCode || !OWNERSHIP_OR_FK_ERROR_CODES.has(errorCode)) {
+      throw error;
+    }
+
+    const uniqueHabitIds = [...new Set(dedupedLogs.map((log) => log.habit_id))];
+    const ownedHabitIds = await findOwnedHabitIds(supabase, user.id, uniqueHabitIds);
+    const missingHabitIds = uniqueHabitIds.filter((id) => !ownedHabitIds.has(id));
+    if (missingHabitIds.length === 0) {
+      throw error;
+    }
+
+    const validLogs = dedupedLogs.filter((log) => ownedHabitIds.has(log.habit_id));
+    if (validLogs.length > 0) {
+      const validRows = validLogs.map((log) => buildHabitLogUpsertRow(log, user.id, nowIso));
+      const { error: retryError } = await supabase
+        .from('habit_logs')
+        .upsert(validRows, { onConflict: 'habit_id,date' });
+      if (retryError) throw retryError;
+    }
+
+    return { success: true, missingHabitIds };
   } catch (err: unknown) {
     return {
       success: false,
@@ -1013,6 +1051,7 @@ function buildImportHabitUpdatePayload(
     target_unit: typeof h.target_unit === 'string' ? h.target_unit.trim().slice(0, 50) : '',
     frequency: h.frequency,
     custom_days: h.custom_days ? [...new Set(h.custom_days)] : [],
+    weekly_target: h.frequency === 'weekly' ? (h.weekly_target as number) : null,
     archived: Boolean(h.archived),
     sort_order: h.order === undefined ? 0 : Math.trunc(h.order),
     replacement_habit_id: null,
@@ -1074,7 +1113,7 @@ export async function bulkImportDataAction(
     const validatedHabits: Habit[] = [];
     for (const habit of habits) {
       const { error: validationErr } = validateHabitFields(habit, {
-        validateWeeklyTarget: false,
+        validateWeeklyTarget: true,
         replacementMode: 'non-empty',
       });
       if (validationErr) {

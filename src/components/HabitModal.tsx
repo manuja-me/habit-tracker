@@ -439,7 +439,7 @@ function HabitModalDialog({
                   onClick={() => setCategory(cat.id)}
                   className={`min-h-[44px] rounded-[8px] border px-3.5 text-xs font-medium transition-colors sm:min-h-[38px] ${
                     isSelected
-                      ? 'border-accent bg-accent text-[var(--accent-fg)]'
+                      ? 'border-accent bg-accent text-(--accent-fg)'
                       : 'border-control bg-input text-sub hover:border-strong hover:text-main'
                   }`}
                 >
@@ -696,7 +696,7 @@ function HabitModalDialog({
                       onClick={() => setWeeklyTarget(count)}
                       className={`flex min-h-[44px] items-center justify-center rounded-[8px] border font-mono text-xs font-medium tabular-nums transition-colors ${
                         isSelected
-                          ? 'border-accent bg-accent text-[var(--accent-fg)]'
+                          ? 'border-accent bg-accent text-(--accent-fg)'
                           : 'border-control bg-input text-sub hover:border-strong hover:text-main'
                       }`}
                     >
@@ -723,7 +723,7 @@ function HabitModalDialog({
                       onClick={() => toggleCustomDay(item.day)}
                       className={`flex min-h-[44px] items-center justify-center rounded-[8px] border font-mono text-xs font-medium transition-colors ${
                         isSelected
-                          ? 'border-accent bg-accent text-[var(--accent-fg)]'
+                          ? 'border-accent bg-accent text-(--accent-fg)'
                           : 'border-control bg-input text-sub hover:border-strong hover:text-main'
                       }`}
                     >
