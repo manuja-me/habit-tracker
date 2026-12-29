@@ -12,6 +12,7 @@ import {
 } from '../lib/utils/date';
 import { calculateGamificationProfile, GamificationProfile } from '../lib/utils/gamification';
 import { ModalShell } from './ui/ModalShell';
+import { useLiveAnnouncer } from './ui/LiveAnnouncer';
 
 interface ShareStreakModalProps {
   isOpen: boolean;
@@ -35,6 +36,7 @@ function ShareStreakModalDialog({
   profile: propProfile,
   statsMap,
 }: ShareStreakModalProps) {
+  const { announcePolite } = useLiveAnnouncer();
   const [copied, setCopied] = useState(false);
   const [downloaded, setDownloaded] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
@@ -85,6 +87,7 @@ function ShareStreakModalDialog({
     try {
       await navigator.clipboard.writeText(lines.join('\n'));
       setCopied(true);
+      announcePolite('Summary copied to clipboard.');
       window.setTimeout(() => setCopied(false), 2000);
     } catch {
       setErrorMsg('Clipboard access is unavailable in this browser.');
@@ -257,6 +260,7 @@ function ShareStreakModalDialog({
       link.click();
 
       setDownloaded(true);
+      announcePolite('Summary PNG downloaded.');
       window.setTimeout(() => setDownloaded(false), 2000);
     } catch {
       setErrorMsg('Could not generate the PNG card in this browser.');

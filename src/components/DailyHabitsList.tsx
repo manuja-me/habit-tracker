@@ -22,6 +22,7 @@ import {
 import { MinimalHabitItem } from './MinimalHabitItem';
 import type { HabitFormData } from './HabitModal';
 import type { FocusTarget } from './ui/focusManagement';
+import { useLiveAnnouncer } from './ui/LiveAnnouncer';
 
 export const STARTER_HABITS: readonly HabitFormData[] = [
   {
@@ -165,6 +166,7 @@ export function DailyHabitsList({
   onOpenImportModal,
   onQuickAddHabit,
 }: DailyHabitsListProps) {
+  const { announcePolite } = useLiveAnnouncer();
   const dragSessionRef = useRef<DragSession | null>(null);
   const suppressNextMenuOpenRef = useRef(false);
   const [dragState, setDragState] = useState<DragState | null>(null);
@@ -174,6 +176,7 @@ export function DailyHabitsList({
   const emptyStateActionRef = useRef<HTMLButtonElement>(null);
   const displayedHabitsRef = useRef<Habit[]>(displayedDailyHabits);
   const lastHandledFocusRequestIdRef = useRef<number>(0);
+  const prevFilterCategoryRef = useRef<string>(filterCategory);
 
   useEffect(() => {
     displayedHabitsRef.current = displayedDailyHabits;
@@ -534,6 +537,35 @@ export function DailyHabitsList({
               onAction: () => onOpenAddModal('do'),
               primary: false,
             };
+
+  useEffect(() => {
+    if (prevFilterCategoryRef.current === filterCategory) return;
+    prevFilterCategoryRef.current = filterCategory;
+
+    const filterLabel =
+      filterCategory === 'all'
+        ? 'all habits'
+        : filterCategory === 'pending'
+          ? 'pending habits'
+          : filterCategory === 'completed'
+            ? 'completed habits'
+            : activeCategoryLabel
+              ? `${activeCategoryLabel.toLowerCase()} habits`
+              : filterCategory;
+
+    const count = displayedDailyHabits.length;
+    if (count === 0) {
+      announcePolite(`Showing 0 habits for ${filterLabel}. ${emptyState.title}.`);
+    } else {
+      announcePolite(`Showing ${count} ${count === 1 ? 'habit' : 'habits'} for ${filterLabel}.`);
+    }
+  }, [
+    filterCategory,
+    activeCategoryLabel,
+    displayedDailyHabits.length,
+    emptyState.title,
+    announcePolite,
+  ]);
 
   const renderLedgerSection = (
     sectionHabits: Habit[],

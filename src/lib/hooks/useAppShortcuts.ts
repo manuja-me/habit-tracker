@@ -25,6 +25,7 @@ export function useAppShortcuts({
   onOpenShortcutsModal,
   setActiveTab,
   onUndo,
+  onAnnounce,
 }: UseAppShortcutsOptions) {
   useEffect(() => {
     if (!isUnlocked) return;
@@ -47,6 +48,7 @@ export function useAppShortcuts({
         onOpenShortcutsModal,
         setActiveTab,
         onUndo,
+        onAnnounce,
         hasAriaModal: () => Boolean(document.querySelector('[aria-modal="true"]')),
       });
     };
@@ -71,5 +73,6 @@ export function useAppShortcuts({
     onOpenShortcutsModal,
     setActiveTab,
     onUndo,
+    onAnnounce,
   ]);
 }

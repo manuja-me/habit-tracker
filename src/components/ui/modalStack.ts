@@ -1,5 +1,6 @@
 export const MODAL_ROOT_ID = 'modal-root';
 export const APP_SHELL_ID = 'app-shell';
+export const LIVE_REGION_ROOT_ID = 'live-region-root';
 
 export const FOCUSABLE_SELECTOR = [
   'a[href]',
@@ -51,9 +52,11 @@ function setElementIsolated(element: HTMLElement, isolated: boolean): void {
 
 function isolateBackgroundSiblings(doc: Document): void {
   const modalRoot = doc.getElementById(MODAL_ROOT_ID);
+  const liveRegionRoot = doc.getElementById(LIVE_REGION_ROOT_ID);
   const siblings = Array.from(doc.body.children).filter((child): child is HTMLElement => {
     if (!(child instanceof HTMLElement)) return false;
     if (child === modalRoot || child.id === MODAL_ROOT_ID) return false;
+    if (child === liveRegionRoot || child.id === LIVE_REGION_ROOT_ID) return false;
     if (NON_ISOLATED_TAGS.has(child.tagName)) return false;
     return true;
   });

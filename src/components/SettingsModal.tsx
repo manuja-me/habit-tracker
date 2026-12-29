@@ -28,6 +28,7 @@ import { GithubIcon } from './ui/GithubIcon';
 import { ModalShell } from './ui/ModalShell';
 import { InlineConfirm } from './ui/InlineConfirm';
 import { Switch } from './ui/Switch';
+import { useLiveAnnouncer } from './ui/LiveAnnouncer';
 import { useHabitStore } from '../lib/store';
 import { AccentId, Theme, useTheme } from '../lib/theme';
 import { formatLastVisitReadable, getLastVisitKey } from '../lib/utils/presence';
@@ -44,6 +45,8 @@ export interface SettingsModalProps {
   onToggleSingleKeyShortcuts?: (enabled: boolean) => void;
   enableMilestoneNotifications?: boolean;
   onToggleMilestoneNotifications?: (enabled: boolean) => void;
+  autoDismissMilestoneToast?: boolean;
+  onToggleMilestoneAutoDismiss?: (enabled: boolean) => void;
   onOpenShareModal?: () => void;
   onOpenNotificationModal?: () => void;
   onOpenImportModal?: () => void;
@@ -90,6 +93,8 @@ function SettingsModalDialog({
   onToggleSingleKeyShortcuts,
   enableMilestoneNotifications = true,
   onToggleMilestoneNotifications,
+  autoDismissMilestoneToast = true,
+  onToggleMilestoneAutoDismiss,
   onOpenShareModal,
   onOpenNotificationModal,
   onOpenImportModal,
@@ -111,6 +116,7 @@ function SettingsModalDialog({
     syncError,
   } = useHabitStore();
   const { theme, setTheme, accent, setAccent } = useTheme();
+  const { announcePolite } = useLiveAnnouncer();
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const archivedHeadingRef = useRef<HTMLHeadingElement>(null);
   const archivedDeleteTriggerRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
@@ -118,6 +124,7 @@ function SettingsModalDialog({
   const [justSynced, setJustSynced] = useState(false);
   const showSynced = justSynced && !syncError;
   const syncTimerRef = useRef<number | null>(null);
+  const prevShowSyncedRef = useRef(false);
 
   const [exportingFormat, setExportingFormat] = useState<'json' | 'csv' | null>(null);
   const [backupMsg, setBackupMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -150,6 +157,13 @@ function SettingsModalDialog({
       if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    if (showSynced && !prevShowSyncedRef.current) {
+      announcePolite('Synced.');
+    }
+    prevShowSyncedRef.current = showSynced;
+  }, [showSynced, announcePolite]);
 
   const handleSyncClick = async () => {
     if (isSyncing) return;
@@ -503,7 +517,7 @@ function SettingsModalDialog({
             {backupMsg ? (
               <p
                 role={backupMsg.type === 'err' ? 'alert' : 'status'}
-                aria-live="polite"
+                aria-live={backupMsg.type === 'err' ? undefined : 'polite'}
                 className={`text-xs font-medium ${
                   backupMsg.type === 'ok' ? 'text-positive' : 'text-destructive'
                 }`}
@@ -519,7 +533,8 @@ function SettingsModalDialog({
         onOpenShareModal ||
         onOpenShortcutsModal ||
         onToggleSingleKeyShortcuts ||
-        onToggleMilestoneNotifications ? (
+        onToggleMilestoneNotifications ||
+        onToggleMilestoneAutoDismiss ? (
           <section className="space-y-2 border-t border-subtle pt-5">
             <h3 className="text-xs font-medium text-sub">Tools and reminders</h3>
             <div className="divide-y divide-(--border-subtle) rounded-[8px] border border-subtle bg-main/60">
@@ -577,6 +592,30 @@ function SettingsModalDialog({
                     onCheckedChange={onToggleMilestoneNotifications}
                     aria-labelledby="settings-milestone-notifications-label"
                     aria-describedby="settings-milestone-notifications-desc"
+                  />
+                </div>
+              ) : null}
+
+              {onToggleMilestoneAutoDismiss ? (
+                <div className="flex min-h-[52px] items-center justify-between gap-3 px-3.5 py-2.5">
+                  <div className="min-w-0 flex-1">
+                    <div
+                      id="settings-milestone-auto-dismiss-label"
+                      className="text-sm font-medium text-main"
+                    >
+                      Auto-dismiss milestone notices
+                    </div>
+                    <div id="settings-milestone-auto-dismiss-desc" className="text-xs text-sub">
+                      {autoDismissMilestoneToast
+                        ? 'Dismiss milestone notices automatically unless hovered or focused.'
+                        : 'Keep milestone notices visible until you dismiss them manually.'}
+                    </div>
+                  </div>
+                  <Switch
+                    checked={autoDismissMilestoneToast}
+                    onCheckedChange={onToggleMilestoneAutoDismiss}
+                    aria-labelledby="settings-milestone-auto-dismiss-label"
+                    aria-describedby="settings-milestone-auto-dismiss-desc"
                   />
                 </div>
               ) : null}
@@ -849,7 +888,7 @@ function SettingsModalDialog({
               {profileMsg ? (
                 <p
                   role={profileMsg.type === 'err' ? 'alert' : 'status'}
-                  aria-live="polite"
+                  aria-live={profileMsg.type === 'err' ? undefined : 'polite'}
                   className={`text-xs font-medium ${
                     profileMsg.type === 'ok' ? 'text-positive' : 'text-destructive'
                   }`}
@@ -933,7 +972,7 @@ function SettingsModalDialog({
                   {passwordMsg ? (
                     <p
                       role={passwordMsg.type === 'err' ? 'alert' : 'status'}
-                      aria-live="polite"
+                      aria-live={passwordMsg.type === 'err' ? undefined : 'polite'}
                       className={`text-xs font-medium ${
                         passwordMsg.type === 'ok' ? 'text-positive' : 'text-destructive'
                       }`}
