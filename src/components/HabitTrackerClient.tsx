@@ -6,11 +6,13 @@ import { useRouter } from 'next/navigation';
 import { Award, X } from 'lucide-react';
 import {
   useHabitStore,
+  broadcastSignOut,
   clearLocalUserData,
   createHabitStoreSnapshot,
   hydrateHabitStore,
   reconcileHydratedLocalData,
   setCurrentUser,
+  subscribeToSignOut,
   type InitialHabitStoreData,
 } from '../lib/store';
 import { Habit, HabitLogStatus } from '../lib/types';
@@ -23,7 +25,7 @@ import {
 import { getTodayDateString, isHabitDueOnDate } from '../lib/utils/date';
 import { calculateGamificationProfile } from '../lib/utils/gamification';
 import { signOutAction, type AppUser } from '../lib/server/auth';
-import { createBrowserSupabaseClient } from '../lib/supabase/client';
+import { isAuthError } from '../lib/auth/errors';
 import { useAppShortcuts } from '../lib/hooks/useAppShortcuts';
 import {
   readSingleKeyShortcutsEnabled,
@@ -32,7 +34,7 @@ import {
 import { useGamificationFeedback } from '../lib/hooks/useGamificationFeedback';
 
 import { Header } from './Header';
-import { ViewTabs, ActiveTab, getViewTabId, getViewTabPanelId } from './ViewTabs';
+import { ViewTabs, ActiveTab } from './ViewTabs';
 import { DailyHabitsList } from './DailyHabitsList';
 import type { HabitFormData } from './HabitModal';
 import { LoadingScreen } from './LoadingScreen';
@@ -172,6 +174,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     lastAccountActiveAt,
     isInitialSyncDone,
     isHistoryLoaded,
+    syncError,
     toggleHabit,
     saveHabitLogsBatch,
     addHabit,
@@ -342,26 +345,6 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     return () => window.clearTimeout(timer);
   }, [isUnlocked, isInitialSyncDone, isHistoryLoaded, habits, loadHistoricalLogs]);
 
-  // Redirect if session signs out in another tab or expires
-  useEffect(() => {
-    const supabase = createBrowserSupabaseClient();
-    if (!supabase) return;
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((event) => {
-      if (event === 'SIGNED_OUT') {
-        clearLocalUserData();
-        setCurrentUser(null);
-        setIsUnlocked(false);
-        setIsVaultReady(false);
-        router.replace('/login');
-      }
-    });
-    return () => {
-      subscription.unsubscribe();
-    };
-  }, [router]);
-
   const handleSessionExpired = useCallback(() => {
     clearLocalUserData();
     setCurrentUser(null);
@@ -370,8 +353,24 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     router.replace('/login');
   }, [router]);
 
+  // Redirect if another tab signs out via native cross-tab messaging
+  useEffect(() => {
+    if (!currentUser) return;
+    return subscribeToSignOut(handleSessionExpired);
+  }, [currentUser, handleSessionExpired]);
+
+  // Redirect if a Server Action reports an expired session or account change
+  useEffect(() => {
+    if (!currentUser || !isAuthError(syncError)) return;
+    const timer = window.setTimeout(() => {
+      handleSessionExpired();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [currentUser, syncError, handleSessionExpired]);
+
   const handleSignOut = useCallback(async () => {
     await signOutAction();
+    broadcastSignOut();
     clearLocalUserData();
     setCurrentUser(null);
     setActiveTab('today');
@@ -580,97 +579,90 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
 
       {/* Main View Content */}
       <main id="main-content" tabIndex={-1} className="w-full flex-1 pb-24 md:pb-10">
-        <div
-          role="tabpanel"
-          id={getViewTabPanelId(activeTab)}
-          aria-labelledby={getViewTabId(activeTab)}
-          tabIndex={0}
-        >
-          {activeTab === 'today' && (
-            <div className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6">
-              <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 xl:gap-8 items-start">
-                {/* Left Column: Habits Section with Drag & Drop */}
-                <DailyHabitsList
-                  habits={habits}
-                  displayedDailyHabits={displayedDailyHabits}
-                  doHabits={doHabits}
-                  dontHabits={dontHabits}
-                  filterCategory={filterCategory}
-                  onSelectFilterCategory={setFilterCategory}
-                  logs={logs}
-                  statsMap={statsMap}
-                  selectedDate={selectedDate}
-                  safeFocusedIndex={safeFocusedIndex}
-                  focusRequestId={focusRequestId}
-                  onFocusIndex={setFocusedIndex}
-                  onToggleHabit={toggleHabit}
-                  onEditHabit={handleEditHabit}
-                  onArchiveHabit={archiveHabit}
-                  onDeleteHabit={deleteHabit}
-                  onReorderHabits={reorderHabits}
-                  onOpenAddModal={handleOpenAddModal}
-                />
+        {activeTab === 'today' && (
+          <div className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6">
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 xl:gap-8 items-start">
+              {/* Left Column: Habits Section with Drag & Drop */}
+              <DailyHabitsList
+                habits={habits}
+                displayedDailyHabits={displayedDailyHabits}
+                doHabits={doHabits}
+                dontHabits={dontHabits}
+                filterCategory={filterCategory}
+                onSelectFilterCategory={setFilterCategory}
+                logs={logs}
+                statsMap={statsMap}
+                selectedDate={selectedDate}
+                safeFocusedIndex={safeFocusedIndex}
+                focusRequestId={focusRequestId}
+                onFocusIndex={setFocusedIndex}
+                onToggleHabit={toggleHabit}
+                onEditHabit={handleEditHabit}
+                onArchiveHabit={archiveHabit}
+                onDeleteHabit={deleteHabit}
+                onReorderHabits={reorderHabits}
+                onOpenAddModal={handleOpenAddModal}
+              />
 
-                {/* Right Column: Desktop Daily Planner Sidebar separated by hairline */}
-                <aside
-                  aria-label="Daily planner"
-                  className="hidden xl:block xl:col-span-5 sticky top-4 max-h-[calc(100dvh-2rem)] overflow-y-auto border-l border-subtle pl-6 pr-1"
-                >
-                  {isDesktopViewport && (
-                    <DailyPlanner
-                      selectedDate={selectedDate}
-                      onSelectDate={setSelectedDate}
-                      initialSnapshot={initialSnapshot}
-                    />
-                  )}
-                </aside>
-              </div>
+              {/* Right Column: Desktop Daily Planner Sidebar separated by hairline */}
+              <aside
+                aria-label="Daily planner"
+                className="hidden xl:block xl:col-span-5 sticky top-4 max-h-[calc(100dvh-2rem)] overflow-y-auto border-l border-subtle pl-6 pr-1"
+              >
+                {isDesktopViewport && (
+                  <DailyPlanner
+                    selectedDate={selectedDate}
+                    onSelectDate={setSelectedDate}
+                    initialSnapshot={initialSnapshot}
+                  />
+                )}
+              </aside>
             </div>
-          )}
+          </div>
+        )}
 
-          {activeTab === 'planner' && (
-            <div className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6">
-              <div className="pt-2 border-t border-subtle md:border-t-0 md:pt-0">
-                <DailyPlanner
-                  selectedDate={selectedDate}
-                  onSelectDate={setSelectedDate}
-                  initialSnapshot={initialSnapshot}
-                />
-              </div>
+        {activeTab === 'planner' && (
+          <div className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6">
+            <div className="pt-2 border-t border-subtle md:border-t-0 md:pt-0">
+              <DailyPlanner
+                selectedDate={selectedDate}
+                onSelectDate={setSelectedDate}
+                initialSnapshot={initialSnapshot}
+              />
             </div>
-          )}
+          </div>
+        )}
 
-          {activeTab === 'projects' && currentUser && (
-            <ProjectsView
-              key={currentUser.id}
-              userId={currentUser.id}
-              onSessionExpired={handleSessionExpired}
-            />
-          )}
+        {activeTab === 'projects' && currentUser && (
+          <ProjectsView
+            key={currentUser.id}
+            userId={currentUser.id}
+            onSessionExpired={handleSessionExpired}
+          />
+        )}
 
-          {activeTab === 'week' && (
-            <WeeklyGrid
-              habits={habits}
-              logs={logs}
-              selectedDate={selectedDate}
-              onSelectDate={setSelectedDate}
-              onToggle={toggleHabit}
-            />
-          )}
+        {activeTab === 'week' && (
+          <WeeklyGrid
+            habits={habits}
+            logs={logs}
+            selectedDate={selectedDate}
+            onSelectDate={setSelectedDate}
+            onToggle={toggleHabit}
+          />
+        )}
 
-          {activeTab === 'heatmap' && (
-            <MinimalHeatmap habits={habits} logs={logs} statsMap={statsMap} />
-          )}
+        {activeTab === 'heatmap' && (
+          <MinimalHeatmap habits={habits} logs={logs} statsMap={statsMap} />
+        )}
 
-          {activeTab === 'analytics' && (
-            <AnalyticsView
-              habits={habits}
-              logs={logs}
-              profile={gamificationProfile}
-              statsMap={statsMap}
-            />
-          )}
-        </div>
+        {activeTab === 'analytics' && (
+          <AnalyticsView
+            habits={habits}
+            logs={logs}
+            profile={gamificationProfile}
+            statsMap={statsMap}
+          />
+        )}
       </main>
 
       {/* Minimal Footer */}
