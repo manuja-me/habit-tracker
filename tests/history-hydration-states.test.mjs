@@ -36,7 +36,7 @@ registerHooks({
   resolve(specifier, context, nextResolve) {
     if (specifier === './server/actions') {
       return {
-        url: 'data:text/javascript,export const getHabitsAndLogsAction = async () => ({ success: true, isConfigured: true, habits: [], logs: {}, dayNotes: {}, lastActiveAt: null }); export const getHistoricalHabitLogsAction = (...a) => globalThis.__historyTestHooks.getHistoricalHabitLogsAction(...a); export const saveHabitAction = async () => ({ success: true }); export const deleteHabitAction = async () => ({ success: true }); export const saveHabitLogAction = async () => ({ success: true }); export const saveHabitLogsBatchAction = async () => ({ success: true }); export const reorderHabitsAction = async () => ({ success: true }); export const saveDayNoteAction = async () => ({ success: true });',
+        url: 'data:text/javascript,export const getHabitsAndLogsAction = async () => ({ success: true, isConfigured: true, habits: [], logs: {}, dayNotes: {}, lastActiveAt: null }); export const getHistoricalHabitLogsAction = (...a) => globalThis.__historyTestHooks.getHistoricalHabitLogsAction(...a); export const saveHabitAction = async () => ({ success: true }); export const deleteHabitAction = async () => ({ success: true }); export const saveHabitLogAction = async () => ({ success: true }); export const saveHabitLogsBatchAction = async () => ({ success: true }); export const reorderHabitsAction = async () => ({ success: true }); export const saveDayNoteAction = async () => ({ success: true }); export const savePausePeriodsAction = async () => ({ success: true, pausePeriods: [] });',
         shortCircuit: true,
       };
     }

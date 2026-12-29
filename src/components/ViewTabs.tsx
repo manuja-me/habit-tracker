@@ -12,13 +12,14 @@ import {
   Check,
 } from 'lucide-react';
 import { ModalShell } from './ui/ModalShell';
-import { type ActiveTab } from '../lib/utils/viewTabs';
+import { getVisibleViewTabIds, type ActiveTab } from '../lib/utils/viewTabs';
 
 export { type ActiveTab };
 
 interface ViewTabsProps {
   activeTab: ActiveTab;
   onTabChange: (tab: ActiveTab) => void;
+  hidePlannerTab?: boolean;
 }
 
 interface TabDef {
@@ -27,7 +28,7 @@ interface TabDef {
   icon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean }>;
 }
 
-export function ViewTabs({ activeTab, onTabChange }: ViewTabsProps) {
+export function ViewTabs({ activeTab, onTabChange, hidePlannerTab = false }: ViewTabsProps) {
   const [isMoreOpen, setIsMoreOpen] = useState(false);
 
   const primaryTabs: TabDef[] = [
@@ -43,6 +44,8 @@ export function ViewTabs({ activeTab, onTabChange }: ViewTabsProps) {
   ];
 
   const allTabs = [...primaryTabs, ...secondaryTabs];
+  const visibleDesktopTabIds = getVisibleViewTabIds(hidePlannerTab);
+  const desktopTabs = allTabs.filter((tab) => visibleDesktopTabIds.includes(tab.id));
   const activeSecondaryTab = secondaryTabs.find((t) => t.id === activeTab);
   const isSecondaryActive = Boolean(activeSecondaryTab);
 
@@ -51,10 +54,10 @@ export function ViewTabs({ activeTab, onTabChange }: ViewTabsProps) {
       {/* Desktop hairline navigation bar */}
       <nav
         aria-label="Primary views"
-        className="hidden md:block w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6 mb-6"
+        className="hidden md:block w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6 pt-1 mb-6"
       >
         <ul className="flex items-center gap-1 border-b border-main list-none m-0 p-0">
-          {allTabs.map((tab) => {
+          {desktopTabs.map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
             return (

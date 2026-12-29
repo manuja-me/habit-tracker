@@ -1,5 +1,7 @@
 import { differenceInHours, differenceInCalendarDays, format, parseISO, subDays } from 'date-fns';
+import type { PausePeriod } from '../types';
 import { getTodayDateString } from './date';
+import { isDateInPausePeriod } from './pause-periods';
 import { recordAccountVisitAction } from '../server/actions';
 
 export const LAST_VISIT_STORAGE_KEY = 'zenith_last_visit_at';
@@ -26,7 +28,8 @@ export interface AbsenceDetectionResult {
 export function checkInactivity(
   thresholdHours = 24,
   cloudLastActiveIso?: string | null,
-  userId?: string
+  userId?: string,
+  pausePeriods?: readonly PausePeriod[]
 ): AbsenceDetectionResult {
   if (typeof window === 'undefined' || !userId) {
     return {
@@ -79,16 +82,28 @@ export function checkInactivity(
       };
     }
 
-    const wasAway = hoursAway >= thresholdHours;
+    let wasAway = hoursAway >= thresholdHours;
     const missedDates: string[] = [];
+    const todayStr = getTodayDateString();
+    let rawMissedCount = 0;
     if (wasAway && daysAway >= 1) {
-      const todayStr = getTodayDateString();
       for (let i = daysAway; i >= 1; i--) {
         const dStr = format(subDays(now, i), 'yyyy-MM-dd');
         if (dStr !== todayStr) {
-          missedDates.push(dStr);
+          rawMissedCount++;
+          if (!isDateInPausePeriod(dStr, pausePeriods)) {
+            missedDates.push(dStr);
+          }
         }
       }
+    }
+
+    if (
+      wasAway &&
+      ((rawMissedCount > 0 && missedDates.length === 0) ||
+        (rawMissedCount === 0 && isDateInPausePeriod(todayStr, pausePeriods)))
+    ) {
+      wasAway = false;
     }
 
     return {
