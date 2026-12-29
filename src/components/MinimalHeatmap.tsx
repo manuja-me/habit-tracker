@@ -746,12 +746,12 @@ export function MinimalHeatmap({
       >
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-4 border-b border-subtle">
           <div>
-            <h2
+            <h1
               id="heatmap-heading"
               className="font-serif text-2xl sm:text-[26px] font-medium tracking-[-0.02em] leading-[1.2] text-main"
             >
               Consistency heatmap
-            </h2>
+            </h1>
             {showHistoryLoading ? (
               <div
                 role="status"
@@ -810,7 +810,7 @@ export function MinimalHeatmap({
 
         {activeHabits.length === 0 ? (
           <EmptyHabitsState
-            headingLevel="h3"
+            headingLevel="h2"
             title="No habits to plot yet"
             description="Your 52-week consistency grid fills in as you log habits. Add a habit or import existing data to begin recording daily history."
             onOpenAddModal={onOpenAddModal}

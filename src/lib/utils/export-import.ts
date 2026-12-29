@@ -14,6 +14,7 @@ import { parseHabitDescription, serializeHabitDescription } from './habit-serial
 import { isPlannerNoteExpired } from './date';
 import { MAX_PAUSE_PERIODS, sanitizePausePeriods, validatePausePeriodInput } from './pause-periods';
 import { generateId } from './storage';
+import { normalizeHabitTimeOfDay } from './time-of-day';
 
 export const EXPORT_SCHEMA_VERSION = 1 as const;
 export const EXPORT_APP_ID = 'zenith-habit-tracker' as const;
@@ -267,6 +268,7 @@ export function buildJsonBackup(params: {
       title: h.title,
       description: parsed.cleanDescription,
       category: h.category,
+      time_of_day: normalizeHabitTimeOfDay(h.time_of_day),
       color: h.color,
       icon: h.icon,
       type: h.type,
@@ -670,6 +672,8 @@ export function validateHabitRecord(
       ? (obj.category as HabitCategory)
       : 'productivity';
 
+  const time_of_day = normalizeHabitTimeOfDay(obj.time_of_day);
+
   const color =
     typeof obj.color === 'string' && HEX_COLOR_RE.test(obj.color.trim())
       ? obj.color.trim()
@@ -788,6 +792,7 @@ export function validateHabitRecord(
       title,
       description: parsedDesc.cleanDescription,
       category,
+      time_of_day,
       color,
       icon,
       type,

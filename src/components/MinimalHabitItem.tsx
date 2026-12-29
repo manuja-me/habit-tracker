@@ -37,7 +37,13 @@ import {
   isHabitSlipped,
 } from '../lib/utils/habit-input';
 import { calculateWeaningStatus, type WeaningStatus } from '../lib/utils/tapering';
+import { getTimerDisplayState, isTimedHabit, type TimerSession } from '../lib/utils/session-timer';
 import type { ReorderDirection } from '../lib/utils/habit-reorder';
+import {
+  HabitFocusTimerPopover,
+  HabitSessionTimerPill,
+  useLiveTimerElapsedMs,
+} from './HabitSessionTimer';
 import { ActionMenu, type ActionMenuItem } from './ui/ActionMenu';
 import { Progress } from './ui/progress';
 import { InlineConfirm } from './ui/InlineConfirm';
@@ -97,6 +103,15 @@ export interface MinimalHabitItemProps {
   onReorderPointerMove?: (e: React.PointerEvent<HTMLButtonElement>) => void;
   onReorderPointerUp?: (e: React.PointerEvent<HTMLButtonElement>) => void;
   onReorderPointerCancel?: (e: React.PointerEvent<HTMLButtonElement>) => void;
+  timerSession?: TimerSession | null;
+  isTimerPopoverOpen?: boolean;
+  onStartTimer?: (habit: Habit) => void;
+  onPauseTimer?: (habitId: string) => void;
+  onResumeTimer?: (habit: Habit) => void;
+  onResetTimer?: (habitId: string) => void;
+  onCommitTimer?: (habitId: string) => void;
+  onToggleTimerPopover?: (habitId: string) => void;
+  onCloseTimerPopover?: (habitId?: string) => void;
 }
 
 export const MinimalHabitItem = React.memo(function MinimalHabitItem({
@@ -134,6 +149,15 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
   onReorderPointerMove,
   onReorderPointerUp,
   onReorderPointerCancel,
+  timerSession = null,
+  isTimerPopoverOpen = false,
+  onStartTimer,
+  onPauseTimer,
+  onResumeTimer,
+  onResetTimer,
+  onCommitTimer,
+  onToggleTimerPopover,
+  onCloseTimerPopover,
 }: MinimalHabitItemProps) {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
@@ -278,6 +302,8 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
   const todayStr = getTodayDateString();
   const createdDateStr = getHabitCreatedDateString(habit, todayStr);
   const canSkipDate = dateStr >= createdDateStr && dateStr <= todayStr;
+  const isTimerEligible = dateStr === todayStr && isTimedHabit(habit);
+  const timerElapsedMs = useLiveTimerElapsedMs(isTimerEligible ? timerSession : null);
   const isSkipped = isHabitSkipped(log);
   const isCompleted = isHabitChecked(habit, log);
   const isSlippedUp = isHabitSlipped(habit, log);
@@ -362,6 +388,19 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
 
   const numericInputId = `habit-count-${habit.id}-${dateStr}`;
   const numericInputValue = numericDraft ?? String(currentValue);
+  const timerPopoverId = `habit-timer-popover-${habit.id}`;
+  const timerDisplay = isTimerEligible
+    ? getTimerDisplayState(habit, currentValue, timerElapsedMs)
+    : null;
+
+  const handleTimerPillClick = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!timerSession) {
+      onStartTimer?.(habit);
+    } else {
+      onToggleTimerPopover?.(habit.id);
+    }
+  };
 
   const stepAmount = getHabitStep(habit);
   const progressPercent =
@@ -753,50 +792,63 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
               <span className="text-muted">({progressPercent}%)</span>
             </div>
 
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                disabled={currentValue <= 0}
-                onClick={(e) => handleIncrement(e, -stepAmount)}
-                aria-label={`Decrease ${habit.title} by ${stepAmount}`}
-                className="h-10 w-10 sm:h-9 sm:w-9 flex items-center justify-center rounded-[8px] border border-control bg-input text-sub hover:border-strong hover:text-main hover:bg-subtle disabled:opacity-45 transition-colors touch-manipulation"
-              >
-                <Minus className="w-3.5 h-3.5" aria-hidden="true" />
-              </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={currentValue <= 0}
+                  onClick={(e) => handleIncrement(e, -stepAmount)}
+                  aria-label={`Decrease ${habit.title} by ${stepAmount}`}
+                  className="h-10 w-10 sm:h-9 sm:w-9 flex items-center justify-center rounded-[8px] border border-control bg-input text-sub hover:border-strong hover:text-main hover:bg-subtle disabled:opacity-45 transition-colors touch-manipulation"
+                >
+                  <Minus className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
 
-              <label htmlFor={numericInputId} className="sr-only">
-                {habit.title} value ({habit.target_unit || 'count'})
-              </label>
-              <input
-                id={numericInputId}
-                type="number"
-                inputMode="numeric"
-                min={0}
-                step="any"
-                value={numericInputValue}
-                onClick={(e) => e.stopPropagation()}
-                onChange={handleNumericChange}
-                onBlur={(e) => commitNumericValue(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.currentTarget.blur();
-                  } else if (e.key === 'Escape') {
-                    setNumericDraft(null);
-                    e.currentTarget.blur();
-                  }
-                }}
-                className="input-editorial w-[4.5rem] h-10 sm:h-9 min-h-0 px-2 py-1 text-center font-mono text-sm tabular-nums"
-              />
+                <label htmlFor={numericInputId} className="sr-only">
+                  {habit.title} value ({habit.target_unit || 'count'})
+                </label>
+                <input
+                  id={numericInputId}
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  step="any"
+                  value={numericInputValue}
+                  onClick={(e) => e.stopPropagation()}
+                  onChange={handleNumericChange}
+                  onBlur={(e) => commitNumericValue(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.currentTarget.blur();
+                    } else if (e.key === 'Escape') {
+                      setNumericDraft(null);
+                      e.currentTarget.blur();
+                    }
+                  }}
+                  className="input-editorial w-[4.5rem] h-10 sm:h-9 min-h-0 px-2 py-1 text-center font-mono text-sm tabular-nums"
+                />
 
-              <button
-                type="button"
-                onClick={(e) => handleIncrement(e, stepAmount)}
-                aria-label={`Increase ${habit.title} by ${stepAmount}`}
-                className="h-10 sm:h-9 px-2.5 rounded-[8px] border border-accent-soft bg-accent-soft text-accent font-mono text-xs font-medium tabular-nums inline-flex items-center gap-1 hover:border-accent transition-colors touch-manipulation"
-              >
-                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{stepAmount}</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={(e) => handleIncrement(e, stepAmount)}
+                  aria-label={`Increase ${habit.title} by ${stepAmount}`}
+                  className="h-10 sm:h-9 px-2.5 rounded-[8px] border border-accent-soft bg-accent-soft text-accent font-mono text-xs font-medium tabular-nums inline-flex items-center gap-1 hover:border-accent transition-colors touch-manipulation"
+                >
+                  <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{stepAmount}</span>
+                </button>
+              </div>
+
+              {isTimerEligible && timerDisplay && onStartTimer && (
+                <HabitSessionTimerPill
+                  habit={habit}
+                  session={timerSession}
+                  display={timerDisplay}
+                  isPopoverOpen={isTimerPopoverOpen}
+                  popoverId={timerPopoverId}
+                  onClick={handleTimerPillClick}
+                />
+              )}
             </div>
           </div>
 
@@ -815,6 +867,27 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
                   : 'var(--accent)'
             }
           />
+
+          {isTimerEligible && timerDisplay && isTimerPopoverOpen && (
+            <HabitFocusTimerPopover
+              habit={habit}
+              session={timerSession}
+              display={timerDisplay}
+              isCompleted={isCompleted}
+              popoverId={timerPopoverId}
+              onStartOrResume={() => {
+                if (timerSession) {
+                  onResumeTimer?.(habit);
+                } else {
+                  onStartTimer?.(habit);
+                }
+              }}
+              onPause={() => onPauseTimer?.(habit.id)}
+              onReset={() => onResetTimer?.(habit.id)}
+              onFinishAndLog={() => onCommitTimer?.(habit.id)}
+              onClose={() => onCloseTimerPopover?.(habit.id)}
+            />
+          )}
         </div>
       )}
 

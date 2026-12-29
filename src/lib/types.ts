@@ -7,6 +7,8 @@ export type HabitType = 'boolean' | 'number';
 
 export type HabitNature = 'do' | 'dont';
 
+export type HabitTimeOfDay = 'morning' | 'afternoon' | 'evening' | 'anytime';
+
 export interface WeaningConfig {
   enabled: boolean;
   protocol: 'exponential' | 'linear' | 'rapid' | 'custom' | 'none';
@@ -18,6 +20,7 @@ export interface Habit {
   title: string;
   description?: string;
   category: HabitCategory;
+  time_of_day?: HabitTimeOfDay;
   color: string;
   icon: string;
   type: HabitType;
@@ -121,3 +124,5 @@ export interface Project {
   order: number;
   created_at: string;
 }
+
+export type ActionErrorKind = 'retryable' | 'permanent' | 'auth';
