@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, Flame } from 'lucide-react';
-import { useHabitStore } from '../lib/store';
+import { loadHistoricalLogs, useHabitStoreSelector } from '../lib/store';
 import { Habit, HabitLog, HabitStats } from '../lib/types';
 import { getHabitCategoryLabel } from '../lib/utils/categories';
 import {
@@ -130,7 +130,7 @@ export function HabitDetailModal({
   stats,
   referenceDate,
 }: HabitDetailModalProps) {
-  const { isHistoryLoaded, loadHistoricalLogs } = useHabitStore();
+  const isHistoryLoaded = useHabitStoreSelector((state) => state.isHistoryLoaded);
   const now = useMemo(() => referenceDate ?? new Date(), [referenceDate]);
 
   const [viewMonth, setViewMonth] = useState<{ year: number; month: number }>(() => ({
@@ -142,7 +142,7 @@ export function HabitDetailModal({
     if (isOpen && !isHistoryLoaded) {
       void loadHistoricalLogs();
     }
-  }, [isOpen, isHistoryLoaded, loadHistoricalLogs]);
+  }, [isOpen, isHistoryLoaded]);
 
   const isDont = habit.nature === 'dont';
   const isWeekly = isWeeklyQuotaHabit(habit);
