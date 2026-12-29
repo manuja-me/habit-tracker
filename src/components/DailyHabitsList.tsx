@@ -6,6 +6,7 @@ import { Habit, HabitLog, HabitLogStatus } from '../lib/types';
 import { calculateHabitStats } from '../lib/utils/streaks';
 import { calculateWeaningStatusMap } from '../lib/utils/tapering';
 import { getHabitCategoryLabel, HABIT_CATEGORIES, isHabitCategory } from '../lib/utils/categories';
+import type { TimerSessionMap } from '../lib/utils/session-timer';
 import { MinimalHabitItem } from './MinimalHabitItem';
 
 interface DailyHabitsListProps {
@@ -33,6 +34,15 @@ interface DailyHabitsListProps {
   onDeleteHabit: (habitId: string) => void;
   onReorderHabits: (habits: Habit[]) => void;
   onOpenAddModal: (nature?: 'do' | 'dont') => void;
+  timerSessions?: TimerSessionMap;
+  openTimerHabitId?: string | null;
+  onStartTimer?: (habit: Habit) => void;
+  onPauseTimer?: (habitId: string) => void;
+  onResumeTimer?: (habit: Habit) => void;
+  onResetTimer?: (habitId: string) => void;
+  onCommitTimer?: (habitId: string) => void;
+  onToggleTimerPopover?: (habitId: string) => void;
+  onCloseTimerPopover?: (habitId?: string) => void;
 }
 
 const FILTER_OPTIONS = [
@@ -69,6 +79,15 @@ export function DailyHabitsList({
   onDeleteHabit,
   onReorderHabits,
   onOpenAddModal,
+  timerSessions,
+  openTimerHabitId = null,
+  onStartTimer,
+  onPauseTimer,
+  onResumeTimer,
+  onResetTimer,
+  onCommitTimer,
+  onToggleTimerPopover,
+  onCloseTimerPopover,
 }: DailyHabitsListProps) {
   const draggedHabitIdRef = useRef<string | null>(null);
   const toggleButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
@@ -244,6 +263,15 @@ export function DailyHabitsList({
               onDragOver={handleDragOver}
               onDrop={handleDrop}
               onDragEnd={handleDragEnd}
+              timerSession={timerSessions?.[habit.id] ?? null}
+              isTimerPopoverOpen={openTimerHabitId === habit.id}
+              onStartTimer={onStartTimer}
+              onPauseTimer={onPauseTimer}
+              onResumeTimer={onResumeTimer}
+              onResetTimer={onResetTimer}
+              onCommitTimer={onCommitTimer}
+              onToggleTimerPopover={onToggleTimerPopover}
+              onCloseTimerPopover={onCloseTimerPopover}
             />
           );
         })}

@@ -30,6 +30,7 @@ import {
   writeSingleKeyShortcutsEnabled,
 } from '../lib/utils/shortcuts';
 import { useGamificationFeedback } from '../lib/hooks/useGamificationFeedback';
+import { useHabitSessionTimer } from '../lib/hooks/useHabitSessionTimer';
 
 import { Header } from './Header';
 import { ViewTabs, ActiveTab, getViewTabId, getViewTabPanelId } from './ViewTabs';
@@ -362,16 +363,36 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     };
   }, [router]);
 
+  const {
+    timerSessions,
+    openTimerHabitId,
+    startTimer,
+    pauseTimer,
+    resumeTimer,
+    resetTimer,
+    commitTimer,
+    toggleTimerPopover,
+    closeTimerPopover,
+    clearAllTimers,
+  } = useHabitSessionTimer({
+    habits,
+    logs,
+    userId: currentUser?.id,
+    onCommitLog: toggleHabit,
+  });
+
   const handleSessionExpired = useCallback(() => {
+    clearAllTimers();
     clearLocalUserData();
     setCurrentUser(null);
     setIsUnlocked(false);
     setIsVaultReady(false);
     router.replace('/login');
-  }, [router]);
+  }, [clearAllTimers, router]);
 
   const handleSignOut = useCallback(async () => {
     await signOutAction();
+    clearAllTimers();
     clearLocalUserData();
     setCurrentUser(null);
     setActiveTab('today');
@@ -379,7 +400,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     setIsVaultReady(false);
     router.replace('/login');
     router.refresh();
-  }, [router]);
+  }, [clearAllTimers, router]);
 
   const handleProfileUpdated = useCallback((updated: AppUser) => {
     setCurrentUser({
@@ -609,6 +630,15 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
                   onDeleteHabit={deleteHabit}
                   onReorderHabits={reorderHabits}
                   onOpenAddModal={handleOpenAddModal}
+                  timerSessions={timerSessions}
+                  openTimerHabitId={openTimerHabitId}
+                  onStartTimer={startTimer}
+                  onPauseTimer={pauseTimer}
+                  onResumeTimer={resumeTimer}
+                  onResetTimer={resetTimer}
+                  onCommitTimer={commitTimer}
+                  onToggleTimerPopover={toggleTimerPopover}
+                  onCloseTimerPopover={closeTimerPopover}
                 />
 
                 {/* Right Column: Desktop Daily Planner Sidebar separated by hairline */}
