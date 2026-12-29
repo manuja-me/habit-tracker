@@ -580,7 +580,7 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
                       ))}
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[var(--border-subtle)]">
+                  <tbody className="divide-y divide-(--border-subtle)">
                     {parsedCsv.rows.slice(0, 3).map((r, rIdx) => (
                       <tr key={rIdx}>
                         {parsedCsv.headers.map((_, cIdx) => (
