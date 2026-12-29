@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { Award, Check, Flame, Lock } from 'lucide-react';
+import { Award, Check, ChevronRight, Flame, Lock } from 'lucide-react';
 import { loadHistoricalLogs, shallowEqual, useHabitStoreSelector } from '../lib/store';
 import { Habit, HabitLog, HabitStats } from '../lib/types';
 import { getTodayDateString, hasHabitsOlderThanRecentWindow } from '../lib/utils/date';
@@ -19,12 +19,16 @@ import {
 } from '../lib/utils/streaks';
 import { HistoryLoadErrorBanner } from './HistoryLoadErrorBanner';
 import { Progress } from './ui/progress';
+import { EmptyHabitsState } from './EmptyHabitsState';
 
 interface AnalyticsViewProps {
   habits: Habit[];
   logs: Record<string, HabitLog>;
   profile?: GamificationProfile;
   statsMap?: Record<string, HabitStats>;
+  onOpenAddModal?: (nature?: 'do' | 'dont') => void;
+  onOpenImportModal?: () => void;
+  onInspectHabit?: (habit: Habit) => void;
 }
 
 const CATEGORY_LABELS: Record<'all' | AchievementCategory, string> = {
@@ -63,6 +67,9 @@ export function AnalyticsView({
   logs,
   profile: propProfile,
   statsMap,
+  onOpenAddModal,
+  onOpenImportModal,
+  onInspectHabit,
 }: AnalyticsViewProps) {
   const { isLoadingHistory, isHistoryLoaded, historyError, hasCloudUser } = useHabitStoreSelector(
     (state) => ({
@@ -169,13 +176,14 @@ export function AnalyticsView({
     return (
       <section className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6">
         <div className="bg-card border border-main rounded-[12px] py-14 px-6 text-center">
-          <h2 className="font-serif text-2xl font-medium tracking-[-0.02em] text-main">
-            No habit data yet
-          </h2>
-          <p className="text-sm text-sub mt-2 max-w-md mx-auto leading-relaxed">
-            Add at least one habit from the Today view and check it off. Consistency, streaks, and
-            milestones are calculated strictly from your recorded logs.
-          </p>
+          <EmptyHabitsState
+            headingLevel="h2"
+            title="No habit data yet"
+            description="Add a habit or import existing data to start logging. Consistency, streaks, and milestones are calculated strictly from your recorded logs."
+            onOpenAddModal={onOpenAddModal}
+            onOpenImportModal={onOpenImportModal}
+            className="max-w-md mx-auto text-center"
+          />
         </div>
       </section>
     );
@@ -382,8 +390,8 @@ export function AnalyticsView({
             <ul className="divide-y divide-subtle">
               {activeStreaks.map(({ habit, stats }) => {
                 const IconComp = getHabitIcon(habit.icon);
-                return (
-                  <li key={habit.id} className="py-3.5 flex items-center justify-between gap-3">
+                const rowContent = (
+                  <>
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span
                         className={`w-7 h-7 rounded-[6px] flex items-center justify-center shrink-0 ${
@@ -395,7 +403,7 @@ export function AnalyticsView({
                       >
                         <IconComp className="w-3.5 h-3.5" />
                       </span>
-                      <div className="min-w-0">
+                      <div className="min-w-0 text-left">
                         <div className="text-sm font-medium text-main truncate">{habit.title}</div>
                         <div className="text-xs text-muted font-mono tabular-nums">
                           Best: {formatHabitStreak(habit, stats.longestStreak, 'long')}
@@ -406,7 +414,29 @@ export function AnalyticsView({
                     <div className="inline-flex items-center gap-1.5 text-sm font-mono tabular-nums font-medium text-accent shrink-0">
                       <Flame className="w-3.5 h-3.5" aria-hidden="true" />
                       <span>{formatHabitStreak(habit, stats.currentStreak, 'long')}</span>
+                      {onInspectHabit && (
+                        <ChevronRight className="w-3.5 h-3.5 text-muted" aria-hidden="true" />
+                      )}
                     </div>
+                  </>
+                );
+
+                return (
+                  <li key={habit.id} className="py-1.5">
+                    {onInspectHabit ? (
+                      <button
+                        type="button"
+                        onClick={() => onInspectHabit(habit)}
+                        aria-label={`Inspect ${habit.title} details`}
+                        className="w-full py-2 px-2 -mx-2 rounded-[8px] flex items-center justify-between gap-3 hover:bg-subtle/50 transition-colors text-left"
+                      >
+                        {rowContent}
+                      </button>
+                    ) : (
+                      <div className="py-2 flex items-center justify-between gap-3">
+                        {rowContent}
+                      </div>
+                    )}
                   </li>
                 );
               })}
@@ -444,7 +474,7 @@ export function AnalyticsView({
             >
               By habit
             </h2>
-            <span className="text-xs font-mono tabular-nums text-muted">30-day rate</span>
+            <span className="text-xs font-mono tabular-nums text-muted">Strength · 30d rate</span>
           </div>
 
           <ul className="divide-y divide-subtle">
@@ -452,8 +482,8 @@ export function AnalyticsView({
               const IconComp = getHabitIcon(habit.icon);
               const isHigh = stats.completionRate30Days >= 50;
 
-              return (
-                <li key={habit.id} className="py-3.5 space-y-2">
+              const rowBody = (
+                <>
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span
@@ -469,13 +499,22 @@ export function AnalyticsView({
                       <span className="text-sm font-medium text-main truncate">{habit.title}</span>
                     </div>
 
-                    <div className="flex items-center gap-3 text-xs font-mono tabular-nums shrink-0">
-                      <span className="text-muted">
+                    <div className="flex items-center gap-2.5 text-xs font-mono tabular-nums shrink-0">
+                      <span className="hidden sm:inline text-muted">
                         {stats.totalCompletions} {habit.nature === 'dont' ? 'clean' : 'logged'}
                       </span>
-                      <span className={`font-medium ${isHigh ? 'text-positive' : 'text-accent'}`}>
+                      <span
+                        className="text-positive font-medium"
+                        title="Exponentially weighted habit strength"
+                      >
+                        {stats.habitStrength}% str
+                      </span>
+                      <span className={`font-medium ${isHigh ? 'text-sub' : 'text-accent'}`}>
                         {stats.completionRate30Days}%
                       </span>
+                      {onInspectHabit && (
+                        <ChevronRight className="w-3.5 h-3.5 text-muted" aria-hidden="true" />
+                      )}
                     </div>
                   </div>
 
@@ -486,6 +525,23 @@ export function AnalyticsView({
                     label={`${habit.title} 30-day completion rate`}
                     indicatorColor={isHigh ? 'var(--positive)' : 'var(--accent)'}
                   />
+                </>
+              );
+
+              return (
+                <li key={habit.id} className="py-1.5">
+                  {onInspectHabit ? (
+                    <button
+                      type="button"
+                      onClick={() => onInspectHabit(habit)}
+                      aria-label={`Inspect ${habit.title} details`}
+                      className="w-full py-2 px-2 -mx-2 rounded-[8px] space-y-2 hover:bg-subtle/50 transition-colors text-left"
+                    >
+                      {rowBody}
+                    </button>
+                  ) : (
+                    <div className="py-2 space-y-2">{rowBody}</div>
+                  )}
                 </li>
               );
             })}

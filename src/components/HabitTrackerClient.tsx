@@ -19,7 +19,11 @@ import {
   type InitialHabitStoreData,
 } from '../lib/store';
 import { Habit, HabitLogStatus } from '../lib/types';
-import { createHabitStatsCache, evaluateHabitDayState } from '../lib/utils/streaks';
+import {
+  calculateHabitStats,
+  createHabitStatsCache,
+  evaluateHabitDayState,
+} from '../lib/utils/streaks';
 import { getTodayDateString, isHabitDueOnDate } from '../lib/utils/date';
 import { calculateGamificationProfile } from '../lib/utils/gamification';
 import { signOutAction, type AppUser } from '../lib/server/auth';
@@ -141,6 +145,11 @@ const AbsenceCatchUpModal = dynamic(
   { ssr: false }
 );
 
+const HabitDetailModal = dynamic(
+  () => import('./HabitDetailModal').then((m) => m.HabitDetailModal),
+  { ssr: false }
+);
+
 const DESKTOP_SIDEBAR_QUERY = '(min-width: 1280px)';
 
 function subscribeDesktopSidebar(callback: () => void) {
@@ -218,6 +227,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
   const [filterCategory, setFilterCategory] = useState<string>('all');
   const [isHabitModalOpen, setIsHabitModalOpen] = useState(false);
   const [editingHabit, setEditingHabit] = useState<Habit | null>(null);
+  const [inspectedHabitId, setInspectedHabitId] = useState<string | null>(null);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [isShortcutsModalOpen, setIsShortcutsModalOpen] = useState(false);
@@ -528,10 +538,23 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     setIsHabitModalOpen(true);
   }, []);
 
+  const handleOpenImportModal = useCallback(() => {
+    setIsImportModalOpen(true);
+  }, []);
+
   const handleEditHabit = useCallback((habit: Habit) => {
     setEditingHabit(habit);
     setIsHabitModalOpen(true);
   }, []);
+
+  const handleInspectHabit = useCallback((habit: Habit) => {
+    setInspectedHabitId(habit.id);
+  }, []);
+
+  const inspectedHabit = useMemo(
+    () => (inspectedHabitId ? (habits.find((h) => h.id === inspectedHabitId) ?? null) : null),
+    [habits, inspectedHabitId]
+  );
 
   const handleSaveHabit = (data: HabitFormData) => {
     if (editingHabit) {
@@ -646,6 +669,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     isSettingsModalOpen ||
     isImportModalOpen ||
     isHabitModalOpen ||
+    Boolean(inspectedHabit) ||
     isShortcutsModalOpen ||
     isShareModalOpen ||
     isNotificationModalOpen ||
@@ -725,11 +749,14 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
                 reorderAnnouncement={reorderAnnouncement}
                 onFocusIndex={setFocusedIndex}
                 onToggleHabit={handleToggleHabitWithUndo}
+                onInspectHabit={handleInspectHabit}
                 onEditHabit={handleEditHabit}
                 onArchiveHabit={handleArchiveHabitWithUndo}
                 onDeleteHabit={deleteHabit}
                 onReorderHabits={reorderHabits}
                 onOpenAddModal={handleOpenAddModal}
+                onOpenImportModal={handleOpenImportModal}
+                onQuickAddHabit={handleSaveHabit}
               />
 
               {/* Right Column: Desktop Daily Planner Sidebar separated by hairline */}
@@ -776,11 +803,20 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
             selectedDate={selectedDate}
             onSelectDate={setSelectedDate}
             onToggle={handleToggleHabitWithUndo}
+            onOpenAddModal={handleOpenAddModal}
+            onOpenImportModal={handleOpenImportModal}
           />
         )}
 
         {activeTab === 'heatmap' && (
-          <MinimalHeatmap habits={habits} logs={logs} statsMap={statsMap} />
+          <MinimalHeatmap
+            habits={habits}
+            logs={logs}
+            statsMap={statsMap}
+            onOpenAddModal={handleOpenAddModal}
+            onOpenImportModal={handleOpenImportModal}
+            onInspectHabit={handleInspectHabit}
+          />
         )}
 
         {activeTab === 'analytics' && (
@@ -789,6 +825,9 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
             logs={logs}
             profile={gamificationProfile}
             statsMap={statsMap}
+            onOpenAddModal={handleOpenAddModal}
+            onOpenImportModal={handleOpenImportModal}
+            onInspectHabit={handleInspectHabit}
           />
         )}
       </main>
@@ -826,12 +865,27 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
       {isHabitModalOpen && (
         <HabitModal
           isOpen={isHabitModalOpen}
-          onClose={() => setIsHabitModalOpen(false)}
+          onClose={() => {
+            setIsHabitModalOpen(false);
+            setEditingHabit(null);
+          }}
           onSave={handleSaveHabit}
           onArchive={handleArchiveHabitWithUndo}
           editingHabit={editingHabit}
           initialNature={modalInitialNature}
           availableHabits={habits}
+        />
+      )}
+
+      {/* Habit Detail Analytics Modal */}
+      {inspectedHabit && (
+        <HabitDetailModal
+          key={inspectedHabit.id}
+          isOpen={true}
+          onClose={() => setInspectedHabitId(null)}
+          habit={inspectedHabit}
+          logs={logs}
+          stats={statsMap[inspectedHabit.id] ?? calculateHabitStats(inspectedHabit, logs)}
         />
       )}
 
