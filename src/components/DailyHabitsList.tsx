@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, Plus, Upload, X } from 'lucide-react';
+import { Check, ChevronDown, Plus, RotateCcw, Trash2, Upload, X } from 'lucide-react';
 import { Habit, HabitLog, HabitLogStatus } from '../lib/types';
 import { isWeeklyQuotaHabit } from '../lib/utils/date';
 import { calculateHabitStats, getWeeklyQuotaProgress } from '../lib/utils/streaks';
@@ -125,6 +125,9 @@ interface DailyHabitsListProps {
   onDeleteHabit: (habitId: string) => void;
   onReorderHabits: (habits: Habit[]) => void;
   onOpenAddModal: (nature?: 'do' | 'dont') => void;
+  archivedHabits?: Habit[];
+  showArchived?: boolean;
+  onRestoreHabit?: (habitId: string) => void;
   onOpenImportModal?: () => void;
   onQuickAddHabit?: (data: HabitFormData) => void;
 }
@@ -171,6 +174,9 @@ export function DailyHabitsList({
   onDeleteHabit,
   onReorderHabits,
   onOpenAddModal,
+  archivedHabits = [],
+  showArchived,
+  onRestoreHabit,
   onOpenImportModal,
   onQuickAddHabit,
 }: DailyHabitsListProps) {
@@ -183,6 +189,8 @@ export function DailyHabitsList({
   const emptyStateActionRef = useRef<HTMLButtonElement>(null);
   const displayedHabitsRef = useRef<Habit[]>(displayedDailyHabits);
   const lastHandledFocusRequestIdRef = useRef<number>(0);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [isShowingArchived, setIsShowingArchived] = useState(false);
   const [isCategoryMenuOpen, setIsCategoryMenuOpen] = useState(false);
   const categoryContainerRef = useRef<HTMLDivElement>(null);
   const categoryTriggerRef = useRef<HTMLButtonElement>(null);
@@ -596,7 +604,8 @@ export function DailyHabitsList({
     return activeCategories;
   }, [activeCategories, categoryFilter]);
 
-  const isFirstRun = habits.length === 0;
+  const isArchivedFilter = (showArchived ?? isShowingArchived) && archivedHabits.length > 0;
+  const isFirstRun = habits.length === 0 && !isArchivedFilter;
   const activeCategoryLabel =
     categoryFilter !== 'all' ? getHabitCategoryLabel(categoryFilter) : null;
 
@@ -710,13 +719,16 @@ export function DailyHabitsList({
             className="flex items-center gap-0.5 sm:gap-1 min-w-0"
           >
             {STATUS_FILTER_OPTIONS.map((option) => {
-              const active = statusFilter === option.id;
+              const active = !isArchivedFilter && statusFilter === option.id;
               return (
                 <button
                   key={option.id}
                   type="button"
                   aria-pressed={active}
-                  onClick={() => onSelectStatusFilter?.(option.id)}
+                  onClick={() => {
+                    setIsShowingArchived(false);
+                    onSelectStatusFilter?.(option.id);
+                  }}
                   className={`relative min-h-[44px] min-w-[44px] px-2 sm:px-3 text-[13px] sm:text-sm font-sans font-medium whitespace-nowrap transition-colors touch-manipulation -mb-[5px] border-b-2 ${
                     active
                       ? 'text-accent border-accent'
@@ -727,6 +739,23 @@ export function DailyHabitsList({
                 </button>
               );
             })}
+            {archivedHabits.length > 0 ? (
+              <button
+                type="button"
+                aria-pressed={isArchivedFilter}
+                onClick={() => setIsShowingArchived(true)}
+                className={`relative inline-flex items-center gap-1.5 min-h-[44px] min-w-[44px] px-2 sm:px-3 text-[13px] sm:text-sm font-sans font-medium whitespace-nowrap transition-colors touch-manipulation -mb-[5px] border-b-2 ${
+                  isArchivedFilter
+                    ? 'text-accent border-accent'
+                    : 'text-sub hover:text-main border-transparent'
+                }`}
+              >
+                <span>Archived</span>
+                <span className="font-mono text-xs tabular-nums text-muted">
+                  {archivedHabits.length}
+                </span>
+              </button>
+            ) : null}
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
@@ -828,8 +857,92 @@ export function DailyHabitsList({
         </div>
       )}
 
-      {/* Empty States or Editorial Ledger */}
-      {displayedDailyHabits.length === 0 ? (
+      {/* Archived View, Empty States, or Editorial Ledger */}
+      {isArchivedFilter && archivedHabits.length > 0 ? (
+        <section aria-labelledby="habits-section-archived" className="space-y-2">
+          <div className="flex items-baseline justify-between gap-2 px-0.5">
+            <h2
+              id="habits-section-archived"
+              className="font-serif text-lg font-medium tracking-[-0.01em] text-main"
+            >
+              Archived
+            </h2>
+            <span className="font-mono text-xs tabular-nums text-muted">
+              {archivedHabits.length}
+            </span>
+          </div>
+
+          <div
+            role="list"
+            className="divide-y divide-(--border-subtle) border-t border-b border-main bg-card"
+          >
+            {archivedHabits.map((habit) => {
+              const isConfirming = confirmDeleteId === habit.id;
+              const natureLabel = habit.nature === 'dont' ? 'Quit' : 'Build';
+              return (
+                <div
+                  key={habit.id}
+                  role="listitem"
+                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-medium text-main">{habit.title}</div>
+                    <div className="text-xs capitalize text-sub">
+                      {natureLabel} · {habit.category}
+                    </div>
+                  </div>
+
+                  {isConfirming ? (
+                    <div className="flex items-center gap-1.5 rounded-[8px] border border-(--destructive)/40 bg-destructive-soft px-2.5 py-1">
+                      <span className="text-xs font-medium text-destructive">Delete?</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onDeleteHabit(habit.id);
+                          setConfirmDeleteId(null);
+                        }}
+                        className="min-h-[44px] rounded-[6px] bg-destructive px-3 text-xs font-medium text-(--destructive-fg) transition-opacity hover:opacity-90"
+                      >
+                        Delete
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="min-h-[44px] rounded-[6px] px-3 text-xs font-medium text-sub transition-colors hover:bg-subtle hover:text-main"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {onRestoreHabit ? (
+                        <button
+                          type="button"
+                          onClick={() => onRestoreHabit(habit.id)}
+                          aria-label={`Restore ${habit.title}`}
+                          className="btn-secondary min-h-[44px] px-3 text-xs"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Restore</span>
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(habit.id)}
+                        aria-label={`Delete ${habit.title}`}
+                        title={`Delete ${habit.title}`}
+                        className="flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-[8px] text-muted transition-colors hover:bg-destructive-soft hover:text-destructive"
+                      >
+                        <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      ) : displayedDailyHabits.length === 0 ? (
         <div className="border-t border-b border-main bg-card px-6 py-12 text-center">
           <h2 className="font-serif text-xl font-medium text-main">{emptyStateData.title}</h2>
           <p className="mt-2 text-sm text-sub max-w-md mx-auto leading-relaxed">

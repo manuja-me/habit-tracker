@@ -51,6 +51,7 @@ import { ViewTabs, ActiveTab } from './ViewTabs';
 import { resolveActiveTabForViewport } from '../lib/utils/viewTabs';
 import { DailyHabitsList, type ReorderAnnouncement } from './DailyHabitsList';
 import type { HabitFormData } from './HabitModal';
+import type { SettingsTab } from './SettingsModal';
 import { LoadingScreen } from './LoadingScreen';
 import { AppFooter } from './AppFooter';
 import { ErrorBoundary } from './ErrorBoundary';
@@ -197,6 +198,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
 
   const {
     activeHabits: habits,
+    archivedHabits,
     logs,
     habitLogVersions,
     currentUser,
@@ -207,6 +209,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
   } = useHabitStoreSelector(
     (state) => ({
       activeHabits: state.activeHabits,
+      archivedHabits: state.archivedHabits,
       logs: state.logs,
       habitLogVersions: state.habitLogVersions,
       currentUser: state.currentUser,
@@ -238,6 +241,8 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
   const [editingHabit, setEditingHabit] = useState<Habit | null>(null);
   const [inspectedHabitId, setInspectedHabitId] = useState<string | null>(null);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('preferences');
+  const [returnToSettingsTab, setReturnToSettingsTab] = useState<SettingsTab | null>(null);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [isShortcutsModalOpen, setIsShortcutsModalOpen] = useState(false);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
@@ -333,6 +338,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
           currentUser?.id
         );
         if (result.wasAway && (result.missedDates.length > 0 || result.hoursAway >= 24)) {
+          setReturnToSettingsTab(null);
           setAbsenceInfo(result);
           setIsAbsenceModalOpen(true);
         } else {
@@ -587,6 +593,53 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     }
   };
 
+  const handleOpenSettingsModal = useCallback(() => {
+    setReturnToSettingsTab(null);
+    setSettingsTab('preferences');
+    setIsSettingsModalOpen(true);
+  }, []);
+
+  const handleCloseSettingsModal = useCallback(() => {
+    setReturnToSettingsTab(null);
+    setIsSettingsModalOpen(false);
+  }, []);
+
+  const launchSubModalFromSettings = useCallback(
+    (openSubModal: () => void) => {
+      setReturnToSettingsTab(settingsTab);
+      setIsSettingsModalOpen(false);
+      openSubModal();
+    },
+    [settingsTab]
+  );
+
+  const closeSubModal = useCallback(
+    (setSubModalOpen: (open: boolean) => void) => {
+      setSubModalOpen(false);
+      if (returnToSettingsTab) {
+        setSettingsTab(returnToSettingsTab);
+        setReturnToSettingsTab(null);
+        setIsSettingsModalOpen(true);
+      }
+    },
+    [returnToSettingsTab]
+  );
+
+  const handleOpenImportModalInline = useCallback(() => {
+    setReturnToSettingsTab(null);
+    setIsImportModalOpen(true);
+  }, []);
+
+  const handleOpenShareModalInline = useCallback(() => {
+    setReturnToSettingsTab(null);
+    setIsShareModalOpen(true);
+  }, []);
+
+  const handleOpenShortcutsModalInline = useCallback(() => {
+    setReturnToSettingsTab(null);
+    setIsShortcutsModalOpen(true);
+  }, []);
+
   const handleToggleSingleKeyShortcuts = useCallback((enabled: boolean) => {
     setEnableSingleKeyShortcuts(enabled);
     writeSingleKeyShortcutsEnabled(enabled);
@@ -717,8 +770,8 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     setSelectedDate,
     toggleHabit: handleToggleHabitWithUndo,
     onOpenAddModal: () => handleOpenAddModal('do'),
-    onOpenSettingsModal: () => setIsSettingsModalOpen(true),
-    onOpenShortcutsModal: () => setIsShortcutsModalOpen(true),
+    onOpenSettingsModal: handleOpenSettingsModal,
+    onOpenShortcutsModal: handleOpenShortcutsModalInline,
     setActiveTab,
     isDesktopViewport,
     onFocusPlannerSidebar: handleFocusPlannerSidebar,
@@ -734,7 +787,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
       {/* Top Header */}
       <Header
         onOpenAddModal={() => handleOpenAddModal('do')}
-        onOpenSettingsModal={() => setIsSettingsModalOpen(true)}
+        onOpenSettingsModal={handleOpenSettingsModal}
         playerLevel={gamificationProfile.level}
         prestigeTier={gamificationProfile.tier}
         totalXp={gamificationProfile.totalXp}
@@ -798,10 +851,12 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
                   onInspectHabit={handleInspectHabit}
                   onEditHabit={handleEditHabit}
                   onArchiveHabit={handleArchiveHabitWithUndo}
+                  onRestoreHabit={restoreHabit}
                   onDeleteHabit={deleteHabit}
                   onReorderHabits={reorderHabits}
                   onOpenAddModal={handleOpenAddModal}
-                  onOpenImportModal={handleOpenImportModal}
+                  archivedHabits={archivedHabits}
+                  onOpenImportModal={handleOpenImportModalInline}
                   onQuickAddHabit={handleSaveHabit}
                 />
 
@@ -867,8 +922,9 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
               habits={habits}
               logs={logs}
               statsMap={statsMap}
+              onOpenShareModal={handleOpenShareModalInline}
               onOpenAddModal={handleOpenAddModal}
-              onOpenImportModal={handleOpenImportModal}
+              onOpenImportModal={handleOpenImportModalInline}
               onInspectHabit={handleInspectHabit}
             />
           )}
@@ -879,8 +935,9 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
               logs={logs}
               profile={gamificationProfile}
               statsMap={statsMap}
+              onOpenShareModal={handleOpenShareModalInline}
               onOpenAddModal={handleOpenAddModal}
-              onOpenImportModal={handleOpenImportModal}
+              onOpenImportModal={handleOpenImportModalInline}
               onInspectHabit={handleInspectHabit}
             />
           )}
@@ -889,7 +946,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
 
       {/* Minimal Footer */}
       <div className="pb-20 md:pb-0">
-        <AppFooter onOpenShortcutsModal={() => setIsShortcutsModalOpen(true)} />
+        <AppFooter onOpenShortcutsModal={handleOpenShortcutsModalInline} />
       </div>
 
       {/* Main Single Settings Modal */}
@@ -899,21 +956,24 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
         title="Settings couldn't open"
         description="Something interrupted the settings dialog. Try again or close to continue tracking."
         returnLabel="Close"
-        onReturn={() => setIsSettingsModalOpen(false)}
+        onReturn={handleCloseSettingsModal}
       >
         {isSettingsModalOpen && (
           <SettingsModal
             isOpen={isSettingsModalOpen}
-            onClose={() => setIsSettingsModalOpen(false)}
-            onOpenShortcutsModal={() => setIsShortcutsModalOpen(true)}
+            onClose={handleCloseSettingsModal}
+            activeTab={settingsTab}
+            onTabChange={setSettingsTab}
             enableSingleKeyShortcuts={enableSingleKeyShortcuts}
             onToggleSingleKeyShortcuts={handleToggleSingleKeyShortcuts}
             enableMilestoneNotifications={enableMilestoneNotifications}
             onToggleMilestoneNotifications={handleToggleMilestoneNotifications}
-            onOpenShareModal={() => setIsShareModalOpen(true)}
-            onOpenNotificationModal={() => setIsNotificationModalOpen(true)}
-            onOpenImportModal={() => setIsImportModalOpen(true)}
-            onTriggerAbsenceCheck={handleTriggerAudit}
+            onOpenShareModal={() => launchSubModalFromSettings(() => setIsShareModalOpen(true))}
+            onOpenNotificationModal={() =>
+              launchSubModalFromSettings(() => setIsNotificationModalOpen(true))
+            }
+            onOpenImportModal={() => launchSubModalFromSettings(() => setIsImportModalOpen(true))}
+            onTriggerAbsenceCheck={() => launchSubModalFromSettings(handleTriggerAudit)}
             onSignOut={handleSignOut}
             onProfileUpdated={handleProfileUpdated}
           />
@@ -927,10 +987,13 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
         title="Import dialog couldn't open"
         description="Something interrupted the import dialog. Try again or close to continue."
         returnLabel="Close"
-        onReturn={() => setIsImportModalOpen(false)}
+        onReturn={() => closeSubModal(setIsImportModalOpen)}
       >
         {isImportModalOpen && (
-          <ImportDataModal isOpen={isImportModalOpen} onClose={() => setIsImportModalOpen(false)} />
+          <ImportDataModal
+            isOpen={isImportModalOpen}
+            onClose={() => closeSubModal(setIsImportModalOpen)}
+          />
         )}
       </ErrorBoundary>
 
@@ -999,12 +1062,12 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
         title="Share dialog couldn't open"
         description="Something interrupted the share view. Try again or close to continue."
         returnLabel="Close"
-        onReturn={() => setIsShareModalOpen(false)}
+        onReturn={() => closeSubModal(setIsShareModalOpen)}
       >
         {isShareModalOpen && (
           <ShareStreakModal
             isOpen={isShareModalOpen}
-            onClose={() => setIsShareModalOpen(false)}
+            onClose={() => closeSubModal(setIsShareModalOpen)}
             habits={habits}
             logs={logs}
             profile={gamificationProfile}
@@ -1020,12 +1083,12 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
         title="Reminders dialog couldn't open"
         description="Something interrupted the reminders dialog. Try again or close to continue."
         returnLabel="Close"
-        onReturn={() => setIsNotificationModalOpen(false)}
+        onReturn={() => closeSubModal(setIsNotificationModalOpen)}
       >
         {isNotificationModalOpen && (
           <NotificationModal
             isOpen={isNotificationModalOpen}
-            onClose={() => setIsNotificationModalOpen(false)}
+            onClose={() => closeSubModal(setIsNotificationModalOpen)}
           />
         )}
       </ErrorBoundary>
@@ -1037,7 +1100,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
         title="Catch-up dialog couldn't open"
         description="Something interrupted the absence catch-up dialog. Try again or close to continue."
         returnLabel="Close"
-        onReturn={() => setIsAbsenceModalOpen(false)}
+        onReturn={() => closeSubModal(setIsAbsenceModalOpen)}
       >
         {isAbsenceModalOpen && absenceInfo && currentUser?.id && (
           <AbsenceCatchUpModal
@@ -1046,7 +1109,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
             absence={absenceInfo}
             habits={habits}
             logs={logs}
-            onClose={() => setIsAbsenceModalOpen(false)}
+            onClose={() => closeSubModal(setIsAbsenceModalOpen)}
             onSaveLogs={handleSaveAbsenceLogs}
           />
         )}

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { Award, Check, ChevronRight, Flame, Lock } from 'lucide-react';
+import { Award, Check, ChevronRight, Flame, Lock, Share2 } from 'lucide-react';
 import { loadHistoricalLogs, shallowEqual, useHabitStoreSelector } from '../lib/store';
 import { Habit, HabitLog, HabitStats } from '../lib/types';
 import { getTodayDateString, hasHabitsOlderThanRecentWindow } from '../lib/utils/date';
@@ -26,6 +26,7 @@ interface AnalyticsViewProps {
   logs: Record<string, HabitLog>;
   profile?: GamificationProfile;
   statsMap?: Record<string, HabitStats>;
+  onOpenShareModal?: () => void;
   onOpenAddModal?: (nature?: 'do' | 'dont') => void;
   onOpenImportModal?: () => void;
   onInspectHabit?: (habit: Habit) => void;
@@ -67,6 +68,7 @@ export function AnalyticsView({
   logs,
   profile: propProfile,
   statsMap,
+  onOpenShareModal,
   onOpenAddModal,
   onOpenImportModal,
   onInspectHabit,
@@ -209,9 +211,21 @@ export function AnalyticsView({
                 : `Computed from ${activeHabits.length} active ${activeHabits.length === 1 ? 'habit' : 'habits'} over your recorded history.`}
             </p>
           </div>
-          <span className="text-xs font-mono tabular-nums text-muted">
-            Level {profile.level} {profile.tier.name}
-          </span>
+          <div className="flex flex-wrap items-center gap-3 self-start sm:self-auto">
+            <span className="text-xs font-mono tabular-nums text-muted">
+              Level {profile.level} {profile.tier.name}
+            </span>
+            {onOpenShareModal ? (
+              <button
+                type="button"
+                onClick={onOpenShareModal}
+                className="btn-secondary min-h-[44px] shrink-0"
+              >
+                <Share2 className="h-4 w-4" aria-hidden="true" />
+                <span>Share summary</span>
+              </button>
+            ) : null}
+          </div>
         </div>
 
         {historyError && (
