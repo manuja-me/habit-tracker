@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, Plus, X } from 'lucide-react';
 import { Habit, HabitLog, HabitLogStatus } from '../lib/types';
+import { reorderHabitInSection, type ReorderDirection } from '../lib/utils/habit-reorder';
 import { calculateHabitStats } from '../lib/utils/streaks';
 import { calculateWeaningStatusMap } from '../lib/utils/tapering';
 import { getHabitCategoryLabel } from '../lib/utils/categories';
@@ -13,6 +14,7 @@ import {
   type HabitStatusFilter,
 } from '../lib/utils/habit-filters';
 import { MinimalHabitItem } from './MinimalHabitItem';
+import type { FocusTarget } from './ui/focusManagement';
 
 interface DailyHabitsListProps {
   habits: Habit[];
@@ -86,11 +88,33 @@ export function DailyHabitsList({
 }: DailyHabitsListProps) {
   const draggedHabitIdRef = useRef<string | null>(null);
   const toggleButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const listContainerRef = useRef<HTMLDivElement>(null);
+  const emptyStateActionRef = useRef<HTMLButtonElement>(null);
+  const displayedHabitsRef = useRef<Habit[]>(displayedDailyHabits);
   const lastHandledFocusRequestIdRef = useRef<number>(0);
   const [isCategoryMenuOpen, setIsCategoryMenuOpen] = useState(false);
+  const [reorderAnnouncement, setReorderAnnouncement] = useState('');
   const categoryContainerRef = useRef<HTMLDivElement>(null);
   const categoryTriggerRef = useRef<HTMLButtonElement>(null);
   const categoryMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    displayedHabitsRef.current = displayedDailyHabits;
+  }, [displayedDailyHabits]);
+
+  const getDeleteFocusFallback = useCallback((habitId: string): FocusTarget[] => {
+    const list = displayedHabitsRef.current;
+    const index = list.findIndex((item) => item.id === habitId);
+    const nextHabitId = index >= 0 ? list[index + 1]?.id : undefined;
+    const prevHabitId = index > 0 ? list[index - 1]?.id : undefined;
+
+    return [
+      () => (nextHabitId ? (toggleButtonRefs.current.get(nextHabitId) ?? null) : null),
+      () => (prevHabitId ? (toggleButtonRefs.current.get(prevHabitId) ?? null) : null),
+      emptyStateActionRef,
+      listContainerRef,
+    ];
+  }, []);
 
   const closeCategoryMenu = useCallback((returnFocus = false) => {
     setIsCategoryMenuOpen(false);
@@ -250,6 +274,27 @@ export function DailyHabitsList({
     draggedHabitIdRef.current = null;
   }, []);
 
+  const handleMoveHabit = useCallback(
+    (habitId: string, direction: ReorderDirection) => {
+      const isQuitSection = dontHabits.some((h) => h.id === habitId);
+      const sectionHabits = isQuitSection ? dontHabits : doHabits;
+      const sectionLabel = isQuitSection ? 'Quit' : 'Build';
+      const currentIndex = sectionHabits.findIndex((h) => h.id === habitId);
+      if (currentIndex === -1) return;
+
+      const updated = reorderHabitInSection(habits, sectionHabits, habitId, direction);
+      if (!updated) return;
+
+      const nextPosition = direction === 'up' ? currentIndex : currentIndex + 2;
+      const movedHabit = sectionHabits[currentIndex];
+      onReorderHabits(updated);
+      setReorderAnnouncement(
+        `Moved ${movedHabit.title} to position ${nextPosition} of ${sectionHabits.length} in ${sectionLabel}.`
+      );
+    },
+    [habits, doHabits, dontHabits, onReorderHabits]
+  );
+
   const activeCategories = useMemo(() => getActiveHabitCategories(habits), [habits]);
 
   const popoverCategories = useMemo(() => {
@@ -301,7 +346,7 @@ export function DailyHabitsList({
         role="list"
         className="divide-y divide-[var(--border-subtle)] border-t border-b border-main bg-card"
       >
-        {sectionHabits.map((habit) => {
+        {sectionHabits.map((habit, sectionIndex) => {
           const globalIdx = habitIndexMap.get(habit.id);
           const replacementHabit =
             habit.nature === 'dont' && habit.replacement_habit_id
@@ -323,12 +368,17 @@ export function DailyHabitsList({
               dateStr={selectedDate}
               isFocused={globalIdx === safeFocusedIndex}
               isDraggable={true}
+              canMoveUp={sectionIndex > 0}
+              canMoveDown={sectionIndex < sectionHabits.length - 1}
+              sectionIndex={sectionIndex}
               onRegisterToggleButton={registerToggleButton}
               onFocusRow={handleFocusRow}
+              onMoveHabit={handleMoveHabit}
               onToggle={onToggleHabit}
               onEdit={onEditHabit}
               onArchive={onArchiveHabit}
               onDelete={onDeleteHabit}
+              getDeleteFocusFallback={getDeleteFocusFallback}
               onDragStart={handleDragStart}
               onDragOver={handleDragOver}
               onDrop={handleDrop}
@@ -341,7 +391,15 @@ export function DailyHabitsList({
   );
 
   return (
-    <div className="xl:col-span-7 space-y-5">
+    <div
+      ref={listContainerRef}
+      tabIndex={-1}
+      className="xl:col-span-7 space-y-5 focus:outline-none"
+    >
+      <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+        {reorderAnnouncement}
+      </div>
+
       {/* Single-line Composable Filter Bar (hidden when zero habits exist) */}
       {!isFirstRun && (
         <div className="flex items-center justify-between gap-2 border-b border-subtle pb-1">
@@ -387,7 +445,7 @@ export function DailyHabitsList({
                 className={`inline-flex min-h-[44px] min-w-[44px] items-center gap-1 rounded-full border px-2.5 sm:px-3 text-xs font-medium whitespace-nowrap transition-colors touch-manipulation ${
                   activeCategoryLabel
                     ? 'border-accent bg-accent-soft text-accent'
-                    : 'border-main bg-card text-sub hover:border-strong hover:text-main'
+                    : 'border-control bg-card text-sub hover:border-strong hover:text-main'
                 }`}
               >
                 {activeCategoryLabel ? (
@@ -478,6 +536,7 @@ export function DailyHabitsList({
           </p>
           <div className="mt-5">
             <button
+              ref={emptyStateActionRef}
               type="button"
               onClick={handleEmptyStateAction}
               className={
