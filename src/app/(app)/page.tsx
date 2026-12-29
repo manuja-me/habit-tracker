@@ -45,6 +45,7 @@ export default async function HabitTrackerPage({
         isConfigured: data.isConfigured,
         syncedAt: data.syncedAt,
         windowStartDate: data.windowStartDate,
+        loadError: data.loadError,
         initialTab,
         initialDate: data.initialDate,
       }}

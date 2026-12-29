@@ -57,6 +57,8 @@ export interface SettingsModalProps {
   onOpenShortcutsModal?: () => void;
   enableSingleKeyShortcuts?: boolean;
   onToggleSingleKeyShortcuts?: (enabled: boolean) => void;
+  enableMilestoneNotifications?: boolean;
+  onToggleMilestoneNotifications?: (enabled: boolean) => void;
   onOpenShareModal?: () => void;
   onOpenNotificationModal?: () => void;
   onOpenImportModal?: () => void;
@@ -102,6 +104,8 @@ function SettingsModalDialog({
   onOpenShortcutsModal,
   enableSingleKeyShortcuts = true,
   onToggleSingleKeyShortcuts,
+  enableMilestoneNotifications = true,
+  onToggleMilestoneNotifications,
   onOpenShareModal,
   onOpenNotificationModal,
   onOpenImportModal,
@@ -555,7 +559,7 @@ function SettingsModalDialog({
                   type="button"
                   disabled={isSavingPause}
                   onClick={handleResumeEarlyClick}
-                  className="min-h-[40px] shrink-0 rounded-[8px] bg-[var(--text-main)] px-3.5 text-xs font-medium text-[var(--bg-main)] transition-opacity hover:opacity-90 disabled:opacity-50"
+                  className="min-h-[40px] shrink-0 rounded-[8px] bg-(--text-main) px-3.5 text-xs font-medium text-(--bg-main) transition-opacity hover:opacity-90 disabled:opacity-50"
                 >
                   Resume early
                 </button>
@@ -663,7 +667,7 @@ function SettingsModalDialog({
               <div
                 role="list"
                 aria-label="Scheduled pause periods"
-                className="divide-y divide-[var(--border-subtle)] rounded-[8px] border border-subtle bg-card"
+                className="divide-y divide-(--border-subtle) rounded-[8px] border border-subtle bg-card"
               >
                 {sortedPausePeriods.map((period) => {
                   const status =
@@ -855,10 +859,11 @@ function SettingsModalDialog({
         {onOpenNotificationModal ||
         onOpenShareModal ||
         onOpenShortcutsModal ||
-        onToggleSingleKeyShortcuts ? (
+        onToggleSingleKeyShortcuts ||
+        onToggleMilestoneNotifications ? (
           <section className="space-y-2 border-t border-subtle pt-5">
             <h3 className="text-xs font-medium text-sub">Tools and reminders</h3>
-            <div className="divide-y divide-[var(--border-subtle)] rounded-[8px] border border-subtle bg-main/60">
+            <div className="divide-y divide-(--border-subtle) rounded-[8px] border border-subtle bg-main/60">
               {onOpenNotificationModal ? (
                 <button
                   type="button"
@@ -891,6 +896,30 @@ function SettingsModalDialog({
                     <div className="text-xs text-sub">Copy text or download a PNG card</div>
                   </div>
                 </button>
+              ) : null}
+
+              {onToggleMilestoneNotifications ? (
+                <div className="flex min-h-[52px] items-center justify-between gap-3 px-3.5 py-2.5">
+                  <div className="min-w-0 flex-1">
+                    <div
+                      id="settings-milestone-notifications-label"
+                      className="text-sm font-medium text-main"
+                    >
+                      Milestone notifications
+                    </div>
+                    <div id="settings-milestone-notifications-desc" className="text-xs text-sub">
+                      {enableMilestoneNotifications
+                        ? "Show quiet notices when you finish today's habits or reach a new level."
+                        : 'Daily completion and level-up notices are turned off.'}
+                    </div>
+                  </div>
+                  <Switch
+                    checked={enableMilestoneNotifications}
+                    onCheckedChange={onToggleMilestoneNotifications}
+                    aria-labelledby="settings-milestone-notifications-label"
+                    aria-describedby="settings-milestone-notifications-desc"
+                  />
+                </div>
               ) : null}
 
               {onToggleSingleKeyShortcuts ? (
@@ -1008,7 +1037,7 @@ function SettingsModalDialog({
           ) : (
             <div
               role="list"
-              className="divide-y divide-[var(--border-subtle)] rounded-[8px] border border-subtle bg-main/60"
+              className="divide-y divide-(--border-subtle) rounded-[8px] border border-subtle bg-main/60"
             >
               {archivedHabits.map((habit, index) => {
                 const isConfirming = confirmDeleteId === habit.id;

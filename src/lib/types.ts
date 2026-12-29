@@ -85,12 +85,6 @@ export interface HeatmapDay {
   completedHabits: string[];
 }
 
-export interface DayNote {
-  date: string; // YYYY-MM-DD
-  content: string;
-  updated_at: string;
-}
-
 export interface PausePeriod {
   id: string;
   start_date: string; // YYYY-MM-DD (inclusive)

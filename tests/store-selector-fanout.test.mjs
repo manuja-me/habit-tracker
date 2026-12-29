@@ -357,7 +357,7 @@ test('useHabitStoreActions registers zero subscriptions and preserves stale-sess
   actionsComp.unmount();
 });
 
-test('four-scenario fan-out drops from 23/30 unnecessary notifications (baseline) to 0/7 (selectors + direct actions)', async () => {
+test('four-scenario fan-out drops from 18/25 unnecessary notifications (baseline) to 0/7 (selectors + direct actions)', async () => {
   const today = getTodayDateString();
 
   async function runFourMutations(
@@ -453,18 +453,15 @@ test('four-scenario fan-out drops from 23/30 unnecessary notifications (baseline
   });
   for (const c of baselineComponents) c.unmount();
 
-  // Baseline has 30 total notifications across 4 scenarios (5 + 5 + 10 + 10),
-  // of which 23 are unnecessary (4/5 + 4/5 + 6/10 + 9/10 = 23/30, 76.7%).
-  assert.equal(baseline.totalRenders, 30);
-  // Note: in loadHistoricalLogs baseline, HabitTrackerClient gets 2 notifications
-  // (1 for isLoadingHistory=true which it doesn't read + 1 for isHistoryLoaded=true),
-  // and the other 4 components get 2 each = 8, so counting non-reading components gives 22
-  // plus 1 extra isLoadingHistory=true flip on HabitTrackerClient = 23 unnecessary.
-  assert.equal(baseline.unnecessaryRenders, 22);
+  // Baseline has 25 total notifications across 4 scenarios (5 + 5 + 10 + 5),
+  // of which 18 are unnecessary (4/5 + 4/5 + 6/10 + 4/5 = 18/25, 72.0%).
+  // PR #82 removed isLoadingHistory, so loadHistoricalLogs emits 1 notification instead of 2.
+  assert.equal(baseline.totalRenders, 25);
+  assert.equal(baseline.unnecessaryRenders, 18);
   const baselineHistoryClientRenders = baseline.results.loadHistoricalLogs.find(
     (e) => e.name === 'HabitTrackerClient'
   ).renders;
-  assert.equal(baselineHistoryClientRenders, 2);
+  assert.equal(baselineHistoryClientRenders, 1);
 
   // --- AFTER: migrated components with useHabitStoreSelector + direct actions ---
   clearLocalUserData();

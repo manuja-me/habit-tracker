@@ -85,6 +85,8 @@ export interface DbDayNoteRecord {
 
 export const RECENT_LOG_WINDOW_DAYS = 60;
 export const MAX_HISTORY_DAYS = 370;
+export const INITIAL_LOAD_ERROR_MESSAGE =
+  'Unable to load your latest data from the cloud. Retry sync to try again.';
 
 export interface InitialHabitDataResult {
   isConfigured: boolean;
@@ -96,6 +98,7 @@ export interface InitialHabitDataResult {
   lastActiveAt: string | null;
   syncedAt?: string;
   windowStartDate?: string;
+  loadError?: string | null;
   initialDate: string;
 }
 
@@ -351,29 +354,49 @@ export async function loadInitialHabitData(): Promise<InitialHabitDataResult> {
 
   void purgeExpiredDayNotes(supabase, authUser.id, now).catch(() => {});
 
-  const [habitsRes, logsRes, notesRes, profileRes] = await Promise.all([
-    supabase
-      .from('habits')
-      .select('*')
-      .eq('user_id', authUser.id)
-      .order('sort_order', { ascending: true }),
-    fetchActiveHabitLogs({
-      supabase,
-      userId: authUser.id,
-      cutoffDateStr: windowStartDateStr,
-      now,
-    }),
-    supabase
-      .from('day_notes')
-      .select('date, content, created_at, updated_at')
-      .eq('user_id', authUser.id)
-      .gt('date', plannerCutoffDateStr),
-    supabase
-      .from('profiles')
-      .select('display_name, avatar_url, last_seen_at, pause_periods, updated_at')
-      .eq('id', authUser.id)
-      .maybeSingle(),
-  ]);
+  let habitsRes;
+  let logsRes;
+  let notesRes;
+  let profileRes;
+  try {
+    [habitsRes, logsRes, notesRes, profileRes] = await Promise.all([
+      supabase
+        .from('habits')
+        .select('*')
+        .eq('user_id', authUser.id)
+        .order('sort_order', { ascending: true }),
+      fetchActiveHabitLogs({
+        supabase,
+        userId: authUser.id,
+        cutoffDateStr: windowStartDateStr,
+        now,
+      }),
+      supabase
+        .from('day_notes')
+        .select('date, content, created_at, updated_at')
+        .eq('user_id', authUser.id)
+        .gt('date', plannerCutoffDateStr),
+      supabase
+        .from('profiles')
+        .select('display_name, avatar_url, last_seen_at, pause_periods, updated_at')
+        .eq('id', authUser.id)
+        .maybeSingle(),
+    ]);
+  } catch (err) {
+    console.error('loadInitialHabitData unexpected error:', err);
+    const fallbackUser = toActionUserSummary(mapAuthUser(authUser, null));
+    return {
+      isConfigured: true,
+      user: fallbackUser,
+      habits: [],
+      logs: {},
+      dayNotes: {},
+      pausePeriods: [],
+      lastActiveAt: null,
+      loadError: INITIAL_LOAD_ERROR_MESSAGE,
+      initialDate,
+    };
+  }
 
   const profileRow = (!profileRes.error ? (profileRes.data as ProfileRow | null) : null) ?? null;
   const mappedUser = mapAuthUser(authUser, profileRow);
@@ -392,6 +415,7 @@ export async function loadInitialHabitData(): Promise<InitialHabitDataResult> {
       dayNotes: {},
       pausePeriods: [],
       lastActiveAt: null,
+      loadError: INITIAL_LOAD_ERROR_MESSAGE,
       initialDate,
     };
   }

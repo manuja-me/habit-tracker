@@ -67,7 +67,7 @@ export function VacationModeBanner({
           <button
             type="button"
             onClick={onResumeEarly}
-            className="min-h-[40px] px-4 rounded-[8px] bg-[var(--text-main)] text-[var(--bg-main)] text-xs font-medium hover:opacity-90 transition-opacity whitespace-nowrap touch-manipulation"
+            className="min-h-[40px] px-4 rounded-[8px] bg-(--text-main) text-(--bg-main) text-xs font-medium hover:opacity-90 transition-opacity whitespace-nowrap touch-manipulation"
           >
             Resume early
           </button>

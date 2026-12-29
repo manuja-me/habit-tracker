@@ -49,11 +49,11 @@ const HEATMAP_LEVEL_VARS = [
 ] as const;
 
 const HEATMAP_LEVEL_CLASSES = [
-  'bg-[var(--heatmap-0)] border-subtle',
-  'bg-[var(--heatmap-1)] border-transparent',
-  'bg-[var(--heatmap-2)] border-transparent',
-  'bg-[var(--heatmap-3)] border-transparent',
-  'bg-[var(--heatmap-4)] border-transparent',
+  'bg-(--heatmap-0) border-subtle',
+  'bg-(--heatmap-1) border-transparent',
+  'bg-(--heatmap-2) border-transparent',
+  'bg-(--heatmap-3) border-transparent',
+  'bg-(--heatmap-4) border-transparent',
 ] as const;
 
 function getCellLevelClass(level: number): string {
@@ -317,7 +317,7 @@ const HeatmapGrid = React.memo(function HeatmapGrid({
                     tabIndex={index === safeActiveIndex ? 0 : -1}
                     aria-label={ariaText}
                     aria-pressed={isSelected}
-                    className="min-w-6 min-h-6 w-6 h-6 p-0 flex items-center justify-center rounded-[4px] bg-transparent border-0 cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-inset"
+                    className="min-w-6 min-h-6 w-6 h-6 p-0 flex items-center justify-center rounded-[4px] bg-transparent border-0 cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--accent) focus-visible:ring-inset"
                   >
                     <span
                       aria-hidden="true"
@@ -325,7 +325,7 @@ const HeatmapGrid = React.memo(function HeatmapGrid({
                         day.level
                       )}${
                         isSelected
-                          ? ' ring-2 ring-[var(--accent)] ring-offset-1 ring-offset-[var(--bg-card)]'
+                          ? ' ring-2 ring-(--accent) ring-offset-1 ring-offset-(--bg-card)'
                           : ''
                       }`}
                     />
