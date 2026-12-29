@@ -68,6 +68,8 @@ export interface HandleAppShortcutOptions {
   onOpenSettingsModal: () => void;
   onOpenShortcutsModal: () => void;
   setActiveTab: (tab: ActiveTab) => void;
+  isDesktopViewport?: boolean;
+  onFocusPlannerSidebar?: () => void;
   hasAriaModal?: () => boolean;
 }
 
@@ -200,7 +202,12 @@ export function handleAppShortcutKeyDown(
   }
   if (e.key === '3') {
     e.preventDefault();
-    options.setActiveTab('planner');
+    if (options.isDesktopViewport) {
+      options.setActiveTab('today');
+      options.onFocusPlannerSidebar?.();
+    } else {
+      options.setActiveTab('planner');
+    }
     return true;
   }
   if (e.key === '4') {

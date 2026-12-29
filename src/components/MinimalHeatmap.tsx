@@ -362,12 +362,12 @@ export function MinimalHeatmap({ habits, logs, statsMap }: MinimalHeatmapProps) 
       >
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-4 border-b border-subtle">
           <div>
-            <h2
+            <h1
               id="heatmap-heading"
               className="font-serif text-2xl sm:text-[26px] font-medium tracking-[-0.02em] leading-[1.2] text-main"
             >
               Consistency heatmap
-            </h2>
+            </h1>
             <p className="text-xs sm:text-sm text-sub mt-1 font-mono tabular-nums">
               {totalCheckins.toLocaleString()} completions across {activeDays.toLocaleString()}{' '}
               active {activeDays === 1 ? 'day' : 'days'} (past 52 weeks)
@@ -395,7 +395,7 @@ export function MinimalHeatmap({ habits, logs, statsMap }: MinimalHeatmapProps) 
 
         {activeHabits.length === 0 ? (
           <div className="py-12 px-4 text-center max-w-md mx-auto">
-            <h3 className="font-serif text-xl font-medium text-main">No habits to plot yet</h3>
+            <h2 className="font-serif text-xl font-medium text-main">No habits to plot yet</h2>
             <p className="text-sm text-sub mt-2 leading-relaxed">
               Your 52-week consistency grid fills in as you log habits. Add a habit from the Today
               view to begin recording daily history.

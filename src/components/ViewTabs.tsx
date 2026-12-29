@@ -13,8 +13,8 @@ import {
 } from 'lucide-react';
 import { ModalShell } from './ui/ModalShell';
 import {
-  ALL_VIEW_TAB_IDS,
   getNextViewTab,
+  getVisibleViewTabIds,
   getViewTabId,
   getViewTabPanelId,
   type ActiveTab,
@@ -25,6 +25,7 @@ export { getViewTabId, getViewTabPanelId, type ActiveTab };
 interface ViewTabsProps {
   activeTab: ActiveTab;
   onTabChange: (tab: ActiveTab) => void;
+  hidePlannerTab?: boolean;
 }
 
 interface TabDef {
@@ -33,7 +34,7 @@ interface TabDef {
   icon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean }>;
 }
 
-export function ViewTabs({ activeTab, onTabChange }: ViewTabsProps) {
+export function ViewTabs({ activeTab, onTabChange, hidePlannerTab = false }: ViewTabsProps) {
   const [isMoreOpen, setIsMoreOpen] = useState(false);
   const tabRefs = useRef<Partial<Record<ActiveTab, HTMLButtonElement | null>>>({});
 
@@ -50,13 +51,15 @@ export function ViewTabs({ activeTab, onTabChange }: ViewTabsProps) {
   ];
 
   const allTabs = [...primaryTabs, ...secondaryTabs];
+  const desktopTabs = hidePlannerTab ? allTabs.filter((tab) => tab.id !== 'planner') : allTabs;
+  const visibleDesktopTabIds = getVisibleViewTabIds(hidePlannerTab);
   const isSecondaryActive = secondaryTabs.some((t) => t.id === activeTab);
 
   const handleDesktopTabKeyDown = (
     event: React.KeyboardEvent<HTMLButtonElement>,
     currentTab: ActiveTab
   ) => {
-    const nextTab = getNextViewTab(ALL_VIEW_TAB_IDS, currentTab, event.key);
+    const nextTab = getNextViewTab(visibleDesktopTabIds, currentTab, event.key);
     if (!nextTab) return;
     event.preventDefault();
     tabRefs.current[nextTab]?.focus();
@@ -70,14 +73,14 @@ export function ViewTabs({ activeTab, onTabChange }: ViewTabsProps) {
       {/* Desktop hairline tab bar */}
       <nav
         aria-label="Primary views"
-        className="hidden md:block w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6 mb-6"
+        className="hidden md:block w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6 pt-1 mb-6"
       >
         <div
           role="tablist"
           aria-label="App views"
           className="flex items-center gap-1 border-b border-main"
         >
-          {allTabs.map((tab) => {
+          {desktopTabs.map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
             return (

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo, useEffect, useCallback, useSyncExternalStore } from 'react';
+import { useState, useMemo, useEffect, useCallback, useRef, useSyncExternalStore } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { Award, X } from 'lucide-react';
@@ -32,7 +32,9 @@ import {
 import { useGamificationFeedback } from '../lib/hooks/useGamificationFeedback';
 
 import { Header } from './Header';
+import { TodayHeader } from './TodayHeader';
 import { ViewTabs, ActiveTab, getViewTabId, getViewTabPanelId } from './ViewTabs';
+import { resolveActiveTabForViewport } from '../lib/utils/viewTabs';
 import { DailyHabitsList } from './DailyHabitsList';
 import type { HabitFormData } from './HabitModal';
 import { LoadingScreen } from './LoadingScreen';
@@ -183,7 +185,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
   } = useHabitStore(initialSnapshot);
 
   const [selectedDate, setSelectedDate] = useState<string>(initialData.initialDate);
-  const [activeTab, setActiveTab] = useState<ActiveTab>(initialData.initialTab);
+  const [rawActiveTab, setActiveTab] = useState<ActiveTab>(initialData.initialTab);
   const [filterCategory, setFilterCategory] = useState<string>('all');
   const [isHabitModalOpen, setIsHabitModalOpen] = useState(false);
   const [editingHabit, setEditingHabit] = useState<Habit | null>(null);
@@ -198,6 +200,8 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
 
   const [focusedIndex, setFocusedIndex] = useState<number>(0);
   const [focusRequestId, setFocusRequestId] = useState<number>(0);
+  const [plannerFocusRequestId, setPlannerFocusRequestId] = useState<number>(0);
+  const plannerSidebarRef = useRef<HTMLElement>(null);
   const [enableSingleKeyShortcuts, setEnableSingleKeyShortcuts] = useState<boolean>(() =>
     readSingleKeyShortcutsEnabled()
   );
@@ -207,6 +211,23 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     getDesktopSidebarSnapshot,
     getDesktopSidebarServerSnapshot
   );
+  const activeTab = resolveActiveTabForViewport(rawActiveTab, isDesktopViewport);
+
+  // On wide desktop, redirect ?tab=planner into Today and focus the visible DailyPlanner sidebar
+  useEffect(() => {
+    if (!isDesktopViewport || rawActiveTab !== 'planner') return;
+    plannerSidebarRef.current?.focus();
+    const timer = window.setTimeout(() => {
+      setActiveTab((prev) => (prev === 'planner' ? 'today' : prev));
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [isDesktopViewport, rawActiveTab]);
+
+  // Focus the desktop DailyPlanner sidebar when requested (e.g. shortcut `3` on wide screens)
+  useEffect(() => {
+    if (plannerFocusRequestId === 0 || !isDesktopViewport || activeTab !== 'today') return;
+    plannerSidebarRef.current?.focus();
+  }, [plannerFocusRequestId, isDesktopViewport, activeTab]);
 
   // Reconcile offline localStorage edits and client-local date after mount
   useEffect(() => {
@@ -525,6 +546,10 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     isNotificationModalOpen ||
     isAbsenceModalOpen;
 
+  const handleFocusPlannerSidebar = useCallback(() => {
+    setPlannerFocusRequestId((prev) => prev + 1);
+  }, []);
+
   // Global Keyboard Shortcuts
   useAppShortcuts({
     activeTab,
@@ -542,6 +567,8 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     onOpenSettingsModal: () => setIsSettingsModalOpen(true),
     onOpenShortcutsModal: () => setIsShortcutsModalOpen(true),
     setActiveTab,
+    isDesktopViewport,
+    onFocusPlannerSidebar: handleFocusPlannerSidebar,
   });
 
   if (!isUnlocked || !isVaultReady) {
@@ -554,12 +581,8 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     <div className="min-h-[100dvh] flex flex-col bg-main text-main font-sans">
       {/* Top Header */}
       <Header
-        selectedDate={selectedDate}
-        onSelectDate={setSelectedDate}
         onOpenAddModal={() => handleOpenAddModal('do')}
         onOpenSettingsModal={() => setIsSettingsModalOpen(true)}
-        completedCount={completedCount}
-        totalCount={totalCount}
         playerLevel={gamificationProfile.level}
         prestigeTier={gamificationProfile.tier}
         totalXp={gamificationProfile.totalXp}
@@ -576,7 +599,11 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
       />
 
       {/* Navigation Tabs */}
-      <ViewTabs activeTab={activeTab} onTabChange={setActiveTab} />
+      <ViewTabs
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
+        hidePlannerTab={isDesktopViewport}
+      />
 
       {/* Main View Content */}
       <main id="main-content" tabIndex={-1} className="w-full flex-1 pb-24 md:pb-10">
@@ -588,6 +615,13 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
         >
           {activeTab === 'today' && (
             <div className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6">
+              <TodayHeader
+                selectedDate={selectedDate}
+                onSelectDate={setSelectedDate}
+                completedCount={completedCount}
+                totalCount={totalCount}
+              />
+
               <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 xl:gap-8 items-start">
                 {/* Left Column: Habits Section with Drag & Drop */}
                 <DailyHabitsList
@@ -613,14 +647,17 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
 
                 {/* Right Column: Desktop Daily Planner Sidebar separated by hairline */}
                 <aside
+                  ref={plannerSidebarRef}
+                  tabIndex={-1}
                   aria-label="Daily planner"
-                  className="hidden xl:block xl:col-span-5 sticky top-4 max-h-[calc(100dvh-2rem)] overflow-y-auto border-l border-subtle pl-6 pr-1"
+                  className="hidden xl:block xl:col-span-5 sticky top-4 max-h-[calc(100dvh-2rem)] overflow-y-auto border-l border-subtle pl-6 pr-1 focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
                 >
                   {isDesktopViewport && (
                     <DailyPlanner
                       selectedDate={selectedDate}
                       onSelectDate={setSelectedDate}
                       initialSnapshot={initialSnapshot}
+                      headingLevel="h2"
                     />
                   )}
                 </aside>
@@ -630,13 +667,12 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
 
           {activeTab === 'planner' && (
             <div className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6">
-              <div className="pt-2 border-t border-subtle md:border-t-0 md:pt-0">
-                <DailyPlanner
-                  selectedDate={selectedDate}
-                  onSelectDate={setSelectedDate}
-                  initialSnapshot={initialSnapshot}
-                />
-              </div>
+              <DailyPlanner
+                selectedDate={selectedDate}
+                onSelectDate={setSelectedDate}
+                initialSnapshot={initialSnapshot}
+                headingLevel="h1"
+              />
             </div>
           )}
 

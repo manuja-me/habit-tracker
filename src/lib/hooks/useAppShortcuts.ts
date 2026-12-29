@@ -21,6 +21,8 @@ interface UseAppShortcutsOptions {
   onOpenSettingsModal: () => void;
   onOpenShortcutsModal: () => void;
   setActiveTab: (tab: ActiveTab) => void;
+  isDesktopViewport?: boolean;
+  onFocusPlannerSidebar?: () => void;
 }
 
 export function useAppShortcuts({
@@ -39,6 +41,8 @@ export function useAppShortcuts({
   onOpenSettingsModal,
   onOpenShortcutsModal,
   setActiveTab,
+  isDesktopViewport = false,
+  onFocusPlannerSidebar,
 }: UseAppShortcutsOptions) {
   useEffect(() => {
     if (!isUnlocked) return;
@@ -59,6 +63,8 @@ export function useAppShortcuts({
         onOpenSettingsModal,
         onOpenShortcutsModal,
         setActiveTab,
+        isDesktopViewport,
+        onFocusPlannerSidebar,
         hasAriaModal: () => Boolean(document.querySelector('[aria-modal="true"]')),
       });
     };
@@ -81,5 +87,7 @@ export function useAppShortcuts({
     onOpenSettingsModal,
     onOpenShortcutsModal,
     setActiveTab,
+    isDesktopViewport,
+    onFocusPlannerSidebar,
   ]);
 }

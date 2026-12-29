@@ -169,9 +169,9 @@ export function AnalyticsView({
     return (
       <section className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6">
         <div className="bg-card border border-main rounded-[12px] py-14 px-6 text-center">
-          <h2 className="font-serif text-2xl font-medium tracking-[-0.02em] text-main">
+          <h1 className="font-serif text-2xl font-medium tracking-[-0.02em] text-main">
             No habit data yet
-          </h2>
+          </h1>
           <p className="text-sm text-sub mt-2 max-w-md mx-auto leading-relaxed">
             Add at least one habit from the Today view and check it off. Consistency, streaks, and
             milestones are calculated strictly from your recorded logs.
@@ -189,12 +189,12 @@ export function AnalyticsView({
       >
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 pb-4 border-b border-subtle">
           <div>
-            <h2
+            <h1
               id="consistency-heading"
               className="font-serif text-2xl sm:text-[26px] font-medium tracking-[-0.02em] leading-[1.2] text-main"
             >
               30-day consistency
-            </h2>
+            </h1>
             <p className="text-sm text-sub mt-1">
               {totalCheckIns === 0
                 ? 'No completions logged yet. Figures update as soon as you check off a habit.'
