@@ -11,6 +11,7 @@ import {
 import { formatShortDate, getHabitCreatedDateString, getTodayDateString } from '../lib/utils/date';
 import { getHabitIcon } from '../lib/utils/icons';
 import { ModalShell } from './ui/ModalShell';
+import { CycleStateButton } from './ui/CycleStateButton';
 
 interface AbsenceCatchUpModalProps {
   isOpen: boolean;
@@ -61,6 +62,7 @@ function AbsenceCatchUpModalDialog({
 }: AbsenceCatchUpModalProps) {
   // Store pending status changes keyed by `${habitId}_${dateStr}` matching the log map.
   const [pendingStatuses, setPendingStatuses] = useState<Record<string, HabitLogStatus>>({});
+  const [liveAnnouncement, setLiveAnnouncement] = useState('');
 
   const todayStr = getTodayDateString();
   const dontHabits = habits.filter((h) => h.nature === 'dont' && !h.archived);
@@ -109,6 +111,7 @@ function AbsenceCatchUpModalDialog({
 
   const handleSkipAllUnloggedBuild = () => {
     if (unloggedDoPairs.length === 0) return;
+    const count = unloggedDoPairs.length;
     setPendingStatuses((prev) => {
       const next = { ...prev };
       for (const key of unloggedDoPairs) {
@@ -116,6 +119,7 @@ function AbsenceCatchUpModalDialog({
       }
       return next;
     });
+    setLiveAnnouncement(`Skipped ${count} unlogged build habit ${count === 1 ? 'date' : 'dates'}.`);
   };
 
   const handleConfirm = () => {
@@ -182,6 +186,9 @@ function AbsenceCatchUpModalDialog({
       }
     >
       <div className="space-y-5">
+        <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+          {liveAnnouncement}
+        </div>
         {!hasContent ? (
           <p className="text-sm text-sub">
             No missed days need review. Continue whenever you are ready.
@@ -224,25 +231,37 @@ function AbsenceCatchUpModalDialog({
                         const shortLabel = formatShortDate(dStr);
                         const dayNumber = shortLabel.split(' ')[1] || shortLabel;
 
+                        const currentStateLabel = isSkipped
+                          ? 'skipped'
+                          : isSlipped
+                            ? 'slip logged'
+                            : 'clean';
+                        const nextActionLabel = isSkipped
+                          ? 'Mark clean'
+                          : isSlipped
+                            ? 'Mark skipped'
+                            : 'Mark slipped';
+                        const nextStateLabel = isSkipped
+                          ? 'clean'
+                          : isSlipped
+                            ? 'skipped'
+                            : 'slipped';
+
                         return (
-                          <button
+                          <CycleStateButton
                             key={dStr}
-                            type="button"
-                            aria-pressed={isSlipped || isSkipped}
-                            aria-label={`${habit.title}, ${shortLabel}: ${
-                              isSkipped
-                                ? 'skipped. Mark clean'
-                                : isSlipped
-                                  ? 'slip logged. Mark skipped'
-                                  : 'clean. Mark slipped'
-                            }.`}
-                            onClick={() => handleCycleDont(habit, dStr)}
-                            className={`flex h-11 min-w-[44px] items-center justify-center gap-1 rounded-[8px] border px-2 font-mono text-xs font-medium transition-colors tabular-nums ${
+                            subjectLabel={`${habit.title}, ${shortLabel}`}
+                            currentStateLabel={currentStateLabel}
+                            nextActionLabel={nextActionLabel}
+                            nextStateLabel={nextStateLabel}
+                            onCycle={() => handleCycleDont(habit, dStr)}
+                            onAnnounce={setLiveAnnouncement}
+                            className={`flex h-11 items-center justify-center gap-1 rounded-[8px] border px-2 font-mono text-xs font-medium transition-colors tabular-nums ${
                               isSkipped
                                 ? 'border-dashed border-strong bg-subtle text-sub'
                                 : isSlipped
                                   ? 'border-destructive bg-destructive text-[var(--destructive-fg)]'
-                                  : 'border-main bg-card text-sub hover:border-strong hover:text-main'
+                                  : 'border-control bg-card text-sub hover:border-strong hover:text-main'
                             }`}
                           >
                             {isSkipped ? (
@@ -256,7 +275,7 @@ function AbsenceCatchUpModalDialog({
                               />
                             )}
                             <span>{dayNumber}</span>
-                          </button>
+                          </CycleStateButton>
                         );
                       })}
                     </div>
@@ -276,10 +295,10 @@ function AbsenceCatchUpModalDialog({
               </div>
               <button
                 type="button"
-                disabled={unloggedDoPairs.length === 0}
+                aria-disabled={unloggedDoPairs.length === 0}
                 onClick={handleSkipAllUnloggedBuild}
                 aria-label={`Skip all ${unloggedDoPairs.length} unlogged build habit dates`}
-                className="btn-secondary min-h-[36px] px-2.5 py-1 text-xs"
+                className="btn-secondary min-h-[36px] px-2.5 py-1 text-xs aria-disabled:opacity-50"
               >
                 <SkipForward className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Skip all unlogged</span>
@@ -315,25 +334,37 @@ function AbsenceCatchUpModalDialog({
                         const shortLabel = formatShortDate(dStr);
                         const dayNumber = shortLabel.split(' ')[1] || shortLabel;
 
+                        const currentStateLabel = isSkipped
+                          ? 'skipped'
+                          : isDone
+                            ? 'completed'
+                            : 'not logged';
+                        const nextActionLabel = isSkipped
+                          ? 'Mark not logged'
+                          : isDone
+                            ? 'Mark skipped'
+                            : 'Mark completed';
+                        const nextStateLabel = isSkipped
+                          ? 'not logged'
+                          : isDone
+                            ? 'skipped'
+                            : 'completed';
+
                         return (
-                          <button
+                          <CycleStateButton
                             key={dStr}
-                            type="button"
-                            aria-pressed={isDone || isSkipped}
-                            aria-label={`${habit.title}, ${shortLabel}: ${
-                              isSkipped
-                                ? 'skipped. Mark not logged'
-                                : isDone
-                                  ? 'completed. Mark skipped'
-                                  : 'not logged. Mark completed'
-                            }.`}
-                            onClick={() => handleCycleDo(habit, dStr)}
-                            className={`flex h-11 min-w-[44px] items-center justify-center gap-1 rounded-[8px] border px-2 font-mono text-xs font-medium transition-colors tabular-nums ${
+                            subjectLabel={`${habit.title}, ${shortLabel}`}
+                            currentStateLabel={currentStateLabel}
+                            nextActionLabel={nextActionLabel}
+                            nextStateLabel={nextStateLabel}
+                            onCycle={() => handleCycleDo(habit, dStr)}
+                            onAnnounce={setLiveAnnouncement}
+                            className={`flex h-11 items-center justify-center gap-1 rounded-[8px] border px-2 font-mono text-xs font-medium transition-colors tabular-nums ${
                               isSkipped
                                 ? 'border-dashed border-strong bg-subtle text-sub'
                                 : isDone
                                   ? 'border-positive bg-positive text-[var(--positive-fg)]'
-                                  : 'border-main bg-card text-sub hover:border-strong hover:text-main'
+                                  : 'border-control bg-card text-sub hover:border-strong hover:text-main'
                             }`}
                           >
                             {isSkipped ? (
@@ -342,7 +373,7 @@ function AbsenceCatchUpModalDialog({
                               <Check className="h-3.5 w-3.5 stroke-[2.5]" aria-hidden="true" />
                             ) : null}
                             <span>{dayNumber}</span>
-                          </button>
+                          </CycleStateButton>
                         );
                       })}
                     </div>
