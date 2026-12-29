@@ -53,6 +53,8 @@ export interface MinimalHabitItemProps {
   log?: HabitLog;
   stats: HabitStats;
   weaningStatus?: WeaningStatus;
+  weeklyQuotaCompleted?: number;
+  weeklyQuotaTarget?: number;
   replacementHabit?: Habit | null;
   isReplacementCompleted?: boolean;
   allLogs?: Record<string, HabitLog>;
@@ -83,6 +85,8 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
   log,
   stats,
   weaningStatus: weaningStatusProp,
+  weeklyQuotaCompleted,
+  weeklyQuotaTarget,
   replacementHabit: replacementHabitProp,
   isReplacementCompleted: isReplacementCompletedProp,
   allLogs = EMPTY_LOGS,
@@ -118,7 +122,15 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
 
   const isDont = habit.nature === 'dont';
   const isWeekly = isWeeklyQuotaHabit(habit);
-  const weeklyProgress = isWeekly ? getWeeklyQuotaProgress(habit, allLogs, dateStr) : null;
+  const weeklyProgress = isWeekly
+    ? weeklyQuotaCompleted !== undefined && weeklyQuotaTarget !== undefined
+      ? {
+          completed: weeklyQuotaCompleted,
+          target: weeklyQuotaTarget,
+          isMet: weeklyQuotaCompleted >= weeklyQuotaTarget,
+        }
+      : getWeeklyQuotaProgress(habit, allLogs, dateStr)
+    : null;
   const todayStr = getTodayDateString();
   const createdDateStr = getHabitCreatedDateString(habit, todayStr);
   const canSkipDate = dateStr >= createdDateStr && dateStr <= todayStr;
