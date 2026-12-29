@@ -16,7 +16,7 @@ import {
   SkipForward,
   Wind,
 } from 'lucide-react';
-import { Habit, HabitLog, HabitLogStatus, HabitStats } from '../lib/types';
+import { Habit, HabitLog, HabitLogStatus, HabitStats, PausePeriod } from '../lib/types';
 import {
   getHabitCreatedDateString,
   getTodayDateString,
@@ -58,6 +58,8 @@ export interface MinimalHabitItemProps {
   allLogs?: Record<string, HabitLog>;
   allHabits?: Habit[];
   dateStr: string;
+  isPaused?: boolean;
+  pausePeriods?: PausePeriod[];
   isFocused?: boolean;
   isDraggable?: boolean;
   onRegisterToggleButton?: (habitId: string, el: HTMLButtonElement | null) => void;
@@ -88,6 +90,8 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
   allLogs = EMPTY_LOGS,
   allHabits = EMPTY_HABITS,
   dateStr,
+  isPaused = false,
+  pausePeriods,
   isFocused,
   isDraggable = true,
   onRegisterToggleButton,
@@ -118,13 +122,16 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
 
   const isDont = habit.nature === 'dont';
   const isWeekly = isWeeklyQuotaHabit(habit);
-  const weeklyProgress = isWeekly ? getWeeklyQuotaProgress(habit, allLogs, dateStr) : null;
+  const weeklyProgress = isWeekly
+    ? getWeeklyQuotaProgress(habit, allLogs, dateStr, undefined, undefined, pausePeriods)
+    : null;
   const todayStr = getTodayDateString();
   const createdDateStr = getHabitCreatedDateString(habit, todayStr);
   const canSkipDate = dateStr >= createdDateStr && dateStr <= todayStr;
   const isSkipped = isHabitSkipped(log);
   const isCompleted = isHabitChecked(habit, log);
   const isSlippedUp = isHabitSlipped(habit, log);
+  const isPausedRow = Boolean(isPaused && !isSkipped && (isDont || !isCompleted));
 
   const replacementHabit =
     replacementHabitProp !== undefined
@@ -230,11 +237,13 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
       className={`group relative px-2.5 sm:px-3.5 py-2.5 sm:py-3 transition-colors ${
         isFocused
           ? 'bg-subtle/55 shadow-[inset_3px_0_0_var(--accent)]'
-          : isSkipped
-            ? 'bg-subtle/35 hover:bg-subtle/50'
-            : isSlippedUp
-              ? 'bg-destructive-soft/55 hover:bg-destructive-soft/75'
-              : 'hover:bg-subtle/35'
+          : isPausedRow
+            ? 'opacity-75 bg-subtle/20 hover:bg-subtle/40'
+            : isSkipped
+              ? 'bg-subtle/35 hover:bg-subtle/50'
+              : isSlippedUp
+                ? 'bg-destructive-soft/55 hover:bg-destructive-soft/75'
+                : 'hover:bg-subtle/35'
       }`}
     >
       {/* Main Ledger Row */}
@@ -255,37 +264,51 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
           <button
             ref={setToggleButtonRef}
             type="button"
+            disabled={isPausedRow && isDont}
             onClick={handleToggleClick}
-            aria-pressed={isCompleted}
+            aria-pressed={isPausedRow ? false : isCompleted}
             aria-label={
-              isSkipped
+              isPausedRow
                 ? isDont
-                  ? `${habit.title}: skipped. Mark as clean`
-                  : `${habit.title}: skipped. Mark complete`
-                : isDont
-                  ? isSlippedUp
-                    ? `${habit.title}: slipped today. Mark as clean`
-                    : `${habit.title}: clean today. Mark as slipped`
-                  : isCompleted
-                    ? `Mark ${habit.title} incomplete`
-                    : `Mark ${habit.title} complete`
+                  ? `${habit.title}: paused for vacation`
+                  : `${habit.title}: paused for vacation. Mark complete voluntarily`
+                : isSkipped
+                  ? isDont
+                    ? `${habit.title}: skipped. Mark as clean`
+                    : `${habit.title}: skipped. Mark complete`
+                  : isDont
+                    ? isSlippedUp
+                      ? `${habit.title}: slipped today. Mark as clean`
+                      : `${habit.title}: clean today. Mark as slipped`
+                    : isCompleted
+                      ? `Mark ${habit.title} incomplete`
+                      : `Mark ${habit.title} complete`
             }
-            className="shrink-0 w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-[8px] hover:bg-subtle/60 transition-colors touch-manipulation"
+            title={
+              isPausedRow
+                ? isDont
+                  ? 'Paused for vacation — resume early to log'
+                  : 'Paused for vacation — click to log voluntarily'
+                : undefined
+            }
+            className="shrink-0 w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-[8px] hover:bg-subtle/60 transition-colors touch-manipulation disabled:cursor-default disabled:hover:bg-transparent"
           >
             <span
               className={`w-6 h-6 rounded-[6px] flex items-center justify-center border transition-colors ${
-                isSkipped
-                  ? 'bg-subtle border-dashed border-strong text-sub'
-                  : isDont
-                    ? isSlippedUp
-                      ? 'bg-destructive border-[var(--destructive)] text-[var(--destructive-fg)]'
-                      : 'bg-positive border-[var(--positive)] text-[var(--positive-fg)]'
-                    : isCompleted
-                      ? 'bg-positive border-[var(--positive)] text-[var(--positive-fg)]'
-                      : 'bg-input border-strong hover:border-accent'
+                isPausedRow
+                  ? 'bg-input border-dashed border-strong text-muted'
+                  : isSkipped
+                    ? 'bg-subtle border-dashed border-strong text-sub'
+                    : isDont
+                      ? isSlippedUp
+                        ? 'bg-destructive border-[var(--destructive)] text-[var(--destructive-fg)]'
+                        : 'bg-positive border-[var(--positive)] text-[var(--positive-fg)]'
+                      : isCompleted
+                        ? 'bg-positive border-[var(--positive)] text-[var(--positive-fg)]'
+                        : 'bg-input border-strong hover:border-accent'
               }`}
             >
-              {isSkipped ? (
+              {isPausedRow ? null : isSkipped ? (
                 <SkipForward className="w-3.5 h-3.5" aria-hidden="true" />
               ) : isDont ? (
                 isSlippedUp ? (
@@ -312,21 +335,30 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
             <div className="flex items-center gap-x-2 gap-y-1 flex-wrap">
               <button
                 type="button"
+                disabled={isPausedRow && isDont}
                 onClick={handleToggleClick}
-                className={`text-left text-[15px] font-sans font-medium leading-snug wrap-break-word transition-colors ${
-                  isSkipped
+                className={`text-left text-[15px] font-sans font-medium leading-snug wrap-break-word transition-colors disabled:cursor-default ${
+                  isPausedRow
                     ? 'text-sub'
-                    : isDont
-                      ? isSlippedUp
-                        ? 'text-destructive line-through decoration-[var(--destructive)]/60'
-                        : 'text-main'
-                      : isCompleted
-                        ? 'text-sub line-through decoration-[var(--border-strong)]'
-                        : 'text-main'
+                    : isSkipped
+                      ? 'text-sub'
+                      : isDont
+                        ? isSlippedUp
+                          ? 'text-destructive line-through decoration-[var(--destructive)]/60'
+                          : 'text-main'
+                        : isCompleted
+                          ? 'text-sub line-through decoration-[var(--border-strong)]'
+                          : 'text-main'
                 }`}
               >
                 {habit.title}
               </button>
+
+              {isPausedRow && (
+                <span className="inline-flex items-center rounded-[4px] border border-dashed border-strong bg-subtle px-1.5 py-0.5 text-xs font-medium text-sub">
+                  Paused
+                </span>
+              )}
 
               {isSkipped && (
                 <span className="inline-flex items-center gap-1 rounded-[4px] border border-dashed border-strong bg-subtle px-1.5 py-0.5 text-xs font-medium text-sub">
@@ -335,7 +367,7 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
                 </span>
               )}
 
-              {isDont && !isSkipped && (
+              {isDont && !isSkipped && !isPausedRow && (
                 <span
                   className={`inline-flex items-center rounded-[4px] px-1.5 py-0.5 text-xs font-medium ${
                     isSlippedUp

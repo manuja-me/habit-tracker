@@ -21,6 +21,12 @@ import {
   isWeeklyHabitSatisfiedForWeek,
 } from '../lib/utils/streaks';
 import { getTodayDateString, isHabitDueOnDate } from '../lib/utils/date';
+import {
+  getActivePausePeriod,
+  getPauseDurationDays,
+  getPauseResumeDateLabel,
+  isDateInPausePeriod,
+} from '../lib/utils/pause-periods';
 import { calculateGamificationProfile } from '../lib/utils/gamification';
 import { signOutAction, type AppUser } from '../lib/server/auth';
 import { createBrowserSupabaseClient } from '../lib/supabase/client';
@@ -168,6 +174,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
   const {
     habits,
     logs,
+    pausePeriods,
     currentUser,
     lastAccountActiveAt,
     isInitialSyncDone,
@@ -179,6 +186,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     archiveHabit,
     deleteHabit,
     reorderHabits,
+    resumeEarly,
     loadHistoricalLogs,
   } = useHabitStore(initialSnapshot);
 
@@ -188,6 +196,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
   const [isHabitModalOpen, setIsHabitModalOpen] = useState(false);
   const [editingHabit, setEditingHabit] = useState<Habit | null>(null);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
+  const [settingsInitialSection, setSettingsInitialSection] = useState<'vacation' | null>(null);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [isShortcutsModalOpen, setIsShortcutsModalOpen] = useState(false);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
@@ -254,7 +263,8 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
         const result = checkInactivity(
           24,
           simulatedHours ? null : lastAccountActiveAt,
-          currentUser?.id
+          currentUser?.id,
+          pausePeriods
         );
         if (result.wasAway && (result.missedDates.length > 0 || result.hoursAway >= 24)) {
           setAbsenceInfo(result);
@@ -265,10 +275,10 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
       }, 0);
       return () => clearTimeout(timer);
     }
-  }, [isUnlocked, isInitialSyncDone, lastAccountActiveAt, currentUser?.id]);
+  }, [isUnlocked, isInitialSyncDone, lastAccountActiveAt, currentUser?.id, pausePeriods]);
 
   const handleTriggerAudit = () => {
-    let result = checkInactivity(24, lastAccountActiveAt, currentUser?.id);
+    let result = checkInactivity(24, lastAccountActiveAt, currentUser?.id, pausePeriods);
     if (!result.wasAway || result.missedDates.length === 0) {
       const yesterday = new Date(Date.now() - 26 * 3600 * 1000);
       result = {
@@ -391,6 +401,22 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     });
   }, []);
 
+  const activePausePeriod = useMemo(
+    () => getActivePausePeriod(selectedDate, pausePeriods),
+    [selectedDate, pausePeriods]
+  );
+
+  const handleEditPauseDates = useCallback(() => {
+    setSettingsInitialSection('vacation');
+    setIsSettingsModalOpen(true);
+  }, []);
+
+  const handleResumeEarly = useCallback(() => {
+    const todayStr = getTodayDateString();
+    const targetDate = isDateInPausePeriod(todayStr, pausePeriods) ? todayStr : selectedDate;
+    void resumeEarly(targetDate);
+  }, [pausePeriods, resumeEarly, selectedDate]);
+
   const dueHabits = useMemo(() => {
     return habits.filter((h) => isHabitDueOnDate(h, selectedDate));
   }, [habits, selectedDate]);
@@ -398,24 +424,31 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
   const statsMap = useMemo(() => {
     const map: Record<string, ReturnType<typeof calculateHabitStats>> = {};
     habits.forEach((h) => {
-      map[h.id] = calculateHabitStats(h, logs);
+      map[h.id] = calculateHabitStats(h, logs, undefined, pausePeriods);
     });
     return map;
-  }, [habits, logs]);
+  }, [habits, logs, pausePeriods]);
 
   const { completedCount, totalCount } = useMemo(() => {
     const activeDue = dueHabits.filter(
       (h) =>
-        !isDaySkipped(h, selectedDate, logs) &&
-        (!isWeeklyHabitSatisfiedForWeek(h, selectedDate, logs) ||
-          isDaySuccessful(h, selectedDate, logs))
+        !isDaySkipped(h, selectedDate, logs, undefined, undefined, pausePeriods) &&
+        (!isWeeklyHabitSatisfiedForWeek(
+          h,
+          selectedDate,
+          logs,
+          undefined,
+          undefined,
+          pausePeriods
+        ) ||
+          isDaySuccessful(h, selectedDate, logs, undefined, undefined, pausePeriods))
     );
     const total = activeDue.length;
     const completed = activeDue.filter((h) => {
-      return isDaySuccessful(h, selectedDate, logs);
+      return isDaySuccessful(h, selectedDate, logs, undefined, undefined, pausePeriods);
     }).length;
     return { completedCount: completed, totalCount: total };
-  }, [dueHabits, logs, selectedDate]);
+  }, [dueHabits, logs, selectedDate, pausePeriods]);
 
   const gamificationProfile = useMemo(() => {
     return calculateGamificationProfile(habits, logs, getTodayDateString(), statsMap);
@@ -430,6 +463,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
         if (localStorage.getItem('zenith_reminder_enabled') !== 'true') return;
         const reminderTime = localStorage.getItem('zenith_reminder_time') || '20:30';
         const todayStr = getTodayDateString();
+        if (isDateInPausePeriod(todayStr, pausePeriods)) return;
         if (localStorage.getItem('zenith_reminder_last_date') === todayStr) return;
         const now = new Date();
         const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
@@ -437,9 +471,9 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
         const pendingToday = habits.filter(
           (h) =>
             isHabitDueOnDate(h, todayStr) &&
-            !isDaySkipped(h, todayStr, logs, todayStr) &&
-            !isDaySuccessful(h, todayStr, logs, todayStr) &&
-            !isWeeklyHabitSatisfiedForWeek(h, todayStr, logs, todayStr)
+            !isDaySkipped(h, todayStr, logs, todayStr, undefined, pausePeriods) &&
+            !isDaySuccessful(h, todayStr, logs, todayStr, undefined, pausePeriods) &&
+            !isWeeklyHabitSatisfiedForWeek(h, todayStr, logs, todayStr, undefined, pausePeriods)
         );
         if (pendingToday.length > 0) {
           localStorage.setItem('zenith_reminder_last_date', todayStr);
@@ -453,7 +487,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     checkReminder();
     const id = setInterval(checkReminder, 60000);
     return () => clearInterval(id);
-  }, [isUnlocked, habits, logs]);
+  }, [isUnlocked, habits, logs, pausePeriods]);
 
   // Handle level-up toast, confetti, and unlock chimes
   const { levelUpToast } = useGamificationFeedback({
@@ -467,15 +501,18 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     const filtered = dueHabits.filter((h) => {
       if (filterCategory === 'all') return true;
       if (filterCategory === 'completed') {
-        return isDaySuccessful(h, selectedDate, logs);
+        return isDaySuccessful(h, selectedDate, logs, undefined, undefined, pausePeriods);
       }
       if (filterCategory === 'pending') {
-        return !isDaySuccessful(h, selectedDate, logs) && !isDaySkipped(h, selectedDate, logs);
+        return (
+          !isDaySuccessful(h, selectedDate, logs, undefined, undefined, pausePeriods) &&
+          !isDaySkipped(h, selectedDate, logs, undefined, undefined, pausePeriods)
+        );
       }
       return h.category === filterCategory;
     });
     return filtered.sort((a, b) => Number(a.nature === 'dont') - Number(b.nature === 'dont'));
-  }, [dueHabits, filterCategory, logs, selectedDate]);
+  }, [dueHabits, filterCategory, logs, selectedDate, pausePeriods]);
 
   const doHabits = useMemo(() => {
     return displayedDailyHabits.filter((h) => h.nature !== 'dont');
@@ -557,9 +594,13 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
         selectedDate={selectedDate}
         onSelectDate={setSelectedDate}
         onOpenAddModal={() => handleOpenAddModal('do')}
-        onOpenSettingsModal={() => setIsSettingsModalOpen(true)}
+        onOpenSettingsModal={() => {
+          setSettingsInitialSection(null);
+          setIsSettingsModalOpen(true);
+        }}
         completedCount={completedCount}
         totalCount={totalCount}
+        isPaused={Boolean(activePausePeriod)}
         playerLevel={gamificationProfile.level}
         prestigeTier={gamificationProfile.tier}
         totalXp={gamificationProfile.totalXp}
@@ -609,12 +650,16 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
                   onDeleteHabit={deleteHabit}
                   onReorderHabits={reorderHabits}
                   onOpenAddModal={handleOpenAddModal}
+                  activePausePeriod={activePausePeriod}
+                  pausePeriods={pausePeriods}
+                  onEditPauseDates={handleEditPauseDates}
+                  onResumeEarly={handleResumeEarly}
                 />
 
                 {/* Right Column: Desktop Daily Planner Sidebar separated by hairline */}
                 <aside
                   aria-label="Daily planner"
-                  className="hidden xl:block xl:col-span-5 sticky top-4 max-h-[calc(100dvh-2rem)] overflow-y-auto border-l border-subtle pl-6 pr-1"
+                  className="hidden xl:block xl:col-span-5 sticky top-4 max-h-[calc(100dvh-2rem)] overflow-y-auto border-l border-subtle pl-6 pr-1 space-y-5"
                 >
                   {isDesktopViewport && (
                     <DailyPlanner
@@ -622,6 +667,31 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
                       onSelectDate={setSelectedDate}
                       initialSnapshot={initialSnapshot}
                     />
+                  )}
+                  {isDesktopViewport && activePausePeriod && (
+                    <div className="rounded-[10px] border border-subtle bg-subtle/40 px-4 py-3.5 space-y-1">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="text-xs font-medium text-main">Vacation return</span>
+                        <span className="font-mono text-xs tabular-nums text-muted">
+                          {getPauseDurationDays(
+                            activePausePeriod.start_date,
+                            activePausePeriod.end_date
+                          )}{' '}
+                          {getPauseDurationDays(
+                            activePausePeriod.start_date,
+                            activePausePeriod.end_date
+                          ) === 1
+                            ? 'day'
+                            : 'days'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-sub">
+                        Streaks resume automatically on{' '}
+                        <span className="font-mono tabular-nums text-main">
+                          {getPauseResumeDateLabel(activePausePeriod.end_date)}
+                        </span>
+                      </p>
+                    </div>
                   )}
                 </aside>
               </div>
@@ -655,11 +725,19 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
               selectedDate={selectedDate}
               onSelectDate={setSelectedDate}
               onToggle={toggleHabit}
+              pausePeriods={pausePeriods}
+              onEditPauseDates={handleEditPauseDates}
+              onResumeEarly={handleResumeEarly}
             />
           )}
 
           {activeTab === 'heatmap' && (
-            <MinimalHeatmap habits={habits} logs={logs} statsMap={statsMap} />
+            <MinimalHeatmap
+              habits={habits}
+              logs={logs}
+              statsMap={statsMap}
+              pausePeriods={pausePeriods}
+            />
           )}
 
           {activeTab === 'analytics' && (
@@ -668,6 +746,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
               logs={logs}
               profile={gamificationProfile}
               statsMap={statsMap}
+              pausePeriods={pausePeriods}
             />
           )}
         </div>
@@ -682,7 +761,11 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
       {isSettingsModalOpen && (
         <SettingsModal
           isOpen={isSettingsModalOpen}
-          onClose={() => setIsSettingsModalOpen(false)}
+          onClose={() => {
+            setIsSettingsModalOpen(false);
+            setSettingsInitialSection(null);
+          }}
+          initialSection={settingsInitialSection}
           onOpenShortcutsModal={() => setIsShortcutsModalOpen(true)}
           enableSingleKeyShortcuts={enableSingleKeyShortcuts}
           onToggleSingleKeyShortcuts={handleToggleSingleKeyShortcuts}

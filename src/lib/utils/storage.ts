@@ -1,5 +1,6 @@
-import type { Habit, HabitLog } from '../types';
+import type { Habit, HabitLog, PausePeriod } from '../types';
 import { isPlannerNoteExpired } from './date';
+import { sanitizePausePeriods } from './pause-periods';
 
 export const HABITS_STORAGE_KEY = 'zenith_habits_v1';
 export const LOGS_STORAGE_KEY = 'zenith_logs_v1';
@@ -7,6 +8,7 @@ export const LOGS_WATERMARK_STORAGE_KEY = 'zenith_logs_watermark_v1';
 export const HISTORY_LOADED_STORAGE_KEY = 'zenith_history_loaded_v1';
 export const DAY_NOTES_STORAGE_KEY = 'zenith_day_notes_v1';
 export const DAY_NOTES_META_STORAGE_KEY = 'zenith_day_notes_meta_v1';
+export const PAUSE_PERIODS_STORAGE_KEY = 'zenith_pause_periods_v1';
 export const INITIALIZED_KEY = 'zenith_initialized_v1';
 export const LAST_USER_KEY = 'zenith_last_user_id';
 
@@ -48,6 +50,10 @@ export function getDayNotesStorageKey(userId?: string): string {
 
 export function getDayNotesMetaStorageKey(userId?: string): string {
   return userId ? `zenith_day_notes_meta_${userId}` : DAY_NOTES_META_STORAGE_KEY;
+}
+
+export function getPausePeriodsStorageKey(userId?: string): string {
+  return userId ? `zenith_pause_periods_${userId}` : PAUSE_PERIODS_STORAGE_KEY;
 }
 
 export function pruneExpiredDayNotes(
@@ -182,13 +188,26 @@ export function persistDayNotes(
   }
 }
 
+export function persistPausePeriods(pausePeriods: PausePeriod[], userId?: string): PausePeriod[] {
+  const cleanPeriods = sanitizePausePeriods(pausePeriods);
+  if (typeof window === 'undefined') return cleanPeriods;
+  try {
+    if (userId) localStorage.setItem(LAST_USER_KEY, userId);
+    localStorage.setItem(getPausePeriodsStorageKey(userId), JSON.stringify(cleanPeriods));
+  } catch (e) {
+    console.error('Failed to save pause periods to localStorage', e);
+  }
+  return cleanPeriods;
+}
+
 export function loadLocalData(userId?: string): {
   habits: Habit[];
   logs: Record<string, HabitLog>;
   dayNotes: Record<string, string>;
+  pausePeriods: PausePeriod[];
 } {
   if (typeof window === 'undefined') {
-    return { habits: [], logs: {}, dayNotes: {} };
+    return { habits: [], logs: {}, dayNotes: {}, pausePeriods: [] };
   }
 
   try {
@@ -196,6 +215,7 @@ export function loadLocalData(userId?: string): {
     const storedLogs = localStorage.getItem(getLogsStorageKey(userId));
     const storedDayNotes = localStorage.getItem(getDayNotesStorageKey(userId));
     const storedDayNotesMeta = localStorage.getItem(getDayNotesMetaStorageKey(userId));
+    const storedPausePeriods = localStorage.getItem(getPausePeriodsStorageKey(userId));
 
     let habits: Habit[] = [];
     if (storedHabits) {
@@ -239,9 +259,16 @@ export function loadLocalData(userId?: string): {
       } catch {}
     }
 
-    return { habits, logs, dayNotes };
+    let pausePeriods: PausePeriod[] = [];
+    if (storedPausePeriods) {
+      try {
+        pausePeriods = sanitizePausePeriods(JSON.parse(storedPausePeriods));
+      } catch {}
+    }
+
+    return { habits, logs, dayNotes, pausePeriods };
   } catch (e) {
     console.error('Failed to read from localStorage', e);
-    return { habits: [], logs: {}, dayNotes: {} };
+    return { habits: [], logs: {}, dayNotes: {}, pausePeriods: [] };
   }
 }

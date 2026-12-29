@@ -78,6 +78,13 @@ export interface DayNote {
   updated_at: string;
 }
 
+export interface PausePeriod {
+  id: string;
+  start_date: string; // YYYY-MM-DD (inclusive)
+  end_date: string; // YYYY-MM-DD (inclusive, start_date <= end_date)
+  label?: string; // Optional short label, e.g. "Holiday travel"
+}
+
 export type ProjectStatus = 'active' | 'planned';
 
 export type ProjectGroupKind = 'org' | 'person';

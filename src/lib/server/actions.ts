@@ -25,6 +25,7 @@ import type {
   HabitCategory,
   HabitFrequency,
   HabitLog,
+  PausePeriod,
   Project,
   ProjectGroup,
   ProjectStatus,
@@ -32,6 +33,11 @@ import type {
 } from '../types';
 import { getPlannerCutoffDateString, isPlannerNoteExpired } from '../utils/date';
 import { serializeHabitDescription } from '../utils/habit-serialization';
+import {
+  mergePausePeriods,
+  sanitizePausePeriods,
+  validatePausePeriodsList,
+} from '../utils/pause-periods';
 import {
   isValidCalendarDate,
   planTwoPassHabitImport,
@@ -192,6 +198,7 @@ export async function getHabitsAndLogsAction(
   logsMode?: LogsSyncMode;
   logsCursor?: string | null;
   dayNotes?: Record<string, string>;
+  pausePeriods?: PausePeriod[];
   lastActiveAt?: string | null;
   syncMode?: 'window' | 'delta';
   syncedAt?: string;
@@ -235,7 +242,7 @@ export async function getHabitsAndLogsAction(
         .gt('date', plannerCutoffDateStr),
       supabase
         .from('profiles')
-        .select('display_name, avatar_url, last_seen_at, updated_at')
+        .select('display_name, avatar_url, last_seen_at, pause_periods, updated_at')
         .eq('id', user.id)
         .maybeSingle(),
     ]);
@@ -272,6 +279,7 @@ export async function getHabitsAndLogsAction(
       logsMode: logsRes.logsMode,
       logsCursor: logsRes.logsCursor,
       dayNotes: payload.dayNotes,
+      pausePeriods: payload.pausePeriods,
       lastActiveAt: payload.lastActiveAt,
       syncMode: isDelta ? 'delta' : 'window',
       syncedAt: payload.syncedAt,
@@ -373,6 +381,35 @@ export async function recordAccountVisitAction(
     return { success: !error };
   } catch {
     return { success: false };
+  }
+}
+
+export async function savePausePeriodsAction(
+  pausePeriods: PausePeriod[],
+  expectedUserId?: string
+): Promise<{ success: boolean; pausePeriods?: PausePeriod[]; error?: string }> {
+  try {
+    const { supabase, user } = await requireExpectedAccount(expectedUserId);
+    const checked = validatePausePeriodsList(pausePeriods);
+    if (!checked.valid) {
+      return { success: false, error: checked.error };
+    }
+
+    const { error } = await supabase
+      .from('profiles')
+      .update({
+        pause_periods: checked.periods,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', user.id);
+    if (error) throw error;
+
+    return { success: true, pausePeriods: checked.periods };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      error: getErrorMessage(err, 'Failed to save vacation pause periods'),
+    };
   }
 }
 
@@ -932,6 +969,7 @@ export async function exportFullHistoryAction(expectedUserId?: string): Promise<
   habits?: Habit[];
   logs?: HabitLog[];
   dayNotes?: Record<string, string>;
+  pausePeriods?: PausePeriod[];
   error?: string;
 }> {
   try {
@@ -939,7 +977,7 @@ export async function exportFullHistoryAction(expectedUserId?: string): Promise<
     const now = new Date();
     const plannerCutoffDateStr = getPlannerCutoffDateString(now);
 
-    const [habitsRes, logsRes, notesRes] = await Promise.all([
+    const [habitsRes, logsRes, notesRes, profileRes] = await Promise.all([
       supabase
         .from('habits')
         .select('*')
@@ -968,6 +1006,11 @@ export async function exportFullHistoryAction(expectedUserId?: string): Promise<
         .select('date, content, created_at, updated_at')
         .eq('user_id', user.id)
         .gt('date', plannerCutoffDateStr),
+      Promise.resolve()
+        .then(() =>
+          supabase.from('profiles').select('pause_periods').eq('id', user.id).maybeSingle()
+        )
+        .catch(() => ({ data: null, error: null })),
     ]);
 
     if (habitsRes.error) throw habitsRes.error;
@@ -980,6 +1023,9 @@ export async function exportFullHistoryAction(expectedUserId?: string): Promise<
     const formattedHabits: Habit[] = habitsData.map(mapDbHabitRow);
     const formattedLogs: HabitLog[] = logsData.map(mapDbLogRow);
     const dayNotesMap = mapActiveDayNotesToRecord(notesRes.data as DbDayNoteRecord[] | null, now);
+    const pausePeriods = !profileRes.error
+      ? sanitizePausePeriods((profileRes.data as ProfileRow | null)?.pause_periods)
+      : [];
 
     return {
       success: true,
@@ -987,6 +1033,7 @@ export async function exportFullHistoryAction(expectedUserId?: string): Promise<
       habits: formattedHabits,
       logs: formattedLogs,
       dayNotes: dayNotesMap,
+      pausePeriods,
     };
   } catch (err: unknown) {
     return {
@@ -1001,6 +1048,7 @@ export interface BulkImportPayload {
   habits: Habit[];
   logs: HabitLog[];
   dayNotes?: Record<string, string>;
+  pausePeriods?: PausePeriod[];
   duplicateMode: ImportDuplicateMode;
 }
 
@@ -1011,6 +1059,7 @@ export interface BulkImportResult {
   logsImported: number;
   logsSkipped: number;
   dayNotesImported: number;
+  pausePeriodsImported?: number;
   batchErrors: string[];
   error?: string;
 }
@@ -1048,6 +1097,7 @@ export async function bulkImportDataAction(
     logsImported: 0,
     logsSkipped: 0,
     dayNotesImported: 0,
+    pausePeriodsImported: 0,
     batchErrors: [],
   };
 
@@ -1057,7 +1107,7 @@ export async function bulkImportDataAction(
     if (!payload || typeof payload !== 'object') {
       return { ...emptyResult, error: 'Invalid import payload.' };
     }
-    const { habits, logs, dayNotes, duplicateMode } = payload;
+    const { habits, logs, dayNotes, pausePeriods, duplicateMode } = payload;
     if (duplicateMode !== 'skip' && duplicateMode !== 'overwrite') {
       return { ...emptyResult, error: 'Invalid duplicate handling mode.' };
     }
@@ -1259,6 +1309,39 @@ export async function bulkImportDataAction(
       }
     }
 
+    let pausePeriodsImported = 0;
+    if (Array.isArray(pausePeriods) && pausePeriods.length > 0) {
+      const checkedPauses = validatePausePeriodsList(pausePeriods);
+      if (!checkedPauses.valid) {
+        batchErrors.push(`Skipped pause periods: ${checkedPauses.error}`);
+      } else {
+        const { data: existingProfile, error: profileErr } = await supabase
+          .from('profiles')
+          .select('pause_periods')
+          .eq('id', user.id)
+          .maybeSingle();
+        if (profileErr) {
+          batchErrors.push('Failed to read existing vacation pause periods.');
+        } else {
+          const existingPauses = sanitizePausePeriods(
+            (existingProfile as ProfileRow | null)?.pause_periods
+          );
+          const { merged, addedCount } = mergePausePeriods(existingPauses, checkedPauses.periods);
+          if (addedCount > 0) {
+            const { error: updateErr } = await supabase
+              .from('profiles')
+              .update({ pause_periods: merged, updated_at: nowIso })
+              .eq('id', user.id);
+            if (updateErr) {
+              batchErrors.push('Failed to save imported vacation pause periods.');
+            } else {
+              pausePeriodsImported = addedCount;
+            }
+          }
+        }
+      }
+    }
+
     return {
       success: true,
       habitsCreated,
@@ -1266,6 +1349,7 @@ export async function bulkImportDataAction(
       logsImported,
       logsSkipped,
       dayNotesImported,
+      pausePeriodsImported,
       batchErrors,
     };
   } catch (err: unknown) {

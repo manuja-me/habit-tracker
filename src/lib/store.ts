@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useCallback, useSyncExternalStore } from 'react';
-import type { Habit, HabitLog, HabitLogStatus } from './types';
+import type { Habit, HabitLog, HabitLogStatus, PausePeriod } from './types';
 import {
   getHabitsAndLogsAction,
   getHistoricalHabitLogsAction,
@@ -11,6 +11,7 @@ import {
   saveHabitLogsBatchAction,
   reorderHabitsAction,
   saveDayNoteAction,
+  savePausePeriodsAction,
 } from './server/actions';
 import {
   generateId,
@@ -22,15 +23,22 @@ import {
   getHistoryLoadedStorageKey,
   getDayNotesStorageKey,
   getDayNotesMetaStorageKey,
+  getPausePeriodsStorageKey,
   persistLocalData,
   schedulePersistLocalData,
   flushScheduledPersistLocalData,
   cancelScheduledPersistLocalData,
   persistDayNotes,
+  persistPausePeriods,
   pruneExpiredDayNotes,
   loadLocalData,
 } from './utils/storage';
 import { getHabitCreatedDateString, getTodayDateString, isPlannerNoteExpired } from './utils/date';
+import {
+  mergePausePeriods,
+  resumeEarlyFromPausePeriods,
+  sanitizePausePeriods,
+} from './utils/pause-periods';
 
 export { generateId };
 
@@ -47,6 +55,7 @@ export interface InitialHabitStoreData {
   habits: Habit[];
   logs: Record<string, HabitLog>;
   dayNotes: Record<string, string>;
+  pausePeriods?: PausePeriod[];
   lastActiveAt: string | null;
   isConfigured: boolean;
   syncedAt?: string;
@@ -59,6 +68,7 @@ export interface HabitStoreState {
   archivedHabits: Habit[];
   logs: Record<string, HabitLog>;
   dayNotes: Record<string, string>;
+  pausePeriods: PausePeriod[];
   currentUser: StoreUser | null;
   lastAccountActiveAt: string | null;
   isLoading: boolean;
@@ -73,6 +83,7 @@ export interface HabitStoreState {
 const INITIAL_HABITS: Habit[] = [];
 const INITIAL_ACTIVE_HABITS: Habit[] = [];
 const INITIAL_ARCHIVED_HABITS: Habit[] = [];
+const INITIAL_PAUSE_PERIODS: PausePeriod[] = [];
 
 export function createHabitStoreSnapshot(data: InitialHabitStoreData): HabitStoreState {
   return {
@@ -81,6 +92,9 @@ export function createHabitStoreSnapshot(data: InitialHabitStoreData): HabitStor
     archivedHabits: data.habits.filter((h) => h.archived).sort((a, b) => a.order - b.order),
     logs: data.logs,
     dayNotes: data.dayNotes,
+    pausePeriods: data.pausePeriods
+      ? sanitizePausePeriods(data.pausePeriods)
+      : INITIAL_PAUSE_PERIODS,
     currentUser: data.user,
     lastAccountActiveAt: data.lastActiveAt,
     isLoading: false,
@@ -97,6 +111,7 @@ export function createHabitStoreSnapshot(data: InitialHabitStoreData): HabitStor
 let globalHabits: Habit[] = INITIAL_HABITS;
 let globalLogs: Record<string, HabitLog> = {};
 let globalDayNotes: Record<string, string> = {};
+let globalPausePeriods: PausePeriod[] = INITIAL_PAUSE_PERIODS;
 let globalCurrentUser: StoreUser | null = null;
 let globalLastAccountActiveAt: string | null = null;
 let globalLogsWatermark: string | null = null;
@@ -222,6 +237,7 @@ const INITIAL_STATE: HabitStoreState = {
   archivedHabits: INITIAL_ARCHIVED_HABITS,
   logs: {},
   dayNotes: {},
+  pausePeriods: INITIAL_PAUSE_PERIODS,
   currentUser: null,
   lastAccountActiveAt: null,
   isLoading: true,
@@ -280,6 +296,7 @@ function updateStoreSnapshot() {
     storeSnapshot.archivedHabits === nextArchivedHabits &&
     storeSnapshot.logs === globalLogs &&
     storeSnapshot.dayNotes === globalDayNotes &&
+    storeSnapshot.pausePeriods === globalPausePeriods &&
     storeSnapshot.currentUser === globalCurrentUser &&
     storeSnapshot.lastAccountActiveAt === globalLastAccountActiveAt &&
     storeSnapshot.isLoading === nextIsLoading &&
@@ -299,6 +316,7 @@ function updateStoreSnapshot() {
     archivedHabits: nextArchivedHabits,
     logs: globalLogs,
     dayNotes: globalDayNotes,
+    pausePeriods: globalPausePeriods,
     currentUser: globalCurrentUser,
     lastAccountActiveAt: globalLastAccountActiveAt,
     isLoading: nextIsLoading,
@@ -392,6 +410,11 @@ function rehydratePendingWrites(userId: string) {
       } else if (key === 'order') {
         pendingWrites.set('order', {
           run: () => reorderHabitsAction(globalHabits, userId),
+          userId,
+        });
+      } else if (key === 'pause_periods') {
+        pendingWrites.set('pause_periods', {
+          run: () => savePausePeriodsAction(globalPausePeriods, userId),
           userId,
         });
       }
@@ -548,6 +571,9 @@ if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
         if (event.data.dayNotes) {
           globalDayNotes = event.data.dayNotes;
         }
+        if (Array.isArray(event.data.pausePeriods)) {
+          globalPausePeriods = sanitizePausePeriods(event.data.pausePeriods);
+        }
         updateStoreSnapshot();
       } else if (event.data?.type === 'SYNC_DELTA') {
         const incomingLogs = event.data.logs;
@@ -588,6 +614,7 @@ function broadcastLocalUpdate() {
         habits: globalHabits,
         logs: globalLogs,
         dayNotes: globalDayNotes,
+        pausePeriods: globalPausePeriods,
       });
     } catch {}
   }
@@ -668,6 +695,7 @@ export function clearLocalUserData() {
   globalHabits = [];
   globalLogs = {};
   globalDayNotes = {};
+  globalPausePeriods = INITIAL_PAUSE_PERIODS;
   globalCurrentUser = null;
   globalLastAccountActiveAt = null;
   lastLocalMutationTime = 0;
@@ -686,6 +714,7 @@ export function clearLocalUserData() {
           getHistoryLoadedStorageKey(prevUserId),
           getDayNotesStorageKey(prevUserId),
           getDayNotesMetaStorageKey(prevUserId),
+          getPausePeriodsStorageKey(prevUserId),
           `zenith_projects_v1_${prevUserId}`,
           `zenith_last_visit_at_${prevUserId}`,
           `zenith_last_ack_absence_at_${prevUserId}`,
@@ -718,15 +747,17 @@ export function loadLocalDataFromStorage(userId?: string): {
   habits: Habit[];
   logs: Record<string, HabitLog>;
   dayNotes: Record<string, string>;
+  pausePeriods: PausePeriod[];
 } {
   const uid = globalCurrentUser?.id;
   if (!isUnlocked() || !uid || (userId && userId !== uid)) {
-    return { habits: [], logs: {}, dayNotes: {} };
+    return { habits: [], logs: {}, dayNotes: {}, pausePeriods: [] };
   }
-  const { habits, logs, dayNotes } = loadLocalData(uid);
+  const { habits, logs, dayNotes, pausePeriods } = loadLocalData(uid);
   globalHabits = habits;
   globalLogs = logs;
   globalDayNotes = dayNotes;
+  globalPausePeriods = pausePeriods.length > 0 ? pausePeriods : INITIAL_PAUSE_PERIODS;
   try {
     globalLogsWatermark = normalizeValidWatermark(
       localStorage.getItem(getLogsWatermarkStorageKey(uid))
@@ -739,7 +770,7 @@ export function loadLocalDataFromStorage(userId?: string): {
   isStorageLoaded = true;
   rehydratePendingWrites(uid);
   updateStoreSnapshot();
-  return { habits, logs, dayNotes };
+  return { habits, logs, dayNotes, pausePeriods };
 }
 
 /**
@@ -760,6 +791,8 @@ export function hydrateHabitStore(data: InitialHabitStoreData): void {
   globalHabits = data.habits;
   globalLogs = data.logs;
   globalDayNotes = data.dayNotes;
+  const sanitizedPauses = data.pausePeriods ? sanitizePausePeriods(data.pausePeriods) : [];
+  globalPausePeriods = sanitizedPauses.length > 0 ? sanitizedPauses : INITIAL_PAUSE_PERIODS;
   globalLastAccountActiveAt = data.lastActiveAt;
   globalLogsWatermark = normalizeValidWatermark(data.syncedAt);
   globalWindowStartDate = data.windowStartDate ?? null;
@@ -777,6 +810,7 @@ export function hydrateHabitStore(data: InitialHabitStoreData): void {
     archivedHabits: getArchivedHabits(globalHabits),
     logs: globalLogs,
     dayNotes: globalDayNotes,
+    pausePeriods: globalPausePeriods,
     currentUser: globalCurrentUser,
     lastAccountActiveAt: globalLastAccountActiveAt,
     isLoading: false,
@@ -853,6 +887,9 @@ export function reconcileHydratedLocalData(userId: string): boolean {
           const ord = localOrder.get(h.id);
           return ord === undefined ? h : { ...h, order: ord };
         });
+      } else if (key === 'pause_periods') {
+        globalPausePeriods =
+          localData.pausePeriods.length > 0 ? localData.pausePeriods : INITIAL_PAUSE_PERIODS;
       }
     }
 
@@ -897,6 +934,7 @@ export function reconcileHydratedLocalData(userId: string): boolean {
       }
       persistLocalData(globalHabits, globalLogs, userId);
       globalDayNotes = persistDayNotes(globalDayNotes, userId);
+      persistPausePeriods(globalPausePeriods, userId);
     }
   } catch {}
   return false;
@@ -1011,6 +1049,8 @@ async function executeCloudSync(isBackground = false): Promise<void> {
       const serverHabits = res.habits || [];
       const serverLogs = res.logs || {};
       const serverNotes = pruneExpiredDayNotes(res.dayNotes || {}).dayNotes;
+      const serverPausePeriods =
+        res.pausePeriods !== undefined ? sanitizePausePeriods(res.pausePeriods) : null;
       const initializedKey = `${INITIALIZED_KEY}_${user.id}`;
       try {
         if (localStorage.getItem(initializedKey) !== 'true') {
@@ -1036,6 +1076,9 @@ async function executeCloudSync(isBackground = false): Promise<void> {
 
       const habitsChanged = JSON.stringify(serverHabits) !== JSON.stringify(globalHabits);
       const notesChanged = JSON.stringify(serverNotes) !== JSON.stringify(globalDayNotes);
+      const pausePeriodsChanged =
+        serverPausePeriods !== null &&
+        JSON.stringify(serverPausePeriods) !== JSON.stringify(globalPausePeriods);
       const mergedLogs = mergeServerLogs(
         globalLogs,
         serverLogs,
@@ -1047,12 +1090,16 @@ async function executeCloudSync(isBackground = false): Promise<void> {
       const logsChanged = mergedLogs.changed;
 
       if (notesChanged) globalDayNotes = persistDayNotes(serverNotes, user.id);
+      if (pausePeriodsChanged && serverPausePeriods) {
+        const persisted = persistPausePeriods(serverPausePeriods, user.id);
+        globalPausePeriods = persisted.length > 0 ? persisted : INITIAL_PAUSE_PERIODS;
+      }
       if (habitsChanged || logsChanged) {
         if (habitsChanged) globalHabits = serverHabits;
         if (logsChanged) globalLogs = mergedLogs.logs;
         schedulePersistLocalData(globalHabits, globalLogs, user.id);
       }
-      if (habitsChanged || notesChanged) {
+      if (habitsChanged || notesChanged || pausePeriodsChanged) {
         broadcastLocalUpdate();
       } else if (logsChanged) {
         broadcastLogDelta(mergedLogs.deltaLogs, mergedLogs.deletedKeys, globalLogsWatermark);
@@ -1358,10 +1405,32 @@ export function useHabitStore(initialSnapshot?: HabitStoreState) {
     [hasSession, sessionId]
   );
 
+  const savePausePeriods = useCallback(
+    (nextPeriods: PausePeriod[]) => {
+      if (!hasSession()) return;
+      const persisted = persistPausePeriods(nextPeriods, sessionId);
+      globalPausePeriods = persisted.length > 0 ? persisted : INITIAL_PAUSE_PERIODS;
+      queueCloudWrite('pause_periods', () => savePausePeriodsAction(persisted, sessionId));
+      updateStoreSnapshot();
+      broadcastLocalUpdate();
+    },
+    [hasSession, sessionId]
+  );
+
+  const resumeEarly = useCallback(
+    (referenceDateStr: string = getTodayDateString()) => {
+      if (!hasSession()) return;
+      const nextPeriods = resumeEarlyFromPausePeriods(globalPausePeriods, referenceDateStr);
+      savePausePeriods(nextPeriods);
+    },
+    [hasSession, savePausePeriods]
+  );
+
   const applyImportedData = (payload: {
     habits: Habit[];
     logs: HabitLog[];
     dayNotes?: Record<string, string>;
+    pausePeriods?: PausePeriod[];
     duplicateMode: 'skip' | 'overwrite';
   }) => {
     if (!hasSession()) {
@@ -1371,6 +1440,7 @@ export function useHabitStore(initialSnapshot?: HabitStoreState) {
         logsImported: 0,
         logsSkipped: 0,
         dayNotesImported: 0,
+        pausePeriodsImported: 0,
       };
     }
 
@@ -1413,8 +1483,28 @@ export function useHabitStore(initialSnapshot?: HabitStoreState) {
       globalDayNotes = persistDayNotes(nextNotes, sessionId);
     }
 
+    let pausePeriodsImported = 0;
+    if (Array.isArray(payload.pausePeriods) && payload.pausePeriods.length > 0) {
+      const { merged, addedCount } = mergePausePeriods(
+        globalPausePeriods,
+        sanitizePausePeriods(payload.pausePeriods)
+      );
+      if (addedCount > 0) {
+        const persisted = persistPausePeriods(merged, sessionId);
+        globalPausePeriods = persisted.length > 0 ? persisted : INITIAL_PAUSE_PERIODS;
+        pausePeriodsImported = addedCount;
+      }
+    }
+
     persistHabitsAndLogs();
-    return { habitsCreated, habitsUpdated, logsImported, logsSkipped, dayNotesImported };
+    return {
+      habitsCreated,
+      habitsUpdated,
+      logsImported,
+      logsSkipped,
+      dayNotesImported,
+      pausePeriodsImported,
+    };
   };
 
   return {
@@ -1423,6 +1513,7 @@ export function useHabitStore(initialSnapshot?: HabitStoreState) {
     allHabits: store.habits,
     logs: store.logs,
     dayNotes: store.dayNotes,
+    pausePeriods: store.pausePeriods,
     currentUser: store.currentUser,
     lastAccountActiveAt: store.lastAccountActiveAt,
     isLoading: store.isLoading,
@@ -1443,6 +1534,8 @@ export function useHabitStore(initialSnapshot?: HabitStoreState) {
     syncWithCloud,
     loadHistoricalLogs,
     saveDayNote,
+    savePausePeriods,
+    resumeEarly,
     applyImportedData,
     setCurrentUser,
   };

@@ -40,6 +40,7 @@ export default async function HabitTrackerPage({
         habits: data.habits,
         logs: data.logs,
         dayNotes: data.dayNotes,
+        pausePeriods: data.pausePeriods,
         lastActiveAt: data.lastActiveAt,
         isConfigured: data.isConfigured,
         initialTab,

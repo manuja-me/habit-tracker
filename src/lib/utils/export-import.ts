@@ -5,11 +5,13 @@ import type {
   HabitLog,
   HabitNature,
   HabitType,
+  PausePeriod,
   WeaningConfig,
 } from '../types';
 import { isValidUuid } from '../auth/validation';
 import { parseHabitDescription, serializeHabitDescription } from './habit-serialization';
 import { isPlannerNoteExpired } from './date';
+import { MAX_PAUSE_PERIODS, sanitizePausePeriods, validatePausePeriodInput } from './pause-periods';
 import { generateId } from './storage';
 
 export const EXPORT_SCHEMA_VERSION = 1 as const;
@@ -56,6 +58,7 @@ export interface ZenithBackupV1 {
   habits: Habit[];
   logs: HabitLog[];
   dayNotes: Record<string, string>;
+  pausePeriods?: PausePeriod[];
 }
 
 export type ImportDuplicateMode = 'skip' | 'overwrite';
@@ -96,9 +99,11 @@ export interface ImportPreviewResult {
   duplicateLogCount: number;
   intraFileDuplicateCount: number;
   dayNotesCount: number;
+  pausePeriodsCount: number;
   habitsToImport: Habit[];
   logsToImport: HabitLog[];
   dayNotesToImport: Record<string, string>;
+  pausePeriodsToImport: PausePeriod[];
   existingLogKeys: string[];
 }
 
@@ -199,6 +204,7 @@ export function buildJsonBackup(params: {
   habits: Habit[];
   logs: HabitLog[] | Record<string, HabitLog>;
   dayNotes: Record<string, string>;
+  pausePeriods?: PausePeriod[];
   exportedAt?: string;
 }): ZenithBackupV1 {
   const cleanHabits: Habit[] = params.habits.map((h) => {
@@ -250,6 +256,8 @@ export function buildJsonBackup(params: {
     }
   }
 
+  const cleanPausePeriods = sanitizePausePeriods(params.pausePeriods ?? []);
+
   return {
     version: EXPORT_SCHEMA_VERSION,
     app: EXPORT_APP_ID,
@@ -257,6 +265,7 @@ export function buildJsonBackup(params: {
     habits: cleanHabits,
     logs: logsList,
     dayNotes: cleanNotes,
+    pausePeriods: cleanPausePeriods,
   };
 }
 
@@ -864,6 +873,28 @@ export function previewJsonImport(
     }
   }
 
+  const pausePeriodsToImport: PausePeriod[] = [];
+  const rawPausePeriods = root.pausePeriods ?? root.pause_periods;
+  if (rawPausePeriods !== undefined) {
+    if (!Array.isArray(rawPausePeriods)) {
+      return { ok: false, error: 'Backup file has an invalid "pausePeriods" collection.' };
+    }
+    if (rawPausePeriods.length > MAX_PAUSE_PERIODS) {
+      return {
+        ok: false,
+        error: `Backup exceeds the maximum limit of ${MAX_PAUSE_PERIODS} pause periods.`,
+      };
+    }
+    rawPausePeriods.forEach((rawPeriod, idx) => {
+      const checked = validatePausePeriodInput(rawPeriod, idx);
+      if (!checked.valid) {
+        invalidRows.push({ row: idx + 1, message: `Pause period #${idx + 1}: ${checked.error}` });
+        return;
+      }
+      pausePeriodsToImport.push(checked.period);
+    });
+  }
+
   return {
     ok: true,
     preview: {
@@ -876,9 +907,11 @@ export function previewJsonImport(
       duplicateLogCount: duplicateKeys.length,
       intraFileDuplicateCount,
       dayNotesCount: Object.keys(dayNotesToImport).length,
+      pausePeriodsCount: pausePeriodsToImport.length,
       habitsToImport,
       logsToImport,
       dayNotesToImport,
+      pausePeriodsToImport,
       existingLogKeys: duplicateKeys,
     },
   };
@@ -1129,10 +1162,12 @@ export function previewCsvImport(
       duplicateLogCount: duplicateKeys.length,
       intraFileDuplicateCount,
       dayNotesCount: 0,
+      pausePeriodsCount: 0,
       // For CSV imports, only insert newly created habits; leave existing habit metadata intact.
       habitsToImport: newHabits,
       logsToImport,
       dayNotesToImport: {},
+      pausePeriodsToImport: [],
       existingLogKeys: duplicateKeys,
     },
   };

@@ -2,11 +2,12 @@
 
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Plus } from 'lucide-react';
-import { Habit, HabitLog, HabitLogStatus } from '../lib/types';
+import { Habit, HabitLog, HabitLogStatus, PausePeriod } from '../lib/types';
 import { calculateHabitStats } from '../lib/utils/streaks';
 import { calculateWeaningStatusMap } from '../lib/utils/tapering';
 import { getHabitCategoryLabel, HABIT_CATEGORIES, isHabitCategory } from '../lib/utils/categories';
 import { MinimalHabitItem } from './MinimalHabitItem';
+import { VacationModeBanner } from './VacationModeBanner';
 
 interface DailyHabitsListProps {
   habits: Habit[];
@@ -33,6 +34,10 @@ interface DailyHabitsListProps {
   onDeleteHabit: (habitId: string) => void;
   onReorderHabits: (habits: Habit[]) => void;
   onOpenAddModal: (nature?: 'do' | 'dont') => void;
+  activePausePeriod?: PausePeriod | null;
+  pausePeriods?: PausePeriod[];
+  onEditPauseDates?: () => void;
+  onResumeEarly?: () => void;
 }
 
 const FILTER_OPTIONS = [
@@ -69,6 +74,10 @@ export function DailyHabitsList({
   onDeleteHabit,
   onReorderHabits,
   onOpenAddModal,
+  activePausePeriod = null,
+  pausePeriods,
+  onEditPauseDates,
+  onResumeEarly,
 }: DailyHabitsListProps) {
   const draggedHabitIdRef = useRef<string | null>(null);
   const toggleButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
@@ -232,6 +241,8 @@ export function DailyHabitsList({
               replacementHabit={replacementHabit}
               isReplacementCompleted={isReplacementCompleted}
               dateStr={selectedDate}
+              isPaused={Boolean(activePausePeriod)}
+              pausePeriods={pausePeriods}
               isFocused={globalIdx === safeFocusedIndex}
               isDraggable={true}
               onRegisterToggleButton={registerToggleButton}
@@ -253,6 +264,14 @@ export function DailyHabitsList({
 
   return (
     <div className="xl:col-span-7 space-y-5">
+      {activePausePeriod && onResumeEarly && (
+        <VacationModeBanner
+          pausePeriod={activePausePeriod}
+          onEditDates={onEditPauseDates}
+          onResumeEarly={onResumeEarly}
+        />
+      )}
+
       {/* Filter Controls & Count */}
       <div className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-subtle pb-1">

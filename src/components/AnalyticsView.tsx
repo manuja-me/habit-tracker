@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { format, getDay, subDays } from 'date-fns';
 import { Award, Check, Flame, Lock } from 'lucide-react';
 import { useHabitStore } from '../lib/store';
-import { Habit, HabitLog, HabitStats } from '../lib/types';
+import { Habit, HabitLog, HabitStats, PausePeriod } from '../lib/types';
 import { getTodayDateString, isHabitDueOnDate, isWeeklyQuotaHabit } from '../lib/utils/date';
 import {
   AchievementCategory,
@@ -20,6 +20,7 @@ interface AnalyticsViewProps {
   logs: Record<string, HabitLog>;
   profile?: GamificationProfile;
   statsMap?: Record<string, HabitStats>;
+  pausePeriods?: PausePeriod[];
 }
 
 const CATEGORY_LABELS: Record<'all' | AchievementCategory, string> = {
@@ -58,6 +59,7 @@ export function AnalyticsView({
   logs,
   profile: propProfile,
   statsMap,
+  pausePeriods,
 }: AnalyticsViewProps) {
   const { loadHistoricalLogs } = useHabitStore();
   const [milestoneFilter, setMilestoneFilter] = useState<'all' | AchievementCategory>('all');
@@ -79,10 +81,12 @@ export function AnalyticsView({
       activeHabits
         .map((habit) => ({
           habit,
-          stats: statsMap?.[habit.id] ?? calculateHabitStats(habit, logs),
+          stats: pausePeriods?.length
+            ? (statsMap?.[habit.id] ?? calculateHabitStats(habit, logs, undefined, pausePeriods))
+            : (statsMap?.[habit.id] ?? calculateHabitStats(habit, logs)),
         }))
         .sort((a, b) => b.stats.completionRate30Days - a.stats.completionRate30Days),
-    [activeHabits, logs, statsMap]
+    [activeHabits, logs, statsMap, pausePeriods]
   );
 
   const activeStreaks = useMemo(
@@ -128,9 +132,12 @@ export function AnalyticsView({
       const dayIdx = getDay(d);
 
       activeHabits.forEach((h) => {
-        if (isHabitDueOnDate(h, dStr) && !isDaySkipped(h, dStr, logs, todayStr)) {
+        if (
+          isHabitDueOnDate(h, dStr) &&
+          !isDaySkipped(h, dStr, logs, todayStr, undefined, pausePeriods)
+        ) {
           dayTotals[dayIdx]++;
-          if (isDaySuccessful(h, dStr, logs, todayStr)) {
+          if (isDaySuccessful(h, dStr, logs, todayStr, undefined, pausePeriods)) {
             dayCounts[dayIdx]++;
           }
         }
@@ -145,7 +152,7 @@ export function AnalyticsView({
       doneCount: dayCounts[idx],
       isToday: idx === todayIdx,
     }));
-  }, [activeHabits, logs, todayStr]);
+  }, [activeHabits, logs, todayStr, pausePeriods]);
 
   const categoryCounts = useMemo(() => {
     const counts: Record<string, number> = { all: profile.achievements.length };

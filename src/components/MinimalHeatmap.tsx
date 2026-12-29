@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Flame, LucideIcon } from 'lucide-react';
 import { useHabitStore } from '../lib/store';
-import { Habit, HabitLog, HabitStats, HeatmapDay } from '../lib/types';
+import { Habit, HabitLog, HabitStats, HeatmapDay, PausePeriod } from '../lib/types';
 import { getHabitIcon } from '../lib/utils/icons';
 import {
   buildHeatmapCalendarWindow,
@@ -15,6 +15,7 @@ interface MinimalHeatmapProps {
   habits: Habit[];
   logs: Record<string, HabitLog>;
   statsMap?: Record<string, HabitStats>;
+  pausePeriods?: PausePeriod[];
 }
 
 interface SelectedDayDetail {
@@ -264,7 +265,7 @@ const HabitHeatmapRow = React.memo(function HabitHeatmapRow({
   );
 });
 
-export function MinimalHeatmap({ habits, logs, statsMap }: MinimalHeatmapProps) {
+export function MinimalHeatmap({ habits, logs, statsMap, pausePeriods }: MinimalHeatmapProps) {
   const { loadHistoricalLogs } = useHabitStore();
 
   useEffect(() => {
@@ -275,7 +276,7 @@ export function MinimalHeatmap({ habits, logs, statsMap }: MinimalHeatmapProps) 
 
   const { overallHeatmapData, activeDays, totalCheckins, individualHeatmaps } = useMemo(() => {
     const calendarWindow = buildHeatmapCalendarWindow(364);
-    const overall = generateHeatmapData(habits, logs, 364, undefined, calendarWindow);
+    const overall = generateHeatmapData(habits, logs, 364, undefined, calendarWindow, pausePeriods);
 
     let activeDaysCount = 0;
     let totalCheckinsCount = 0;
@@ -287,8 +288,10 @@ export function MinimalHeatmap({ habits, logs, statsMap }: MinimalHeatmapProps) 
     }
 
     const individual = activeHabits.map((habit) => {
-      const days = generateHeatmapData(habits, logs, 364, habit.id, calendarWindow);
-      const stats = statsMap?.[habit.id] ?? calculateHabitStats(habit, logs);
+      const days = generateHeatmapData(habits, logs, 364, habit.id, calendarWindow, pausePeriods);
+      const stats = pausePeriods?.length
+        ? (statsMap?.[habit.id] ?? calculateHabitStats(habit, logs, undefined, pausePeriods))
+        : (statsMap?.[habit.id] ?? calculateHabitStats(habit, logs));
       return { habit, icon: getHabitIcon(habit.icon), stats, days };
     });
 
@@ -298,7 +301,7 @@ export function MinimalHeatmap({ habits, logs, statsMap }: MinimalHeatmapProps) 
       totalCheckins: totalCheckinsCount,
       individualHeatmaps: individual,
     };
-  }, [activeHabits, habits, logs, statsMap]);
+  }, [activeHabits, habits, logs, statsMap, pausePeriods]);
 
   const latestDay = overallHeatmapData[overallHeatmapData.length - 1];
 

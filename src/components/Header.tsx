@@ -37,6 +37,7 @@ interface HeaderProps {
   totalXp?: number;
   progressPercent?: number;
   user?: HeaderUser | null;
+  isPaused?: boolean;
 }
 
 const emptySubscribe = () => () => {};
@@ -61,6 +62,7 @@ export function Header({
   totalXp,
   progressPercent,
   user,
+  isPaused = false,
 }: HeaderProps) {
   const { isSyncing, syncError, syncWithCloud } = useHabitStore();
   const { theme, toggleTheme } = useTheme();
@@ -257,9 +259,13 @@ export function Header({
         <div className="w-full sm:w-64 space-y-1.5 shrink-0">
           <div className="flex items-center justify-between gap-3 text-xs">
             <span className="text-sub tabular-nums">
-              {totalCount === 0
-                ? 'No habits scheduled'
-                : `${completedCount} of ${totalCount} completed`}
+              {isPaused
+                ? totalCount === 0
+                  ? 'Paused · 0 due'
+                  : `Paused · ${completedCount} logged`
+                : totalCount === 0
+                  ? 'No habits scheduled'
+                  : `${completedCount} of ${totalCount} completed`}
             </span>
             <div ref={syncContainerRef} className="relative shrink-0">
               <span
