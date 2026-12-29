@@ -79,36 +79,13 @@ function buildConnectSources(supabaseOrigin: string | null, isDev: boolean): str
   return connectSources;
 }
 
-function buildCsp(nonce: string, supabaseOrigin: string | null): string {
+function buildCsp(scriptSrcTokens: string, supabaseOrigin: string | null): string {
   const isDev = process.env.NODE_ENV === 'development';
   const connectSources = buildConnectSources(supabaseOrigin, isDev);
 
   return `
     default-src 'self';
-    script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDev ? " 'unsafe-eval'" : ''};
-    style-src 'self' 'unsafe-inline';
-    img-src 'self' blob: data: https://lh3.googleusercontent.com;
-    font-src 'self' data:;
-    object-src 'none';
-    base-uri 'self';
-    form-action 'self';
-    frame-ancestors 'none';
-    connect-src ${connectSources.join(' ')};
-    worker-src 'self';
-    ${isDev ? '' : 'upgrade-insecure-requests;'}
-  `
-    .replace(/\s{2,}/g, ' ')
-    .trim();
-}
-
-function buildStaticAuthCsp(pathname: string, supabaseOrigin: string | null): string {
-  const isDev = process.env.NODE_ENV === 'development';
-  const connectSources = buildConnectSources(supabaseOrigin, isDev);
-  const scriptHashes = getStaticAuthInlineScriptHashes(pathname).join(' ');
-
-  return `
-    default-src 'self';
-    script-src 'self' ${scriptHashes}${isDev ? " 'unsafe-eval'" : ''};
+    script-src 'self' ${scriptSrcTokens}${isDev ? " 'unsafe-eval'" : ''};
     style-src 'self' 'unsafe-inline';
     img-src 'self' blob: data: https://lh3.googleusercontent.com;
     font-src 'self' data:;
@@ -132,6 +109,22 @@ function applySecurityHeaders(response: NextResponse, csp: string): NextResponse
   return response;
 }
 
+function redirectWithResponseCookies(
+  request: NextRequest,
+  pathname: string,
+  response: NextResponse,
+  csp: string
+): NextResponse {
+  const redirectUrl = request.nextUrl.clone();
+  redirectUrl.pathname = pathname;
+  redirectUrl.search = '';
+  const redirect = NextResponse.redirect(redirectUrl);
+  for (const cookie of response.cookies.getAll()) {
+    redirect.cookies.set(cookie);
+  }
+  return applySecurityHeaders(redirect, csp);
+}
+
 export async function proxy(request: NextRequest) {
   const supabaseConfig = getPublicSupabaseConfig();
   let supabaseOrigin: string | null = null;
@@ -152,11 +145,11 @@ export async function proxy(request: NextRequest) {
   const requestHeaders = new Headers(request.headers);
   let csp: string;
   if (isStaticAuthRoute) {
-    csp = buildStaticAuthCsp(pathname, supabaseOrigin);
+    csp = buildCsp(getStaticAuthInlineScriptHashes(pathname).join(' '), supabaseOrigin);
     requestHeaders.set('Content-Security-Policy', csp);
   } else {
     const nonce = Buffer.from(crypto.randomUUID()).toString('base64');
-    csp = buildCsp(nonce, supabaseOrigin);
+    csp = buildCsp(`'nonce-${nonce}' 'strict-dynamic'`, supabaseOrigin);
     requestHeaders.set('x-nonce', nonce);
     requestHeaders.set('Content-Security-Policy', csp);
   }
@@ -224,25 +217,11 @@ export async function proxy(request: NextRequest) {
     }
 
     if (!hasUser && pathname === '/') {
-      const loginUrl = request.nextUrl.clone();
-      loginUrl.pathname = '/login';
-      loginUrl.search = '';
-      const redirect = NextResponse.redirect(loginUrl);
-      for (const cookie of response.cookies.getAll()) {
-        redirect.cookies.set(cookie);
-      }
-      return applySecurityHeaders(redirect, csp);
+      return redirectWithResponseCookies(request, '/login', response, csp);
     }
 
     if (hasUser && (pathname === '/login' || pathname === '/register')) {
-      const homeUrl = request.nextUrl.clone();
-      homeUrl.pathname = '/';
-      homeUrl.search = '';
-      const redirect = NextResponse.redirect(homeUrl);
-      for (const cookie of response.cookies.getAll()) {
-        redirect.cookies.set(cookie);
-      }
-      return applySecurityHeaders(redirect, csp);
+      return redirectWithResponseCookies(request, '/', response, csp);
     }
   }
 

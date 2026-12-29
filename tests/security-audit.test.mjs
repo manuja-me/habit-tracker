@@ -162,7 +162,7 @@ test('proxy.ts enforces nonce CSP, strict security headers, auth redirects, and 
   );
   assert.match(
     proxySource,
-    /if \(!hasUser && pathname === '\/'\)[\s\S]*?loginUrl\.pathname = '\/login'/
+    /if \(!hasUser && pathname === '\/'\)[\s\S]*?redirectWithResponseCookies\([^)]*'\/login'/
   );
   assert.match(
     proxySource,

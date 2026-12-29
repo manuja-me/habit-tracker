@@ -4,11 +4,15 @@ import test from 'node:test';
 
 let getUserCallCount = 0;
 let mockAuthResult = { data: { user: null }, error: null };
+let mockCookiesToSet = [];
 
-globalThis.__proxyTestCreateServerClient = () => ({
+globalThis.__proxyTestCreateServerClient = (_url, _key, options) => ({
   auth: {
     async getUser() {
       getUserCallCount += 1;
+      if (mockCookiesToSet.length > 0) {
+        options?.cookies?.setAll?.(mockCookiesToSet);
+      }
       return mockAuthResult;
     },
   },
@@ -182,5 +186,98 @@ test('GET /?code=pkce forwards to /auth/callback without calling getUser()', asy
     const location = new URL(res.headers.get('location') ?? '');
     assert.equal(location.pathname, '/auth/callback');
     assert.equal(location.searchParams.get('code'), 'pkce-123');
+  });
+});
+
+function assertAllSecurityHeaders(res, label) {
+  assert.ok(
+    res.headers.get('Content-Security-Policy'),
+    `${label} must set Content-Security-Policy`
+  );
+  assert.equal(
+    res.headers.get('X-Content-Type-Options'),
+    'nosniff',
+    `${label} must set X-Content-Type-Options`
+  );
+  assert.equal(
+    res.headers.get('Referrer-Policy'),
+    'strict-origin-when-cross-origin',
+    `${label} must set Referrer-Policy`
+  );
+  assert.equal(
+    res.headers.get('Permissions-Policy'),
+    'camera=(), microphone=(), geolocation=()',
+    `${label} must set Permissions-Policy`
+  );
+}
+
+test('post-auth redirects copy refreshed Supabase cookies, clear query params, and attach all four security headers', async () => {
+  await withSupabaseEnv(async () => {
+    try {
+      // Unauthenticated GET / redirects to /login with refreshed cookies
+      getUserCallCount = 0;
+      mockAuthResult = { data: { user: null }, error: null };
+      mockCookiesToSet = [
+        { name: 'sb-example-auth-token', value: 'cleared-or-refreshed', options: { path: '/' } },
+      ];
+
+      const unauthReq = new NextRequest('https://zenith.example/?tab=stats');
+      const unauthRes = await proxy(unauthReq);
+
+      assert.equal(unauthRes.status, 307);
+      const loginLocation = new URL(unauthRes.headers.get('location') ?? '');
+      assert.equal(loginLocation.pathname, '/login');
+      assert.equal(loginLocation.search, '');
+      assert.equal(unauthRes.cookies.get('sb-example-auth-token')?.value, 'cleared-or-refreshed');
+      assertAllSecurityHeaders(unauthRes, 'unauthenticated redirect to /login');
+
+      // Authenticated GET /login redirects to / with refreshed cookies
+      getUserCallCount = 0;
+      mockAuthResult = { data: { user: { id: 'user-123' } }, error: null };
+      mockCookiesToSet = [
+        { name: 'sb-example-auth-token', value: 'rotated-session-token', options: { path: '/' } },
+      ];
+
+      const authReq = new NextRequest('https://zenith.example/login?next=%2F', {
+        headers: { cookie: 'sb-example-auth-token=previous-token' },
+      });
+      const authRes = await proxy(authReq);
+
+      assert.equal(authRes.status, 307);
+      const homeLocation = new URL(authRes.headers.get('location') ?? '');
+      assert.equal(homeLocation.pathname, '/');
+      assert.equal(homeLocation.search, '');
+      assert.equal(authRes.cookies.get('sb-example-auth-token')?.value, 'rotated-session-token');
+      assertAllSecurityHeaders(authRes, 'authenticated redirect to /');
+    } finally {
+      mockCookiesToSet = [];
+    }
+  });
+});
+
+test('dynamic and static auth routes emit identical non-script CSP directives', async () => {
+  await withSupabaseEnv(async () => {
+    mockAuthResult = { data: { user: null }, error: null };
+    mockCookiesToSet = [];
+
+    const dynamicRes = await proxy(new NextRequest('https://zenith.example/'));
+    const staticRes = await proxy(new NextRequest('https://zenith.example/login'));
+
+    const parseNonScriptDirectives = (csp) =>
+      csp
+        .split(';')
+        .map((directive) => directive.trim())
+        .filter((directive) => directive.length > 0 && !directive.startsWith('script-src '));
+
+    const dynamicCsp = dynamicRes.headers.get('Content-Security-Policy') ?? '';
+    const staticCsp = staticRes.headers.get('Content-Security-Policy') ?? '';
+
+    assert.match(dynamicCsp, /script-src 'self' 'nonce-[^']+' 'strict-dynamic';/);
+    assert.ok(staticCsp.includes(`script-src 'self' ${THEME_INIT_SCRIPT_HASH}`));
+    assert.deepEqual(
+      parseNonScriptDirectives(dynamicCsp),
+      parseNonScriptDirectives(staticCsp),
+      'dynamic and static auth routes must share identical non-script CSP directives'
+    );
   });
 });
