@@ -215,7 +215,9 @@ export async function getHabitsAndLogsAction(
     const isDelta = validSinceIso !== null;
     const plannerCutoffDateStr = getPlannerCutoffDateString(now);
 
-    void purgeExpiredDayNotes(supabase, user.id, now).catch(() => {});
+    if (!isDelta) {
+      void purgeExpiredDayNotes(supabase, user.id, now).catch(() => {});
+    }
 
     const [habitsRes, logsRes, notesRes, profileRes] = await Promise.all([
       supabase
