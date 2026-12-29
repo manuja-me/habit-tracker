@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerClient } from '@supabase/ssr';
 import { getPublicSupabaseConfig } from '@/lib/supabase/config';
+import { clearCachedJwks, getCachedJwks } from '@/lib/supabase/jwks-cache';
 import { THEME_INIT_SCRIPT_HASH, computeScriptSha256 } from '@/lib/theme-init';
 
 const STATIC_AUTH_PATHS = new Set(['/login', '/register', '/forgot-password', '/reset-password']);
@@ -125,6 +126,18 @@ function redirectWithResponseCookies(
   return applySecurityHeaders(redirect, csp);
 }
 
+function isPossibleJwksMismatchError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const message =
+    'message' in error && typeof error.message === 'string' ? error.message.toLowerCase() : '';
+  return (
+    message.includes('signature') ||
+    message.includes('jwk') ||
+    message.includes('kid') ||
+    message.includes('signing key')
+  );
+}
+
 export async function proxy(request: NextRequest) {
   const supabaseConfig = getPublicSupabaseConfig();
   let supabaseOrigin: string | null = null;
@@ -210,8 +223,41 @@ export async function proxy(request: NextRequest) {
         },
       });
 
-      const { data, error } = await supabase.auth.getUser();
-      hasUser = !error && Boolean(data.user);
+      const cachedJwks = hasSupabaseAuthCookie(request)
+        ? await getCachedJwks(supabaseConfig.url)
+        : null;
+
+      let claimsResult: Awaited<ReturnType<typeof supabase.auth.getClaims>>;
+      try {
+        claimsResult = await supabase.auth.getClaims(
+          undefined,
+          cachedJwks ? { jwks: cachedJwks } : undefined
+        );
+      } catch (claimError) {
+        if (!cachedJwks) throw claimError;
+        clearCachedJwks(supabaseConfig.url);
+        claimsResult = await supabase.auth.getClaims();
+      }
+
+      if (claimsResult.error && cachedJwks && isPossibleJwksMismatchError(claimsResult.error)) {
+        clearCachedJwks(supabaseConfig.url);
+        claimsResult = await supabase.auth.getClaims();
+      } else if (
+        !claimsResult.error &&
+        cachedJwks &&
+        cachedJwks.keys.length > 0 &&
+        !claimsResult.data?.header?.alg?.startsWith('HS')
+      ) {
+        const verifiedKid = claimsResult.data?.header?.kid;
+        if (
+          typeof verifiedKid === 'string' &&
+          !cachedJwks.keys.some((key) => key.kid === verifiedKid)
+        ) {
+          clearCachedJwks(supabaseConfig.url);
+        }
+      }
+
+      hasUser = !claimsResult.error && Boolean(claimsResult.data?.claims?.sub);
     } catch {
       hasUser = false;
     }
