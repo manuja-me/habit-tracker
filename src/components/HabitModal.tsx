@@ -1,10 +1,18 @@
 'use client';
 
 import React, { useState, useSyncExternalStore } from 'react';
-import { Habit, HabitCategory, HabitFrequency, HabitType, HabitNature } from '../lib/types';
+import {
+  Habit,
+  HabitCategory,
+  HabitFrequency,
+  HabitNature,
+  HabitTimeOfDay,
+  HabitType,
+} from '../lib/types';
 import { AVAILABLE_ICONS } from '../lib/utils/icons';
 import { DEFAULT_HABIT_COLOR, HABIT_CATEGORIES } from '../lib/utils/categories';
 import { getTimedUnitKind, isTimedHabit } from '../lib/utils/session-timer';
+import { HABIT_TIME_OF_DAY_OPTIONS, normalizeHabitTimeOfDay } from '../lib/utils/time-of-day';
 import {
   Archive,
   ChevronRight,
@@ -30,6 +38,7 @@ export interface HabitFormData {
   title: string;
   description: string;
   category: HabitCategory;
+  time_of_day?: HabitTimeOfDay;
   color: string;
   icon: string;
   type: HabitType;
@@ -101,6 +110,7 @@ export function shouldExpandHabitDetails(editingHabit?: Habit | null): boolean {
     editingHabit.description?.trim() ||
     editingHabit.type === 'number' ||
     editingHabit.category !== defaultCategory ||
+    (editingHabit.time_of_day && editingHabit.time_of_day !== 'anytime') ||
     (editingHabit.icon && editingHabit.icon !== defaultIcon) ||
     (defaultNat === 'dont' && editingHabit.replacement_habit_id)
   );
@@ -137,6 +147,9 @@ function HabitModalDialog({
   const [description, setDescription] = useState(editingHabit?.description || '');
   const [category, setCategory] = useState<HabitCategory>(
     editingHabit?.category || (defaultNat === 'dont' ? 'health' : 'productivity')
+  );
+  const [timeOfDay, setTimeOfDay] = useState<HabitTimeOfDay>(
+    normalizeHabitTimeOfDay(editingHabit?.time_of_day)
   );
   const color = editingHabit?.color?.trim() || DEFAULT_HABIT_COLOR;
   const [icon, setIcon] = useState(
@@ -223,6 +236,7 @@ function HabitModalDialog({
       title: title.trim(),
       description: description.trim(),
       category,
+      time_of_day: timeOfDay,
       color,
       icon,
       type,
@@ -556,8 +570,8 @@ function HabitModalDialog({
               <span className="block text-sm font-medium text-main">Customize details</span>
               <span className="mt-0.5 block text-xs text-sub">
                 {isSmViewport
-                  ? 'Notes, category, count target, symbol'
-                  : 'Notes, category, count target'}
+                  ? 'Notes, category, time of day, count target, symbol'
+                  : 'Notes, category, time of day, count target'}
               </span>
             </div>
             <ChevronRight
@@ -634,6 +648,31 @@ function HabitModalDialog({
                         }`}
                       >
                         {cat.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </fieldset>
+
+              {/* Time of day */}
+              <fieldset className="space-y-2 border-t border-subtle pt-4">
+                <legend className="text-xs font-medium text-sub">Time of day</legend>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {HABIT_TIME_OF_DAY_OPTIONS.map((option) => {
+                    const isSelected = timeOfDay === option.id;
+                    return (
+                      <button
+                        type="button"
+                        key={option.id}
+                        aria-pressed={isSelected}
+                        onClick={() => setTimeOfDay(option.id)}
+                        className={`min-h-[44px] rounded-[8px] border px-3 text-xs font-medium transition-colors ${
+                          isSelected
+                            ? 'border-accent bg-accent-soft text-main'
+                            : 'border-control bg-input text-sub hover:border-strong hover:text-main'
+                        }`}
+                      >
+                        {option.label}
                       </button>
                     );
                   })}

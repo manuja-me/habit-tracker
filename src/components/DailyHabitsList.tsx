@@ -1,10 +1,20 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, Plus, RotateCcw, Trash2, Upload, X } from 'lucide-react';
-import { Habit, HabitLog, HabitLogStatus } from '../lib/types';
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Plus,
+  RotateCcw,
+  Search,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import { Habit, HabitLog, HabitLogStatus, HabitTimeOfDay } from '../lib/types';
 import { isWeeklyQuotaHabit } from '../lib/utils/date';
-import { calculateHabitStats, getWeeklyQuotaProgress } from '../lib/utils/streaks';
+import { calculateHabitStats, getWeeklyQuotaProgress, isDaySuccessful } from '../lib/utils/streaks';
 import { calculateWeaningStatusMap } from '../lib/utils/tapering';
 import { DEFAULT_HABIT_COLOR, getHabitCategoryLabel } from '../lib/utils/categories';
 import {
@@ -21,6 +31,12 @@ import {
   type HabitSection,
   type ReorderDirection,
 } from '../lib/utils/habit-reorder';
+import {
+  groupBuildHabitsByTimeOfDay,
+  hasNonDefaultTimeOfDay,
+  normalizeHabitTimeOfDay,
+  type CollapsedSectionsMap,
+} from '../lib/utils/time-of-day';
 import { MinimalHabitItem } from './MinimalHabitItem';
 import type { HabitFormData } from './HabitModal';
 import type { FocusTarget } from './ui/focusManagement';
@@ -99,13 +115,19 @@ interface DragState {
 interface DailyHabitsListProps {
   habits: Habit[];
   displayedDailyHabits: Habit[];
+  navigableDailyHabits?: Habit[];
   doHabits: Habit[];
   dontHabits: Habit[];
   statusFilter?: HabitStatusFilter;
   categoryFilter?: HabitCategoryFilter;
   onSelectStatusFilter?: (status: HabitStatusFilter) => void;
   onSelectCategoryFilter?: (category: HabitCategoryFilter) => void;
+  searchQuery?: string;
+  onSearchQueryChange?: (query: string) => void;
   onResetFilters?: () => void;
+  collapsedSections?: CollapsedSectionsMap;
+  onToggleSection?: (section: HabitTimeOfDay) => void;
+  onChangeHabitTimeOfDay?: (habitId: string, timeOfDay: HabitTimeOfDay) => void;
   logs: Record<string, HabitLog>;
   statsMap: Record<string, ReturnType<typeof calculateHabitStats>>;
   selectedDate: string;
@@ -148,6 +170,7 @@ const STATUS_FILTER_OPTIONS: readonly { id: HabitStatusFilter; label: string }[]
   { id: 'completed', label: 'Completed' },
 ];
 
+const EMPTY_COLLAPSED_SECTIONS: CollapsedSectionsMap = {};
 const CATEGORY_POPOVER_ID = 'daily-category-filter-popover';
 
 const EMPTY_STATS = {
@@ -163,13 +186,19 @@ const EMPTY_STATS = {
 export function DailyHabitsList({
   habits,
   displayedDailyHabits,
+  navigableDailyHabits,
   doHabits,
   dontHabits,
   statusFilter = 'all',
   categoryFilter = 'all',
   onSelectStatusFilter,
   onSelectCategoryFilter,
+  searchQuery = '',
+  onSearchQueryChange,
   onResetFilters,
+  collapsedSections = EMPTY_COLLAPSED_SECTIONS,
+  onToggleSection,
+  onChangeHabitTimeOfDay,
   logs,
   statsMap,
   selectedDate,
@@ -232,6 +261,8 @@ export function DailyHabitsList({
       listContainerRef,
     ];
   }, []);
+
+  const effectiveNavigableHabits = navigableDailyHabits ?? displayedDailyHabits;
 
   const closeCategoryMenu = useCallback((returnFocus = false) => {
     setIsCategoryMenuOpen(false);
@@ -324,7 +355,7 @@ export function DailyHabitsList({
       return;
     }
     lastHandledFocusRequestIdRef.current = focusRequestId;
-    const targetHabit = displayedDailyHabits[safeFocusedIndex];
+    const targetHabit = effectiveNavigableHabits[safeFocusedIndex];
     if (!targetHabit) return;
     const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
     if (
@@ -334,7 +365,7 @@ export function DailyHabitsList({
       return;
     }
     toggleButtonRefs.current.get(targetHabit.id)?.focus();
-  }, [focusRequestId, displayedDailyHabits, safeFocusedIndex]);
+  }, [focusRequestId, effectiveNavigableHabits, safeFocusedIndex]);
 
   const weaningStatusMap = useMemo(
     () => calculateWeaningStatusMap(dontHabits, logs),
@@ -353,11 +384,11 @@ export function DailyHabitsList({
 
   const habitIndexMap = useMemo(() => {
     const map = new Map<string, number>();
-    displayedDailyHabits.forEach((h, index) => {
+    effectiveNavigableHabits.forEach((h, index) => {
       map.set(h.id, index);
     });
     return map;
-  }, [displayedDailyHabits]);
+  }, [effectiveNavigableHabits]);
 
   const habitsById = useMemo(() => {
     const map = new Map<string, Habit>();
@@ -366,6 +397,13 @@ export function DailyHabitsList({
     });
     return map;
   }, [habits]);
+
+  const useTimeOfDaySections = useMemo(() => hasNonDefaultTimeOfDay(doHabits), [doHabits]);
+
+  const buildSections = useMemo(() => {
+    if (!useTimeOfDaySections) return [];
+    return groupBuildHabitsByTimeOfDay(doHabits);
+  }, [useTimeOfDaySections, doHabits]);
 
   const handleFocusRow = useCallback(
     (habitId: string) => {
@@ -556,11 +594,23 @@ export function DailyHabitsList({
       if (!result.moved) return;
 
       onReorderHabits(result.habits);
+
+      const movedHabit = habitsById.get(draggedId);
+      const targetHabit = habitsById.get(targetId);
+      if (
+        movedHabit &&
+        targetHabit &&
+        section === 'do' &&
+        normalizeHabitTimeOfDay(movedHabit.time_of_day) !==
+          normalizeHabitTimeOfDay(targetHabit.time_of_day)
+      ) {
+        onChangeHabitTimeOfDay?.(movedHabit.id, normalizeHabitTimeOfDay(targetHabit.time_of_day));
+      }
+
       const nextGlobalIndex =
         section === 'dont' ? doHabits.length + result.toSectionIndex : result.toSectionIndex;
       onFocusIndex?.(nextGlobalIndex);
 
-      const movedHabit = habitsById.get(draggedId);
       if (movedHabit) {
         const sectionLabel = section === 'dont' ? 'Quit' : 'Build';
         setLocalAnnouncement({
@@ -569,7 +619,15 @@ export function DailyHabitsList({
         });
       }
     },
-    [doHabits, dontHabits, habits, habitsById, onFocusIndex, onReorderHabits]
+    [
+      doHabits,
+      dontHabits,
+      habits,
+      habitsById,
+      onChangeHabitTimeOfDay,
+      onFocusIndex,
+      onReorderHabits,
+    ]
   );
 
   const handleReorderPointerCancel = useCallback(
@@ -586,11 +644,37 @@ export function DailyHabitsList({
       ? (localAnnouncement?.text ?? '')
       : (reorderAnnouncement?.text ?? '');
 
+  const handleReset = useCallback(() => {
+    if (onResetFilters) {
+      onResetFilters();
+      return;
+    }
+    onSelectStatusFilter?.('all');
+    onSelectCategoryFilter?.('all');
+    onSearchQueryChange?.('');
+  }, [onResetFilters, onSelectStatusFilter, onSelectCategoryFilter, onSearchQueryChange]);
+
   const handleMoveHabit = useCallback(
     (habitId: string, direction: ReorderDirection) => {
       const isQuitSection = dontHabits.some((h) => h.id === habitId);
-      const sectionHabits = isQuitSection ? dontHabits : doHabits;
-      const sectionLabel = isQuitSection ? 'Quit' : 'Build';
+      let sectionHabits: Habit[];
+      let sectionLabel: string;
+
+      if (isQuitSection) {
+        sectionHabits = dontHabits;
+        sectionLabel = 'Quit';
+      } else if (useTimeOfDaySections) {
+        const matchedSection = buildSections.find((section) =>
+          section.habits.some((h) => h.id === habitId)
+        );
+        if (!matchedSection) return;
+        sectionHabits = matchedSection.habits;
+        sectionLabel = matchedSection.label;
+      } else {
+        sectionHabits = doHabits;
+        sectionLabel = 'Build';
+      }
+
       const currentIndex = sectionHabits.findIndex((h) => h.id === habitId);
       if (currentIndex === -1) return;
 
@@ -605,9 +689,10 @@ export function DailyHabitsList({
         text: `Moved ${movedHabit.title} to position ${nextPosition} of ${sectionHabits.length} in ${sectionLabel}.`,
       });
     },
-    [habits, doHabits, dontHabits, onReorderHabits]
+    [habits, doHabits, dontHabits, useTimeOfDaySections, buildSections, onReorderHabits]
   );
 
+  const trimmedSearch = searchQuery.trim();
   const activeCategories = useMemo(() => getActiveHabitCategories(habits), [habits]);
 
   const popoverCategories = useMemo(() => {
@@ -628,260 +713,357 @@ export function DailyHabitsList({
   const activeCategoryLabel =
     categoryFilter !== 'all' ? getHabitCategoryLabel(categoryFilter) : null;
 
-  const emptyStateData = getDailyEmptyState({
-    totalHabitsCount: habits.length,
-    statusFilter,
-    categoryFilter,
-  });
+  const emptyStateData = trimmedSearch
+    ? {
+        title: `No habits match “${trimmedSearch}”`,
+        body: 'Try a different search term or reset your active filters.',
+        actionLabel: 'Reset filters',
+        isFilteredEmpty: true,
+        primary: false,
+      }
+    : getDailyEmptyState({
+        totalHabitsCount: habits.length,
+        statusFilter,
+        categoryFilter,
+      });
 
   const handleEmptyStateAction = () => {
     if (emptyStateData.isFilteredEmpty) {
-      if (onResetFilters) {
-        onResetFilters();
-      } else {
-        onSelectStatusFilter?.('all');
-        onSelectCategoryFilter?.('all');
-      }
+      handleReset();
       return;
     }
     onOpenAddModal('do');
   };
 
-  const renderLedgerSection = (
+  const renderHabitRows = (sectionHabits: Habit[], section?: HabitSection) => (
+    <div
+      role="list"
+      data-habit-section-list={section}
+      className="divide-y divide-(--border-subtle) border-t border-b border-main bg-card"
+    >
+      {sectionHabits.map((habit, sectionIndex) => {
+        const globalIdx = habitIndexMap.get(habit.id);
+        const replacementHabit =
+          habit.nature === 'dont' && habit.replacement_habit_id
+            ? (habitsById.get(habit.replacement_habit_id) ?? null)
+            : null;
+        const isReplacementCompleted = replacementHabit
+          ? Boolean(logs[`${replacementHabit.id}_${selectedDate}`]?.completed)
+          : false;
+        const isDragging = dragState?.draggedHabitId === habit.id;
+        const dropPosition = dragState?.overHabitId === habit.id ? dragState.dropPosition : null;
+        const weeklyProgress = weeklyProgressMap[habit.id];
+
+        return (
+          <MinimalHabitItem
+            key={habit.id}
+            habit={habit}
+            log={logs[`${habit.id}_${selectedDate}`]}
+            stats={statsMap[habit.id] || EMPTY_STATS}
+            weaningStatus={weaningStatusMap[habit.id]}
+            weeklyQuotaCompleted={weeklyProgress?.completed}
+            weeklyQuotaTarget={weeklyProgress?.target}
+            replacementHabit={replacementHabit}
+            isReplacementCompleted={isReplacementCompleted}
+            dateStr={selectedDate}
+            isFocused={globalIdx === safeFocusedIndex}
+            isDraggable={true}
+            isDragging={isDragging}
+            dropPosition={dropPosition}
+            canMoveUp={sectionIndex > 0}
+            canMoveDown={sectionIndex < sectionHabits.length - 1}
+            sectionIndex={sectionIndex}
+            onRegisterToggleButton={registerToggleButton}
+            onFocusRow={handleFocusRow}
+            onMoveHabit={handleMoveHabit}
+            onBeforeOpenReorderMenu={handleBeforeOpenReorderMenu}
+            onToggle={onToggleHabit}
+            onInspect={onInspectHabit}
+            onEdit={onEditHabit}
+            onArchive={onArchiveHabit}
+            onDelete={onDeleteHabit}
+            getDeleteFocusFallback={getDeleteFocusFallback}
+            onReorderPointerDown={handleReorderPointerDown}
+            onReorderPointerMove={handleReorderPointerMove}
+            onReorderPointerUp={handleReorderPointerUp}
+            onReorderPointerCancel={handleReorderPointerCancel}
+            timerSession={timerSessions?.[habit.id] ?? null}
+            isTimerPopoverOpen={openTimerHabitId === habit.id}
+            onStartTimer={onStartTimer}
+            onPauseTimer={onPauseTimer}
+            onResumeTimer={onResumeTimer}
+            onResetTimer={onResetTimer}
+            onCommitTimer={onCommitTimer}
+            onToggleTimerPopover={onToggleTimerPopover}
+            onCloseTimerPopover={onCloseTimerPopover}
+          />
+        );
+      })}
+    </div>
+  );
+
+  const countCompletedInSection = (sectionHabits: Habit[]) => {
+    let completed = 0;
+    for (const habit of sectionHabits) {
+      if (isDaySuccessful(habit, selectedDate, logs)) {
+        completed++;
+      }
+    }
+    return completed;
+  };
+
+  const renderStaticLedgerSection = (
     sectionHabits: Habit[],
     heading: string,
     headingId: string,
     section: HabitSection
-  ) => (
-    <section aria-labelledby={headingId} className="space-y-2">
-      <div className="flex items-baseline justify-between gap-2 px-0.5">
-        <h2 id={headingId} className="font-serif text-lg font-medium tracking-[-0.01em] text-main">
-          {heading}
+  ) => {
+    const completedInSection = countCompletedInSection(sectionHabits);
+    return (
+      <section aria-labelledby={headingId} className="space-y-2">
+        <div className="flex items-baseline justify-between gap-2 px-0.5">
+          <h2
+            id={headingId}
+            className="font-serif text-lg font-medium tracking-[-0.01em] text-main"
+          >
+            {heading}
+          </h2>
+          <span className="font-mono text-xs tabular-nums text-muted">
+            {completedInSection}/{sectionHabits.length}
+          </span>
+        </div>
+
+        {renderHabitRows(sectionHabits, section)}
+      </section>
+    );
+  };
+
+  const renderCollapsibleTimeOfDaySection = (
+    sectionId: HabitTimeOfDay,
+    sectionHabits: Habit[],
+    heading: string
+  ) => {
+    const headingId = `habits-section-${sectionId}`;
+    const panelId = `habits-panel-${sectionId}`;
+    const isCollapsed = Boolean(collapsedSections[sectionId]);
+    const completedInSection = countCompletedInSection(sectionHabits);
+
+    return (
+      <section key={sectionId} aria-labelledby={headingId} className="space-y-2">
+        <h2 id={headingId} className="m-0">
+          <button
+            type="button"
+            aria-expanded={!isCollapsed}
+            aria-controls={panelId}
+            onClick={() => onToggleSection?.(sectionId)}
+            className="group flex w-full min-h-[44px] sm:min-h-[36px] items-center justify-between gap-2 rounded-[8px] px-1 py-1 text-left transition-colors hover:bg-subtle/40"
+          >
+            <span className="flex items-center gap-1.5">
+              {isCollapsed ? (
+                <ChevronRight
+                  className="h-4 w-4 text-muted transition-colors group-hover:text-main"
+                  aria-hidden="true"
+                />
+              ) : (
+                <ChevronDown
+                  className="h-4 w-4 text-muted transition-colors group-hover:text-main"
+                  aria-hidden="true"
+                />
+              )}
+              <span className="font-serif text-lg font-medium tracking-[-0.01em] text-main">
+                {heading}
+              </span>
+            </span>
+            <span className="font-mono text-xs tabular-nums text-muted">
+              {completedInSection}/{sectionHabits.length}
+            </span>
+          </button>
         </h2>
-        <span className="font-mono text-xs tabular-nums text-muted">{sectionHabits.length}</span>
-      </div>
 
-      <div
-        role="list"
-        data-habit-section-list={section}
-        className="divide-y divide-(--border-subtle) border-t border-b border-main bg-card"
-      >
-        {sectionHabits.map((habit, sectionIndex) => {
-          const globalIdx = habitIndexMap.get(habit.id);
-          const replacementHabit =
-            habit.nature === 'dont' && habit.replacement_habit_id
-              ? (habitsById.get(habit.replacement_habit_id) ?? null)
-              : null;
-          const isReplacementCompleted = replacementHabit
-            ? Boolean(logs[`${replacementHabit.id}_${selectedDate}`]?.completed)
-            : false;
-          const isDragging = dragState?.draggedHabitId === habit.id;
-          const dropPosition = dragState?.overHabitId === habit.id ? dragState.dropPosition : null;
-          const weeklyProgress = weeklyProgressMap[habit.id];
-
-          return (
-            <MinimalHabitItem
-              key={habit.id}
-              habit={habit}
-              log={logs[`${habit.id}_${selectedDate}`]}
-              stats={statsMap[habit.id] || EMPTY_STATS}
-              weaningStatus={weaningStatusMap[habit.id]}
-              weeklyQuotaCompleted={weeklyProgress?.completed}
-              weeklyQuotaTarget={weeklyProgress?.target}
-              replacementHabit={replacementHabit}
-              isReplacementCompleted={isReplacementCompleted}
-              dateStr={selectedDate}
-              isFocused={globalIdx === safeFocusedIndex}
-              isDraggable={true}
-              isDragging={isDragging}
-              dropPosition={dropPosition}
-              canMoveUp={sectionIndex > 0}
-              canMoveDown={sectionIndex < sectionHabits.length - 1}
-              sectionIndex={sectionIndex}
-              onRegisterToggleButton={registerToggleButton}
-              onFocusRow={handleFocusRow}
-              onMoveHabit={handleMoveHabit}
-              onBeforeOpenReorderMenu={handleBeforeOpenReorderMenu}
-              onToggle={onToggleHabit}
-              onInspect={onInspectHabit}
-              onEdit={onEditHabit}
-              onArchive={onArchiveHabit}
-              onDelete={onDeleteHabit}
-              getDeleteFocusFallback={getDeleteFocusFallback}
-              onReorderPointerDown={handleReorderPointerDown}
-              onReorderPointerMove={handleReorderPointerMove}
-              onReorderPointerUp={handleReorderPointerUp}
-              onReorderPointerCancel={handleReorderPointerCancel}
-              timerSession={timerSessions?.[habit.id] ?? null}
-              isTimerPopoverOpen={openTimerHabitId === habit.id}
-              onStartTimer={onStartTimer}
-              onPauseTimer={onPauseTimer}
-              onResumeTimer={onResumeTimer}
-              onResetTimer={onResetTimer}
-              onCommitTimer={onCommitTimer}
-              onToggleTimerPopover={onToggleTimerPopover}
-              onCloseTimerPopover={onCloseTimerPopover}
-            />
-          );
-        })}
-      </div>
-    </section>
-  );
+        {!isCollapsed && <div id={panelId}>{renderHabitRows(sectionHabits)}</div>}
+      </section>
+    );
+  };
 
   return (
-    <div
-      ref={listContainerRef}
-      tabIndex={-1}
-      className="xl:col-span-7 space-y-5 focus:outline-none"
-    >
+    <div ref={listContainerRef} tabIndex={-1} className="space-y-5 focus:outline-none">
       <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
         {activeAnnouncement}
       </div>
-
-      {/* Single-line Composable Filter Bar (hidden when zero habits exist) */}
+      {/* Composable Filter Bar & Inline Search (hidden when zero habits exist) */}
       {!isFirstRun && (
-        <div className="flex items-center justify-between gap-2 border-b border-subtle pb-1">
-          <div
-            role="group"
-            aria-label="Filter habits by status"
-            className="flex items-center gap-0.5 sm:gap-1 min-w-0"
-          >
-            {STATUS_FILTER_OPTIONS.map((option) => {
-              const active = !isArchivedFilter && statusFilter === option.id;
-              return (
+        <div className="space-y-3">
+          <div className="flex items-center justify-between gap-2 border-b border-subtle pb-1">
+            <div
+              role="group"
+              aria-label="Filter habits by status"
+              className="flex items-center gap-0.5 sm:gap-1 min-w-0"
+            >
+              {STATUS_FILTER_OPTIONS.map((option) => {
+                const active = !isArchivedFilter && statusFilter === option.id;
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => {
+                      setIsShowingArchived(false);
+                      onSelectStatusFilter?.(option.id);
+                    }}
+                    className={`relative min-h-[44px] min-w-[44px] px-2 sm:px-3 text-[13px] sm:text-sm font-sans font-medium whitespace-nowrap transition-colors touch-manipulation -mb-[5px] border-b-2 ${
+                      active
+                        ? 'text-accent border-accent'
+                        : 'text-sub hover:text-main border-transparent'
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+              {archivedHabits.length > 0 ? (
                 <button
-                  key={option.id}
                   type="button"
-                  aria-pressed={active}
-                  onClick={() => {
-                    setIsShowingArchived(false);
-                    onSelectStatusFilter?.(option.id);
-                  }}
-                  className={`relative min-h-[44px] min-w-[44px] px-2 sm:px-3 text-[13px] sm:text-sm font-sans font-medium whitespace-nowrap transition-colors touch-manipulation -mb-[5px] border-b-2 ${
-                    active
+                  aria-pressed={isArchivedFilter}
+                  onClick={() => setIsShowingArchived(true)}
+                  className={`relative inline-flex items-center gap-1.5 min-h-[44px] min-w-[44px] px-2 sm:px-3 text-[13px] sm:text-sm font-sans font-medium whitespace-nowrap transition-colors touch-manipulation -mb-[5px] border-b-2 ${
+                    isArchivedFilter
                       ? 'text-accent border-accent'
                       : 'text-sub hover:text-main border-transparent'
                   }`}
                 >
-                  {option.label}
+                  <span>Archived</span>
+                  <span className="font-mono text-xs tabular-nums text-muted">
+                    {archivedHabits.length}
+                  </span>
                 </button>
-              );
-            })}
-            {archivedHabits.length > 0 ? (
-              <button
-                type="button"
-                aria-pressed={isArchivedFilter}
-                onClick={() => setIsShowingArchived(true)}
-                className={`relative inline-flex items-center gap-1.5 min-h-[44px] min-w-[44px] px-2 sm:px-3 text-[13px] sm:text-sm font-sans font-medium whitespace-nowrap transition-colors touch-manipulation -mb-[5px] border-b-2 ${
-                  isArchivedFilter
-                    ? 'text-accent border-accent'
-                    : 'text-sub hover:text-main border-transparent'
-                }`}
-              >
-                <span>Archived</span>
-                <span className="font-mono text-xs tabular-nums text-muted">
-                  {archivedHabits.length}
-                </span>
-              </button>
-            ) : null}
-          </div>
-
-          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-            <div ref={categoryContainerRef} className="relative">
-              <button
-                ref={categoryTriggerRef}
-                type="button"
-                aria-haspopup="menu"
-                aria-expanded={isCategoryMenuOpen}
-                aria-controls={isCategoryMenuOpen ? CATEGORY_POPOVER_ID : undefined}
-                aria-label={
-                  activeCategoryLabel
-                    ? `Category: ${activeCategoryLabel}. Change category filter`
-                    : 'Filter habits by category'
-                }
-                onClick={() => setIsCategoryMenuOpen((open) => !open)}
-                className={`inline-flex min-h-[44px] min-w-[44px] items-center gap-1 rounded-full border px-2.5 sm:px-3 text-xs font-medium whitespace-nowrap transition-colors touch-manipulation ${
-                  activeCategoryLabel
-                    ? 'border-accent bg-accent-soft text-accent'
-                    : 'border-control bg-card text-sub hover:border-strong hover:text-main'
-                }`}
-              >
-                {activeCategoryLabel ? (
-                  <>
-                    <span className="hidden sm:inline">Category: </span>
-                    <span className="max-w-[78px] sm:max-w-none truncate">
-                      {activeCategoryLabel}
-                    </span>
-                  </>
-                ) : (
-                  <span>Category</span>
-                )}
-                <ChevronDown
-                  className={`w-3.5 h-3.5 shrink-0 transition-transform ${
-                    isCategoryMenuOpen ? 'rotate-180' : ''
-                  }`}
-                  aria-hidden="true"
-                />
-              </button>
-
-              {isCategoryMenuOpen && (
-                <div
-                  ref={categoryMenuRef}
-                  id={CATEGORY_POPOVER_ID}
-                  role="menu"
-                  aria-label="Filter habits by category"
-                  onKeyDown={handleCategoryMenuKeyDown}
-                  className="absolute right-0 top-12 z-30 w-52 rounded-[12px] border border-main bg-card py-1 shadow-dialog dialog-panel-in"
-                >
-                  {popoverCategories.map((category) => {
-                    const isSelected = categoryFilter === category.id;
-                    return (
-                      <button
-                        key={category.id}
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={isSelected}
-                        onClick={() => {
-                          onSelectCategoryFilter?.(isSelected ? 'all' : category.id);
-                          closeCategoryMenu(true);
-                        }}
-                        className={`flex w-full min-h-[44px] items-center justify-between gap-2 px-3.5 text-left text-sm transition-colors touch-manipulation ${
-                          isSelected
-                            ? 'bg-accent-soft font-medium text-accent'
-                            : 'text-main hover:bg-subtle'
-                        }`}
-                      >
-                        <span className="truncate">{category.label}</span>
-                        {isSelected && <Check className="w-4 h-4 shrink-0" aria-hidden="true" />}
-                      </button>
-                    );
-                  })}
-
-                  {categoryFilter !== 'all' && (
-                    <>
-                      <div role="separator" className="my-1 border-t border-subtle" />
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          onSelectCategoryFilter?.('all');
-                          closeCategoryMenu(true);
-                        }}
-                        className="flex w-full min-h-[44px] items-center justify-between gap-2 px-3.5 text-left text-sm font-medium text-accent hover:bg-subtle transition-colors touch-manipulation"
-                      >
-                        <span>Clear</span>
-                        <X className="w-4 h-4 shrink-0" aria-hidden="true" />
-                      </button>
-                    </>
-                  )}
-                </div>
-              )}
+              ) : null}
             </div>
 
-            <span className="font-mono text-[11px] sm:text-xs tabular-nums text-muted whitespace-nowrap">
-              {displayedDailyHabits.length} {displayedDailyHabits.length === 1 ? 'habit' : 'habits'}
-            </span>
+            <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+              <div ref={categoryContainerRef} className="relative">
+                <button
+                  ref={categoryTriggerRef}
+                  type="button"
+                  aria-haspopup="menu"
+                  aria-expanded={isCategoryMenuOpen}
+                  aria-controls={isCategoryMenuOpen ? CATEGORY_POPOVER_ID : undefined}
+                  aria-label={
+                    activeCategoryLabel
+                      ? `Category: ${activeCategoryLabel}. Change category filter`
+                      : 'Filter habits by category'
+                  }
+                  onClick={() => setIsCategoryMenuOpen((open) => !open)}
+                  className={`inline-flex min-h-[44px] min-w-[44px] items-center gap-1 rounded-full border px-2.5 sm:px-3 text-xs font-medium whitespace-nowrap transition-colors touch-manipulation ${
+                    activeCategoryLabel
+                      ? 'border-accent bg-accent-soft text-accent'
+                      : 'border-control bg-card text-sub hover:border-strong hover:text-main'
+                  }`}
+                >
+                  {activeCategoryLabel ? (
+                    <>
+                      <span className="hidden sm:inline">Category: </span>
+                      <span className="max-w-[78px] sm:max-w-none truncate">
+                        {activeCategoryLabel}
+                      </span>
+                    </>
+                  ) : (
+                    <span>Category</span>
+                  )}
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 shrink-0 transition-transform ${
+                      isCategoryMenuOpen ? 'rotate-180' : ''
+                    }`}
+                    aria-hidden="true"
+                  />
+                </button>
+
+                {isCategoryMenuOpen && (
+                  <div
+                    ref={categoryMenuRef}
+                    id={CATEGORY_POPOVER_ID}
+                    role="menu"
+                    aria-label="Filter habits by category"
+                    onKeyDown={handleCategoryMenuKeyDown}
+                    className="absolute right-0 top-12 z-30 w-52 rounded-[12px] border border-main bg-card py-1 shadow-dialog dialog-panel-in"
+                  >
+                    {popoverCategories.map((category) => {
+                      const isSelected = categoryFilter === category.id;
+                      return (
+                        <button
+                          key={category.id}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={isSelected}
+                          onClick={() => {
+                            onSelectCategoryFilter?.(isSelected ? 'all' : category.id);
+                            closeCategoryMenu(true);
+                          }}
+                          className={`flex w-full min-h-[44px] items-center justify-between gap-2 px-3.5 text-left text-sm transition-colors touch-manipulation ${
+                            isSelected
+                              ? 'bg-accent-soft font-medium text-accent'
+                              : 'text-main hover:bg-subtle'
+                          }`}
+                        >
+                          <span className="truncate">{category.label}</span>
+                          {isSelected && <Check className="w-4 h-4 shrink-0" aria-hidden="true" />}
+                        </button>
+                      );
+                    })}
+
+                    {categoryFilter !== 'all' && (
+                      <>
+                        <div role="separator" className="my-1 border-t border-subtle" />
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            onSelectCategoryFilter?.('all');
+                            closeCategoryMenu(true);
+                          }}
+                          className="flex w-full min-h-[44px] items-center justify-between gap-2 px-3.5 text-left text-sm font-medium text-accent hover:bg-subtle transition-colors touch-manipulation"
+                        >
+                          <span>Clear</span>
+                          <X className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <span className="font-mono text-[11px] sm:text-xs tabular-nums text-muted whitespace-nowrap">
+                {displayedDailyHabits.length}{' '}
+                {displayedDailyHabits.length === 1 ? 'habit' : 'habits'}
+              </span>
+            </div>
           </div>
+
+          {!isArchivedFilter && (
+            <div className="relative">
+              <Search
+                className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
+                aria-hidden="true"
+              />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => onSearchQueryChange?.(e.target.value)}
+                placeholder="Search habits..."
+                aria-label="Search habits"
+                className="w-full min-h-[44px] sm:min-h-[38px] rounded-[8px] border border-main bg-input pl-8 pr-11 sm:pr-9 text-sm font-sans text-main placeholder:text-muted transition-colors focus:border-accent focus:outline-none"
+              />
+              {searchQuery.length > 0 && (
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  onClick={() => onSearchQueryChange?.('')}
+                  className="absolute right-0.5 top-1/2 -translate-y-1/2 flex min-h-[44px] min-w-[44px] sm:min-h-[32px] sm:min-w-[32px] items-center justify-center rounded-[6px] text-muted hover:text-main transition-colors"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -987,13 +1169,12 @@ export function DailyHabitsList({
                   key={starter.title}
                   type="button"
                   onClick={() => {
-                    if (statusFilter !== 'all' || categoryFilter !== 'all') {
-                      if (onResetFilters) {
-                        onResetFilters();
-                      } else {
-                        onSelectStatusFilter?.('all');
-                        onSelectCategoryFilter?.('all');
-                      }
+                    if (
+                      statusFilter !== 'all' ||
+                      categoryFilter !== 'all' ||
+                      trimmedSearch.length > 0
+                    ) {
+                      handleReset();
                     }
                     onQuickAddHabit?.(starter);
                   }}
@@ -1030,12 +1211,20 @@ export function DailyHabitsList({
           </div>
         </div>
       ) : (
-        <div data-habit-list-container="true" className="space-y-7">
+        <div data-habit-list-container="true" className="space-y-6">
           {doHabits.length > 0 &&
-            renderLedgerSection(doHabits, 'Build', 'habits-section-build', 'do')}
+            (useTimeOfDaySections ? (
+              <div data-habit-section-list="do" className="space-y-6">
+                {buildSections.map((section) =>
+                  renderCollapsibleTimeOfDaySection(section.id, section.habits, section.label)
+                )}
+              </div>
+            ) : (
+              renderStaticLedgerSection(doHabits, 'Build', 'habits-section-build', 'do')
+            ))}
 
           {dontHabits.length > 0 &&
-            renderLedgerSection(dontHabits, 'Quit', 'habits-section-quit', 'dont')}
+            renderStaticLedgerSection(dontHabits, 'Quit', 'habits-section-quit', 'dont')}
         </div>
       )}
     </div>
