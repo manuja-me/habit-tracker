@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { format, getDay, subDays } from 'date-fns';
 import { Award, Check, Flame, Lock } from 'lucide-react';
-import { useHabitStore } from '../lib/store';
+import { loadHistoricalLogs, shallowEqual, useHabitStoreSelector } from '../lib/store';
 import { Habit, HabitLog, HabitStats } from '../lib/types';
 import {
   getTodayDateString,
@@ -65,14 +65,15 @@ export function AnalyticsView({
   profile: propProfile,
   statsMap,
 }: AnalyticsViewProps) {
-  const {
-    isLoadingHistory,
-    isHistoryLoaded,
-    historyError,
-    currentUser,
-    isCloudReady,
-    loadHistoricalLogs,
-  } = useHabitStore();
+  const { isLoadingHistory, isHistoryLoaded, historyError, hasCloudUser } = useHabitStoreSelector(
+    (state) => ({
+      isLoadingHistory: state.isLoadingHistory,
+      isHistoryLoaded: state.isHistoryLoaded,
+      historyError: state.historyError,
+      hasCloudUser: Boolean(state.currentUser) && state.isCloudReady,
+    }),
+    shallowEqual
+  );
   const [milestoneFilter, setMilestoneFilter] = useState<'all' | AchievementCategory>('all');
 
   const activeHabits = useMemo(() => habits.filter((h) => !h.archived), [habits]);
@@ -81,17 +82,14 @@ export function AnalyticsView({
     [activeHabits]
   );
   const showHistoryLoading =
-    hasOlderHabits &&
-    !isHistoryLoaded &&
-    !historyError &&
-    (isLoadingHistory || (Boolean(currentUser) && isCloudReady));
+    hasOlderHabits && !isHistoryLoaded && !historyError && (isLoadingHistory || hasCloudUser);
   const isLimitedTo60Days = Boolean(historyError) && !isHistoryLoaded;
 
   useEffect(() => {
     if (hasOlderHabits) {
       void loadHistoricalLogs();
     }
-  }, [hasOlderHabits, loadHistoricalLogs]);
+  }, [hasOlderHabits]);
 
   const todayStr = getTodayDateString();
   const profile = useMemo(
@@ -571,7 +569,7 @@ export function AnalyticsView({
                 className={`min-h-[36px] px-3 rounded-[8px] text-xs font-medium whitespace-nowrap transition-colors border touch-manipulation ${
                   active
                     ? 'bg-accent text-[var(--accent-fg)] border-[var(--accent)]'
-                    : 'bg-input text-sub border-main hover:border-strong hover:text-main'
+                    : 'bg-input text-sub border-control hover:border-strong hover:text-main'
                 }`}
               >
                 {CATEGORY_LABELS[cat]}{' '}

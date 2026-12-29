@@ -2,8 +2,8 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Flame, LucideIcon } from 'lucide-react';
-import { useHabitStore } from '../lib/store';
-import { Habit, HabitLog, HabitStats, HeatmapDay } from '../lib/types';
+import { loadHistoricalLogs, shallowEqual, useHabitStoreSelector } from '../lib/store';
+import { Habit, HabitLog, HabitStats, HeatmapCalendarDay, HeatmapDay } from '../lib/types';
 import { getRecentHistoryWindowStartDate, hasHabitsOlderThanRecentWindow } from '../lib/utils/date';
 import { getHabitIcon } from '../lib/utils/icons';
 import {
@@ -30,6 +30,9 @@ interface SelectedDayDetail {
 
 const OVERALL_SCOPE_LABEL = 'All habits';
 const DAYS_PER_WEEK = 7;
+export const INITIAL_EAGER_HABIT_ROWS = 4;
+const ROW_OBSERVER_ROOT_MARGIN = '250px 0px';
+const EMPTY_HABIT_LOGS: Record<string, HabitLog> = Object.freeze({});
 
 const HEATMAP_LEVEL_VARS = [
   'var(--heatmap-0)',
@@ -39,9 +42,101 @@ const HEATMAP_LEVEL_VARS = [
   'var(--heatmap-4)',
 ] as const;
 
-function getCellBackground(level: number): string {
+const HEATMAP_LEVEL_CLASSES = [
+  'bg-[var(--heatmap-0)] border-subtle',
+  'bg-[var(--heatmap-1)] border-transparent',
+  'bg-[var(--heatmap-2)] border-transparent',
+  'bg-[var(--heatmap-3)] border-transparent',
+  'bg-[var(--heatmap-4)] border-transparent',
+] as const;
+
+function getCellLevelClass(level: number): string {
   const clamped = Math.min(4, Math.max(0, Math.round(level)));
-  return HEATMAP_LEVEL_VARS[clamped];
+  return HEATMAP_LEVEL_CLASSES[clamped];
+}
+
+function areLogSlicesEqual(
+  prev: Record<string, HabitLog>,
+  next: Record<string, HabitLog>
+): boolean {
+  const prevKeys = Object.keys(prev);
+  const nextKeys = Object.keys(next);
+  if (prevKeys.length !== nextKeys.length) {
+    return false;
+  }
+  for (let i = 0; i < nextKeys.length; i++) {
+    const key = nextKeys[i];
+    const prevLog = prev[key];
+    const nextLog = next[key];
+    if (prevLog === nextLog) {
+      continue;
+    }
+    if (
+      !prevLog ||
+      prevLog.completed !== nextLog.completed ||
+      prevLog.value !== nextLog.value ||
+      prevLog.status !== nextLog.status
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function partitionLogsByHabit(
+  logs: Record<string, HabitLog>,
+  prevSlices?: ReadonlyMap<string, Record<string, HabitLog>>
+): Map<string, Record<string, HabitLog>> {
+  const nextGrouped = new Map<string, Record<string, HabitLog>>();
+  for (const [key, log] of Object.entries(logs)) {
+    const habitId = log.habit_id;
+    let bucket = nextGrouped.get(habitId);
+    if (!bucket) {
+      bucket = {};
+      nextGrouped.set(habitId, bucket);
+    }
+    bucket[key] = log;
+  }
+
+  if (prevSlices && prevSlices.size > 0) {
+    for (const [habitId, nextBucket] of nextGrouped) {
+      const prevBucket = prevSlices.get(habitId);
+      if (prevBucket && areLogSlicesEqual(prevBucket, nextBucket)) {
+        nextGrouped.set(habitId, prevBucket);
+      }
+    }
+  }
+
+  return nextGrouped;
+}
+
+function createLogPartitioner() {
+  let lastLogs: Record<string, HabitLog> | null = null;
+  let lastSlices: Map<string, Record<string, HabitLog>> | undefined;
+
+  return (logs: Record<string, HabitLog>): Map<string, Record<string, HabitLog>> => {
+    if (lastLogs === logs && lastSlices) {
+      return lastSlices;
+    }
+    const nextSlices = partitionLogsByHabit(logs, lastSlices);
+    lastLogs = logs;
+    lastSlices = nextSlices;
+    return nextSlices;
+  };
+}
+
+function getDayIndexFromEventTarget(target: EventTarget | null): number | null {
+  const el = target as { closest?: (selector: string) => Element | null } | null;
+  const button = el?.closest?.('button[data-day-index]');
+  if (!button) {
+    return null;
+  }
+  const rawIndex = button.getAttribute('data-day-index');
+  if (rawIndex === null) {
+    return null;
+  }
+  const parsed = Number(rawIndex);
+  return Number.isInteger(parsed) && parsed >= 0 ? parsed : null;
 }
 
 export function getNextHeatmapCellIndex(
@@ -98,15 +193,7 @@ const HeatmapGrid = React.memo(function HeatmapGrid({
   recentWindowStartDate,
 }: HeatmapGridProps) {
   const [activeIndex, setActiveIndex] = useState<number>(() => Math.max(0, days.length - 1));
-  const cellRefs = useRef<(HTMLButtonElement | null)[]>([]);
-  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    const container = scrollContainerRef.current;
-    if (container) {
-      container.scrollLeft = container.scrollWidth;
-    }
-  }, []);
+  const gridRef = useRef<HTMLDivElement | null>(null);
 
   const safeActiveIndex = days.length === 0 ? -1 : Math.min(activeIndex, days.length - 1);
 
@@ -127,40 +214,83 @@ const HeatmapGrid = React.memo(function HeatmapGrid({
     return gridRows;
   }, [days]);
 
-  const selectDay = (day: HeatmapDay, index: number) => {
-    setActiveIndex(index);
-    onSelectDay(day, scopeLabel);
-  };
+  const selectDay = useCallback(
+    (day: HeatmapDay, index: number) => {
+      setActiveIndex(index);
+      onSelectDay(day, scopeLabel);
+    },
+    [onSelectDay, scopeLabel]
+  );
 
-  const handleKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
-    const nextIndex = getNextHeatmapCellIndex(index, event.key, days.length);
-    if (nextIndex === null) {
-      return;
-    }
+  const handleGridClick = useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      const index = getDayIndexFromEventTarget(event.target);
+      if (index === null) {
+        return;
+      }
+      const day = days[index];
+      if (day) {
+        selectDay(day, index);
+      }
+    },
+    [days, selectDay]
+  );
 
-    event.preventDefault();
-    const targetDay = days[nextIndex];
-    if (!targetDay) {
-      return;
-    }
+  const handleGridFocus = useCallback(
+    (event: React.FocusEvent<HTMLDivElement>) => {
+      const index = getDayIndexFromEventTarget(event.target);
+      if (index === null) {
+        return;
+      }
+      const day = days[index];
+      if (day) {
+        selectDay(day, index);
+      }
+    },
+    [days, selectDay]
+  );
 
-    selectDay(targetDay, nextIndex);
-    const targetButton = cellRefs.current[nextIndex];
-    if (targetButton) {
-      targetButton.focus();
-      targetButton.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-    }
-  };
+  const handleGridKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLDivElement>) => {
+      const index = getDayIndexFromEventTarget(event.target);
+      if (index === null) {
+        return;
+      }
+      const nextIndex = getNextHeatmapCellIndex(index, event.key, days.length);
+      if (nextIndex === null) {
+        return;
+      }
+
+      event.preventDefault();
+      const targetDay = days[nextIndex];
+      if (!targetDay) {
+        return;
+      }
+
+      selectDay(targetDay, nextIndex);
+      const targetButton = gridRef.current?.querySelector<HTMLButtonElement>(
+        `button[data-day-index="${nextIndex}"]`
+      );
+      if (targetButton) {
+        targetButton.focus();
+        targetButton.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+      }
+    },
+    [days, selectDay]
+  );
 
   return (
     <div
-      ref={scrollContainerRef}
-      className={`overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0 ${scrollPaddingClass}`}
+      className={`flex flex-row-reverse overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0 ${scrollPaddingClass}`}
     >
       <div
+        ref={gridRef}
         role="grid"
         aria-label={gridLabel}
         aria-busy={isLoadingOlderDays || undefined}
+        onClick={handleGridClick}
+        onFocus={handleGridFocus}
+        onKeyDown={handleGridKeyDown}
         className="inline-flex flex-col gap-0 min-w-max"
       >
         {rows.map((row, rowIdx) => (
@@ -187,14 +317,9 @@ const HeatmapGrid = React.memo(function HeatmapGrid({
               return (
                 <div key={day.date} role="gridcell" className="flex items-center justify-center">
                   <button
-                    ref={(el) => {
-                      cellRefs.current[index] = el;
-                    }}
                     type="button"
+                    data-day-index={index}
                     tabIndex={index === safeActiveIndex ? 0 : -1}
-                    onClick={() => selectDay(day, index)}
-                    onFocus={() => selectDay(day, index)}
-                    onKeyDown={(event) => handleKeyDown(event, index)}
                     aria-label={ariaText}
                     aria-pressed={isSelected}
                     className="min-w-6 min-h-6 w-6 h-6 p-0 flex items-center justify-center rounded-[4px] bg-transparent border-0 cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-inset"
@@ -204,19 +329,12 @@ const HeatmapGrid = React.memo(function HeatmapGrid({
                       className={`block w-3.5 h-3.5 rounded-[3px] border transition-transform duration-100 ${
                         isLoadingCell
                           ? 'border-subtle bg-subtle animate-pulse'
-                          : day.level === 0
-                            ? 'border-subtle'
-                            : 'border-transparent'
-                      } ${
+                          : getCellLevelClass(day.level)
+                      }${
                         isSelected
-                          ? 'ring-2 ring-[var(--accent)] ring-offset-1 ring-offset-[var(--bg-card)]'
+                          ? ' ring-2 ring-[var(--accent)] ring-offset-1 ring-offset-[var(--bg-card)]'
                           : ''
                       }`}
-                      style={
-                        isLoadingCell
-                          ? undefined
-                          : { backgroundColor: getCellBackground(day.level) }
-                      }
                     />
                   </button>
                 </div>
@@ -233,27 +351,89 @@ interface HabitHeatmapRowProps {
   habit: Habit;
   icon: LucideIcon;
   stats: HabitStats;
-  days: HeatmapDay[];
+  habitLogs: Record<string, HabitLog>;
+  calendarWindow: HeatmapCalendarDay[];
   selectedDate: string | null;
+  isIntersecting: boolean;
   onSelectDay: (day: HeatmapDay, scopeLabel: string) => void;
+  onRegisterRow?: (habitId: string, node: HTMLDivElement | null) => void;
   isLoadingHistory?: boolean;
   isLimitedTo60Days?: boolean;
   recentWindowStartDate?: string;
+}
+
+function areHabitHeatmapRowPropsEqual(
+  prev: HabitHeatmapRowProps,
+  next: HabitHeatmapRowProps
+): boolean {
+  return (
+    prev.habit === next.habit &&
+    prev.icon === next.icon &&
+    prev.habitLogs === next.habitLogs &&
+    prev.calendarWindow === next.calendarWindow &&
+    prev.selectedDate === next.selectedDate &&
+    prev.isIntersecting === next.isIntersecting &&
+    prev.onSelectDay === next.onSelectDay &&
+    prev.onRegisterRow === next.onRegisterRow &&
+    prev.isLoadingHistory === next.isLoadingHistory &&
+    prev.isLimitedTo60Days === next.isLimitedTo60Days &&
+    prev.recentWindowStartDate === next.recentWindowStartDate &&
+    prev.stats.currentStreak === next.stats.currentStreak &&
+    prev.stats.completionRate30Days === next.stats.completionRate30Days &&
+    prev.stats.totalCompletions === next.stats.totalCompletions
+  );
 }
 
 const HabitHeatmapRow = React.memo(function HabitHeatmapRow({
   habit,
   icon: IconComp,
   stats,
-  days,
+  habitLogs,
+  calendarWindow,
   selectedDate,
+  isIntersecting,
   onSelectDay,
+  onRegisterRow,
   isLoadingHistory = false,
   isLimitedTo60Days = false,
   recentWindowStartDate,
 }: HabitHeatmapRowProps) {
+  const [isFocused, setIsFocused] = useState(false);
+  const shouldMountGrid = isIntersecting || isFocused || selectedDate !== null;
+
+  const days = useMemo(() => {
+    if (!shouldMountGrid) {
+      return null;
+    }
+    return generateHeatmapData([habit], habitLogs, 364, habit.id, calendarWindow);
+  }, [shouldMountGrid, habit, habitLogs, calendarWindow]);
+
+  const rowRefCallback = useCallback(
+    (node: HTMLDivElement | null) => {
+      onRegisterRow?.(habit.id, node);
+    },
+    [onRegisterRow, habit.id]
+  );
+
+  const handleFocusCapture = useCallback(() => {
+    setIsFocused(true);
+  }, []);
+
+  const handleBlurCapture = useCallback((event: React.FocusEvent<HTMLDivElement>) => {
+    const nextTarget = event.relatedTarget as Node | null;
+    if (!nextTarget || !event.currentTarget.contains(nextTarget)) {
+      setIsFocused(false);
+    }
+  }, []);
+
   return (
-    <div className="py-5 first:pt-4 last:pb-1 space-y-3">
+    <div
+      ref={rowRefCallback}
+      data-habit-row={habit.id}
+      onFocusCapture={handleFocusCapture}
+      onBlurCapture={handleBlurCapture}
+      className="py-5 first:pt-4 last:pb-1 space-y-3"
+    >
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">
           <span
@@ -292,30 +472,39 @@ const HabitHeatmapRow = React.memo(function HabitHeatmapRow({
         </div>
       </div>
 
-      <HeatmapGrid
-        days={days}
-        gridLabel={`${habit.title} daily completions over the past 52 weeks`}
-        scopeLabel={habit.title}
-        selectedDate={selectedDate}
-        variant="habit"
-        onSelectDay={onSelectDay}
-        scrollPaddingClass="pb-1"
-        isLoadingOlderDays={isLoadingHistory}
-        recentWindowStartDate={recentWindowStartDate}
-      />
+      {days ? (
+        <HeatmapGrid
+          days={days}
+          gridLabel={`${habit.title} daily completions over the past 52 weeks`}
+          scopeLabel={habit.title}
+          selectedDate={selectedDate}
+          variant="habit"
+          onSelectDay={onSelectDay}
+          scrollPaddingClass="pb-1"
+          isLoadingOlderDays={isLoadingHistory}
+          recentWindowStartDate={recentWindowStartDate}
+        />
+      ) : (
+        <div
+          aria-hidden="true"
+          data-heatmap-placeholder={habit.id}
+          className="h-[172px] w-full rounded-[6px] bg-subtle/40"
+        />
+      )}
     </div>
   );
-});
+}, areHabitHeatmapRowPropsEqual);
 
 export function MinimalHeatmap({ habits, logs, statsMap }: MinimalHeatmapProps) {
-  const {
-    isLoadingHistory,
-    isHistoryLoaded,
-    historyError,
-    currentUser,
-    isCloudReady,
-    loadHistoricalLogs,
-  } = useHabitStore();
+  const { isLoadingHistory, isHistoryLoaded, historyError, hasCloudUser } = useHabitStoreSelector(
+    (state) => ({
+      isLoadingHistory: state.isLoadingHistory,
+      isHistoryLoaded: state.isHistoryLoaded,
+      historyError: state.historyError,
+      hasCloudUser: Boolean(state.currentUser) && state.isCloudReady,
+    }),
+    shallowEqual
+  );
 
   const activeHabits = useMemo(() => habits.filter((h) => !h.archived), [habits]);
   const hasOlderHabits = useMemo(
@@ -324,21 +513,29 @@ export function MinimalHeatmap({ habits, logs, statsMap }: MinimalHeatmapProps) 
   );
   const recentWindowStartDate = useMemo(() => getRecentHistoryWindowStartDate(), []);
   const showHistoryLoading =
-    hasOlderHabits &&
-    !isHistoryLoaded &&
-    !historyError &&
-    (isLoadingHistory || (Boolean(currentUser) && isCloudReady));
+    hasOlderHabits && !isHistoryLoaded && !historyError && (isLoadingHistory || hasCloudUser);
   const isLimitedTo60Days = Boolean(historyError) && !isHistoryLoaded;
 
   useEffect(() => {
     if (hasOlderHabits) {
       void loadHistoricalLogs();
     }
-  }, [hasOlderHabits, loadHistoricalLogs]);
+  }, [hasOlderHabits]);
 
-  const { overallHeatmapData, activeDays, totalCheckins, individualHeatmaps } = useMemo(() => {
-    const calendarWindow = buildHeatmapCalendarWindow(364);
-    const overall = generateHeatmapData(habits, logs, 364, undefined, calendarWindow);
+  const calendarWindow = useMemo(() => buildHeatmapCalendarWindow(364), []);
+  const [partitionLogs] = useState(() => createLogPartitioner());
+  const logsByHabit = useMemo(() => partitionLogs(logs), [partitionLogs, logs]);
+
+  const resolvedStatsByHabit = useMemo(() => {
+    const map = new Map<string, HabitStats>();
+    for (const habit of activeHabits) {
+      map.set(habit.id, statsMap?.[habit.id] ?? calculateHabitStats(habit, logs));
+    }
+    return map;
+  }, [activeHabits, logs, statsMap]);
+
+  const { overallHeatmapData, activeDays, totalCheckins } = useMemo(() => {
+    const overall = generateHeatmapData(activeHabits, logs, 364, undefined, calendarWindow);
 
     let activeDaysCount = 0;
     let totalCheckinsCount = 0;
@@ -349,19 +546,73 @@ export function MinimalHeatmap({ habits, logs, statsMap }: MinimalHeatmapProps) 
       }
     }
 
-    const individual = activeHabits.map((habit) => {
-      const days = generateHeatmapData(habits, logs, 364, habit.id, calendarWindow);
-      const stats = statsMap?.[habit.id] ?? calculateHabitStats(habit, logs);
-      return { habit, icon: getHabitIcon(habit.icon), stats, days };
-    });
-
     return {
       overallHeatmapData: overall,
       activeDays: activeDaysCount,
       totalCheckins: totalCheckinsCount,
-      individualHeatmaps: individual,
     };
-  }, [activeHabits, habits, logs, statsMap]);
+  }, [activeHabits, logs, calendarWindow]);
+
+  const [rowVisibility, setRowVisibility] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  const observerRef = useRef<IntersectionObserver | null>(null);
+  const observedElementsRef = useRef<Map<string, HTMLDivElement>>(new Map());
+  const elementToHabitIdRef = useRef<Map<Element, string>>(new Map());
+
+  useEffect(() => {
+    if (typeof IntersectionObserver === 'undefined') {
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        setRowVisibility((prev) => {
+          let next: Map<string, boolean> | null = null;
+          for (let i = 0; i < entries.length; i++) {
+            const entry = entries[i];
+            const habitId = elementToHabitIdRef.current.get(entry.target);
+            if (!habitId) continue;
+            const isIntersecting = entry.isIntersecting;
+            if (prev.get(habitId) !== isIntersecting) {
+              if (!next) {
+                next = new Map(prev);
+              }
+              next.set(habitId, isIntersecting);
+            }
+          }
+          return next ?? prev;
+        });
+      },
+      { rootMargin: ROW_OBSERVER_ROOT_MARGIN }
+    );
+
+    observerRef.current = observer;
+
+    for (const element of observedElementsRef.current.values()) {
+      observer.observe(element);
+    }
+
+    return () => {
+      observer.disconnect();
+      observerRef.current = null;
+    };
+  }, []);
+
+  const registerRow = useCallback((habitId: string, node: HTMLDivElement | null) => {
+    const prevNode = observedElementsRef.current.get(habitId);
+    if (prevNode === node) {
+      return;
+    }
+    if (prevNode) {
+      observerRef.current?.unobserve(prevNode);
+      elementToHabitIdRef.current.delete(prevNode);
+      observedElementsRef.current.delete(habitId);
+    }
+    if (node) {
+      observedElementsRef.current.set(habitId, node);
+      elementToHabitIdRef.current.set(node, habitId);
+      observerRef.current?.observe(node);
+    }
+  }, []);
 
   const latestDay = overallHeatmapData[overallHeatmapData.length - 1];
 
@@ -549,20 +800,30 @@ export function MinimalHeatmap({ habits, logs, statsMap }: MinimalHeatmapProps) 
           </div>
 
           <div className="divide-y divide-subtle">
-            {individualHeatmaps.map(({ habit, icon, stats, days }) => (
-              <HabitHeatmapRow
-                key={habit.id}
-                habit={habit}
-                icon={icon}
-                stats={stats}
-                days={days}
-                selectedDate={activeDetail?.scopeLabel === habit.title ? activeDetail.date : null}
-                onSelectDay={handleSelectDay}
-                isLoadingHistory={showHistoryLoading}
-                isLimitedTo60Days={isLimitedTo60Days}
-                recentWindowStartDate={recentWindowStartDate}
-              />
-            ))}
+            {activeHabits.map((habit, index) => {
+              const observed = rowVisibility.get(habit.id);
+              const isIntersecting = observed ?? index < INITIAL_EAGER_HABIT_ROWS;
+              const stats = resolvedStatsByHabit.get(habit.id)!;
+              const habitLogs = logsByHabit.get(habit.id) ?? EMPTY_HABIT_LOGS;
+
+              return (
+                <HabitHeatmapRow
+                  key={habit.id}
+                  habit={habit}
+                  icon={getHabitIcon(habit.icon)}
+                  stats={stats}
+                  habitLogs={habitLogs}
+                  calendarWindow={calendarWindow}
+                  selectedDate={activeDetail?.scopeLabel === habit.title ? activeDetail.date : null}
+                  isIntersecting={isIntersecting}
+                  onSelectDay={handleSelectDay}
+                  onRegisterRow={registerRow}
+                  isLoadingHistory={showHistoryLoading}
+                  isLimitedTo60Days={isLimitedTo60Days}
+                  recentWindowStartDate={recentWindowStartDate}
+                />
+              );
+            })}
           </div>
         </section>
       )}

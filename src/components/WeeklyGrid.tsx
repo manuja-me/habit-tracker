@@ -273,7 +273,7 @@ export function WeeklyGrid({
                 className={`w-11 h-11 min-w-[44px] min-h-[44px] rounded-[8px] inline-flex items-center justify-center transition-[background-color,border-color,color,transform] duration-150 active:scale-95 touch-manipulation border disabled:opacity-45 ${
                   isCompleted
                     ? 'bg-positive text-[var(--positive-fg)] border-[var(--positive)]'
-                    : 'bg-input text-transparent border-main hover:border-strong'
+                    : 'bg-input text-transparent border-control hover:border-strong'
                 }`}
               >
                 <Check
@@ -322,7 +322,7 @@ export function WeeklyGrid({
               className={`min-h-[44px] sm:min-h-[38px] px-3 rounded-[8px] border text-xs font-medium inline-flex items-center gap-1.5 transition-colors touch-manipulation whitespace-nowrap ${
                 isSkipMode
                   ? 'bg-subtle border-dashed border-accent text-main'
-                  : 'bg-input border-main text-sub hover:border-strong hover:text-main'
+                  : 'bg-input border-control text-sub hover:border-strong hover:text-main'
               }`}
             >
               <SkipForward className="w-3.5 h-3.5" aria-hidden="true" />
@@ -332,7 +332,7 @@ export function WeeklyGrid({
             <div
               role="group"
               aria-label="Week navigation"
-              className="inline-flex items-center justify-between sm:justify-start gap-1 rounded-[8px] border border-main bg-input p-1"
+              className="inline-flex items-center justify-between sm:justify-start gap-1 rounded-[8px] border border-control bg-input p-1"
             >
               <button
                 type="button"
