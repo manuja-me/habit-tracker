@@ -33,11 +33,13 @@ import type {
 import { getPlannerCutoffDateString, isPlannerNoteExpired } from '../utils/date';
 import { serializeHabitDescription } from '../utils/habit-serialization';
 import {
+  classifyImportOutcome,
   isValidCalendarDate,
   planTwoPassHabitImport,
   MAX_IMPORT_DAY_NOTES,
   MAX_IMPORT_HABITS,
   MAX_IMPORT_LOG_ROWS,
+  type BulkImportStatus,
   type ImportDuplicateMode,
 } from '../utils/export-import';
 import {
@@ -1012,8 +1014,11 @@ export interface BulkImportPayload {
   duplicateMode: ImportDuplicateMode;
 }
 
+export type { BulkImportStatus };
+
 export interface BulkImportResult {
   success: boolean;
+  status: BulkImportStatus;
   habitsCreated: number;
   habitsUpdated: number;
   logsImported: number;
@@ -1054,6 +1059,7 @@ export async function bulkImportDataAction(
 ): Promise<BulkImportResult> {
   const emptyResult: BulkImportResult = {
     success: false,
+    status: 'failed',
     habitsCreated: 0,
     habitsUpdated: 0,
     logsImported: 0,
@@ -1127,9 +1133,11 @@ export async function bulkImportDataAction(
     const nowIso = new Date().toISOString();
     const toInsert = passOneHabits.filter((h) => !existingIdSet.has(h.id));
     const toUpdateMap = new Map<string, (typeof passOneHabits)[number]>();
-    for (const h of passOneHabits) {
-      if (existingIdSet.has(h.id)) {
-        toUpdateMap.set(h.id, h);
+    if (duplicateMode === 'overwrite') {
+      for (const h of passOneHabits) {
+        if (existingIdSet.has(h.id)) {
+          toUpdateMap.set(h.id, h);
+        }
       }
     }
     const toUpdate = [...toUpdateMap.values()];
@@ -1246,6 +1254,9 @@ export async function bulkImportDataAction(
     // Pass 2: Link replacement_habit_id for quit habits once all parent habits exist in DB
     const dedupedPassTwoLinksMap = new Map<string, (typeof passTwoLinks)[number]>();
     for (const link of passTwoLinks) {
+      if (duplicateMode === 'skip' && existingIdSet.has(link.habitId)) {
+        continue;
+      }
       dedupedPassTwoLinksMap.set(link.habitId, link);
     }
     const eligiblePassTwoLinks = [...dedupedPassTwoLinksMap.values()].filter(
@@ -1436,14 +1447,23 @@ export async function bulkImportDataAction(
       }
     }
 
+    const outcome = classifyImportOutcome(
+      { habitsCreated, habitsUpdated, logsImported, dayNotesImported },
+      batchErrors
+    );
+
     return {
-      success: true,
+      success: outcome.success,
+      status: outcome.status,
       habitsCreated,
       habitsUpdated,
       logsImported,
       logsSkipped,
       dayNotesImported,
       batchErrors,
+      ...(outcome.status === 'failed'
+        ? { error: 'Import failed. No changes were saved.' }
+        : undefined),
     };
   } catch (err: unknown) {
     return {

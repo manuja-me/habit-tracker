@@ -97,6 +97,7 @@ function makeEvent(key, { target = makeTarget(), ...overrides } = {}) {
 function createHarness(overrides = {}) {
   const calls = {
     navigate: [],
+    reorder: [],
     toggle: [],
     setSelectedDate: [],
     setActiveTab: [],
@@ -118,6 +119,7 @@ function createHarness(overrides = {}) {
     displayedDailyHabits: habits,
     safeFocusedIndex: 0,
     onNavigateHabit: (idx) => calls.navigate.push(idx),
+    onReorderFocusedHabit: (habitId, delta) => calls.reorder.push({ habitId, delta }),
     logs: {},
     selectedDate: '2026-05-01',
     setSelectedDate: (date) => calls.setSelectedDate.push(date),
@@ -333,6 +335,74 @@ test('Focus synchronization: navigation clamps at list boundaries and ignores ed
   });
   assert.equal(handleAppShortcutKeyDown(inputEvent, options), false);
   assert.equal(inputEvent.wasPrevented, false);
+});
+
+test('Keyboard reorder shortcuts: Alt+ArrowUp and Alt+ArrowDown reorder focused habit inside the habit list', () => {
+  const { calls, options } = createHarness({
+    enableSingleKeyShortcuts: false,
+    safeFocusedIndex: 1,
+  });
+  const listTarget = makeTarget({ insideHabitList: true });
+
+  const moveUpEvent = makeEvent('ArrowUp', { altKey: true, target: listTarget });
+  assert.equal(handleAppShortcutKeyDown(moveUpEvent, options), true);
+  assert.equal(moveUpEvent.wasPrevented, true);
+
+  const moveDownEvent = makeEvent('ArrowDown', { altKey: true, target: listTarget });
+  assert.equal(handleAppShortcutKeyDown(moveDownEvent, options), true);
+  assert.equal(moveDownEvent.wasPrevented, true);
+
+  assert.deepEqual(calls.reorder, [
+    { habitId: 'h-2', delta: -1 },
+    { habitId: 'h-2', delta: 1 },
+  ]);
+  assert.deepEqual(calls.navigate, []);
+});
+
+test('Keyboard reorder shortcuts: Alt+ArrowUp/Down are ignored outside list, in editable inputs, with open modals, or on other tabs', () => {
+  const listTarget = makeTarget({ insideHabitList: true });
+
+  // Outside habit list container
+  const outside = createHarness({ safeFocusedIndex: 1 });
+  const outsideEvent = makeEvent('ArrowDown', {
+    altKey: true,
+    target: makeTarget({ insideHabitList: false }),
+  });
+  assert.equal(handleAppShortcutKeyDown(outsideEvent, outside.options), false);
+  assert.equal(outsideEvent.wasPrevented, false);
+  assert.deepEqual(outside.calls.reorder, []);
+
+  // Inside editable input
+  const editable = createHarness({ safeFocusedIndex: 1 });
+  const editableEvent = makeEvent('ArrowUp', {
+    altKey: true,
+    target: makeTarget({ insideHabitList: true, isEditable: true }),
+  });
+  assert.equal(handleAppShortcutKeyDown(editableEvent, editable.options), false);
+  assert.equal(editableEvent.wasPrevented, false);
+  assert.deepEqual(editable.calls.reorder, []);
+
+  // Open modal
+  const modal = createHarness({ hasOpenModal: true, safeFocusedIndex: 1 });
+  const modalEvent = makeEvent('ArrowUp', { altKey: true, target: listTarget });
+  assert.equal(handleAppShortcutKeyDown(modalEvent, modal.options), false);
+  assert.equal(modalEvent.wasPrevented, false);
+  assert.deepEqual(modal.calls.reorder, []);
+
+  // Non-today tab
+  const otherTab = createHarness({ activeTab: 'week', safeFocusedIndex: 1 });
+  const tabEvent = makeEvent('ArrowDown', { altKey: true, target: listTarget });
+  assert.equal(handleAppShortcutKeyDown(tabEvent, otherTab.options), false);
+  assert.equal(tabEvent.wasPrevented, false);
+  assert.deepEqual(otherTab.calls.reorder, []);
+
+  // Other Alt+key combinations remain ignored
+  const otherAlt = createHarness({ safeFocusedIndex: 1 });
+  const altJEvent = makeEvent('j', { altKey: true, target: listTarget });
+  assert.equal(handleAppShortcutKeyDown(altJEvent, otherAlt.options), false);
+  assert.equal(altJEvent.wasPrevented, false);
+  assert.deepEqual(otherAlt.calls.navigate, []);
+  assert.deepEqual(otherAlt.calls.reorder, []);
 });
 
 test('Undo shortcut: Ctrl+Z and Cmd+Z invoke onUndo and preventDefault even when single-key shortcuts are disabled', () => {

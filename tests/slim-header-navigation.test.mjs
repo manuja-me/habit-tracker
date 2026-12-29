@@ -186,5 +186,8 @@ test('Header stays a slim global utility bar while TodayHeader owns daily contro
   assert.match(projectsSrc, /<h1[\s\S]*?>\s*Projects\s*<\/h1>/);
   assert.match(heatmapSrc, /<h1[\s\S]*?id="heatmap-heading"/);
   assert.match(analyticsSrc, /<h1[\s\S]*?id="consistency-heading"/);
-  assert.match(analyticsSrc, /<h1[\s\S]*?>\s*No habit data yet\s*<\/h1>/);
+  assert.match(
+    analyticsSrc,
+    /<EmptyHabitsState[\s\S]*?headingLevel="h1"[\s\S]*?title="No habit data yet"/
+  );
 });

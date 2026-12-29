@@ -20,12 +20,16 @@ import {
 } from '../lib/store';
 import { Habit, HabitLogStatus } from '../lib/types';
 import {
+  calculateHabitStats,
   createHabitStatsCache,
-  isDaySkipped,
-  isDaySuccessful,
-  isWeeklyHabitSatisfiedForWeek,
+  evaluateHabitDayState,
 } from '../lib/utils/streaks';
 import { getTodayDateString, isHabitDueOnDate } from '../lib/utils/date';
+import {
+  filterDailyHabits,
+  type HabitCategoryFilter,
+  type HabitStatusFilter,
+} from '../lib/utils/habit-filters';
 import { calculateGamificationProfile } from '../lib/utils/gamification';
 import { signOutAction, type AppUser } from '../lib/server/auth';
 import { isAuthError } from '../lib/auth/errors';
@@ -34,6 +38,7 @@ import {
   readSingleKeyShortcutsEnabled,
   writeSingleKeyShortcutsEnabled,
 } from '../lib/utils/shortcuts';
+import { getHabitSection, moveHabitByStepInSection } from '../lib/utils/habit-reorder';
 import {
   readMilestoneNotificationsEnabled,
   writeMilestoneNotificationsEnabled,
@@ -44,10 +49,11 @@ import { Header } from './Header';
 import { TodayHeader } from './TodayHeader';
 import { ViewTabs, ActiveTab } from './ViewTabs';
 import { resolveActiveTabForViewport } from '../lib/utils/viewTabs';
-import { DailyHabitsList } from './DailyHabitsList';
+import { DailyHabitsList, type ReorderAnnouncement } from './DailyHabitsList';
 import type { HabitFormData } from './HabitModal';
 import { LoadingScreen } from './LoadingScreen';
 import { AppFooter } from './AppFooter';
+import { ErrorBoundary } from './ErrorBoundary';
 import { UndoToast } from './UndoToast';
 import {
   formatArchiveUndoMessage,
@@ -147,6 +153,11 @@ const AbsenceCatchUpModal = dynamic(
   { ssr: false }
 );
 
+const HabitDetailModal = dynamic(
+  () => import('./HabitDetailModal').then((m) => m.HabitDetailModal),
+  { ssr: false }
+);
+
 const DESKTOP_SIDEBAR_QUERY = '(min-width: 1280px)';
 
 function subscribeDesktopSidebar(callback: () => void) {
@@ -221,9 +232,11 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
 
   const [selectedDate, setSelectedDate] = useState<string>(initialData.initialDate);
   const [rawActiveTab, setActiveTab] = useState<ActiveTab>(initialData.initialTab);
-  const [filterCategory, setFilterCategory] = useState<string>('all');
+  const [statusFilter, setStatusFilter] = useState<HabitStatusFilter>('all');
+  const [categoryFilter, setCategoryFilter] = useState<HabitCategoryFilter>('all');
   const [isHabitModalOpen, setIsHabitModalOpen] = useState(false);
   const [editingHabit, setEditingHabit] = useState<Habit | null>(null);
+  const [inspectedHabitId, setInspectedHabitId] = useState<string | null>(null);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [isShortcutsModalOpen, setIsShortcutsModalOpen] = useState(false);
@@ -239,6 +252,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
   const [focusRequestId, setFocusRequestId] = useState<number>(0);
   const [plannerFocusRequestId, setPlannerFocusRequestId] = useState<number>(0);
   const plannerSidebarRef = useRef<HTMLElement>(null);
+  const [reorderAnnouncement, setReorderAnnouncement] = useState<ReorderAnnouncement | null>(null);
   const [enableSingleKeyShortcuts, setEnableSingleKeyShortcuts] = useState<boolean>(() =>
     readSingleKeyShortcutsEnabled()
   );
@@ -460,16 +474,17 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
   }, [statsCache, habits, logs, habitLogVersions, todayStr]);
 
   const { completedCount, totalCount } = useMemo(() => {
-    const activeDue = dueHabits.filter(
-      (h) =>
-        !isDaySkipped(h, selectedDate, logs) &&
-        (!isWeeklyHabitSatisfiedForWeek(h, selectedDate, logs) ||
-          isDaySuccessful(h, selectedDate, logs))
-    );
-    const total = activeDue.length;
-    const completed = activeDue.filter((h) => {
-      return isDaySuccessful(h, selectedDate, logs);
-    }).length;
+    let total = 0;
+    let completed = 0;
+    for (const h of dueHabits) {
+      const state = evaluateHabitDayState(h, selectedDate, logs);
+      if (state === 'completed') {
+        total++;
+        completed++;
+      } else if (state === 'pending') {
+        total++;
+      }
+    }
     return { completedCount: completed, totalCount: total };
   }, [dueHabits, logs, selectedDate]);
 
@@ -491,11 +506,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
         const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
         if (hhmm < reminderTime) return;
         const pendingToday = habits.filter(
-          (h) =>
-            isHabitDueOnDate(h, todayStr) &&
-            !isDaySkipped(h, todayStr, logs, todayStr) &&
-            !isDaySuccessful(h, todayStr, logs, todayStr) &&
-            !isWeeklyHabitSatisfiedForWeek(h, todayStr, logs, todayStr)
+          (h) => evaluateHabitDayState(h, todayStr, logs, todayStr) === 'pending'
         );
         if (pendingToday.length > 0) {
           localStorage.setItem('zenith_reminder_last_date', todayStr);
@@ -526,18 +537,13 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
   });
 
   const displayedDailyHabits = useMemo(() => {
-    const filtered = dueHabits.filter((h) => {
-      if (filterCategory === 'all') return true;
-      if (filterCategory === 'completed') {
-        return isDaySuccessful(h, selectedDate, logs);
-      }
-      if (filterCategory === 'pending') {
-        return !isDaySuccessful(h, selectedDate, logs) && !isDaySkipped(h, selectedDate, logs);
-      }
-      return h.category === filterCategory;
-    });
-    return filtered.sort((a, b) => Number(a.nature === 'dont') - Number(b.nature === 'dont'));
-  }, [dueHabits, filterCategory, logs, selectedDate]);
+    return filterDailyHabits(dueHabits, statusFilter, categoryFilter, selectedDate, logs);
+  }, [dueHabits, statusFilter, categoryFilter, logs, selectedDate]);
+
+  const handleResetFilters = useCallback(() => {
+    setStatusFilter('all');
+    setCategoryFilter('all');
+  }, []);
 
   const doHabits = useMemo(() => {
     return displayedDailyHabits.filter((h) => h.nature !== 'dont');
@@ -555,10 +561,23 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     setIsHabitModalOpen(true);
   }, []);
 
+  const handleOpenImportModal = useCallback(() => {
+    setIsImportModalOpen(true);
+  }, []);
+
   const handleEditHabit = useCallback((habit: Habit) => {
     setEditingHabit(habit);
     setIsHabitModalOpen(true);
   }, []);
+
+  const handleInspectHabit = useCallback((habit: Habit) => {
+    setInspectedHabitId(habit.id);
+  }, []);
+
+  const inspectedHabit = useMemo(
+    () => (inspectedHabitId ? (habits.find((h) => h.id === inspectedHabitId) ?? null) : null),
+    [habits, inspectedHabitId]
+  );
 
   const handleSaveHabit = (data: HabitFormData) => {
     if (editingHabit) {
@@ -582,6 +601,29 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     setFocusedIndex(nextIndex);
     setFocusRequestId((prev) => prev + 1);
   }, []);
+
+  const handleReorderFocusedHabit = useCallback(
+    (habitId: string, delta: -1 | 1) => {
+      const habit = displayedDailyHabits.find((h) => h.id === habitId);
+      if (!habit) return;
+      const section = getHabitSection(habit);
+      const sectionHabits = section === 'dont' ? dontHabits : doHabits;
+      const result = moveHabitByStepInSection(habits, sectionHabits, habitId, delta);
+      if (!result.moved) return;
+
+      reorderHabits(result.habits);
+      const nextGlobalIndex =
+        section === 'dont' ? doHabits.length + result.toSectionIndex : result.toSectionIndex;
+      setFocusedIndex(nextGlobalIndex);
+      setFocusRequestId((prev) => prev + 1);
+      const sectionLabel = section === 'dont' ? 'Quit' : 'Build';
+      setReorderAnnouncement({
+        ts: Date.now(),
+        text: `Moved ${habit.title} to position ${result.toSectionIndex + 1} of ${result.sectionTotal} in ${sectionLabel}.`,
+      });
+    },
+    [displayedDailyHabits, doHabits, dontHabits, habits, reorderHabits]
+  );
 
   const handleDismissUndo = useCallback(() => {
     setUndoEntry(null);
@@ -650,6 +692,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     isSettingsModalOpen ||
     isImportModalOpen ||
     isHabitModalOpen ||
+    Boolean(inspectedHabit) ||
     isShortcutsModalOpen ||
     isShareModalOpen ||
     isNotificationModalOpen ||
@@ -668,6 +711,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     displayedDailyHabits,
     safeFocusedIndex,
     onNavigateHabit: handleNavigateHabit,
+    onReorderFocusedHabit: handleReorderFocusedHabit,
     logs,
     selectedDate,
     setSelectedDate,
@@ -715,99 +759,132 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
 
       {/* Main View Content */}
       <main id="main-content" tabIndex={-1} className="w-full flex-1 pb-24 md:pb-10">
-        {activeTab === 'today' && (
-          <div className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6">
-            <TodayHeader
-              selectedDate={selectedDate}
-              onSelectDate={setSelectedDate}
-              completedCount={completedCount}
-              totalCount={totalCount}
-            />
-
-            <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 xl:gap-8 items-start">
-              {/* Left Column: Habits Section with Drag & Drop */}
-              <DailyHabitsList
-                habits={habits}
-                displayedDailyHabits={displayedDailyHabits}
-                doHabits={doHabits}
-                dontHabits={dontHabits}
-                filterCategory={filterCategory}
-                onSelectFilterCategory={setFilterCategory}
-                logs={logs}
-                statsMap={statsMap}
+        <ErrorBoundary
+          key={activeTab}
+          title="This view couldn't load"
+          description="Something unexpected happened while loading this tab. Your habits are safe — try again or return to Today."
+          onReturn={activeTab !== 'today' ? () => setActiveTab('today') : undefined}
+          returnLabel="Back to Today"
+        >
+          {activeTab === 'today' && (
+            <div className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6">
+              <TodayHeader
                 selectedDate={selectedDate}
-                safeFocusedIndex={safeFocusedIndex}
-                focusRequestId={focusRequestId}
-                onFocusIndex={setFocusedIndex}
-                onToggleHabit={handleToggleHabitWithUndo}
-                onEditHabit={handleEditHabit}
-                onArchiveHabit={handleArchiveHabitWithUndo}
-                onDeleteHabit={deleteHabit}
-                onReorderHabits={reorderHabits}
-                onOpenAddModal={handleOpenAddModal}
+                onSelectDate={setSelectedDate}
+                completedCount={completedCount}
+                totalCount={totalCount}
               />
 
-              {/* Right Column: Desktop Daily Planner Sidebar separated by hairline */}
-              <aside
-                ref={plannerSidebarRef}
-                tabIndex={-1}
-                aria-label="Daily planner"
-                className="hidden xl:block xl:col-span-5 sticky top-4 max-h-[calc(100dvh-2rem)] overflow-y-auto border-l border-subtle pl-6 pr-1 focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent)"
-              >
-                {isDesktopViewport && (
-                  <DailyPlanner
-                    selectedDate={selectedDate}
-                    onSelectDate={setSelectedDate}
-                    initialSnapshot={initialSnapshot}
-                    headingLevel="h2"
-                  />
-                )}
-              </aside>
-            </div>
-          </div>
-        )}
+              <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 xl:gap-8 items-start">
+                {/* Left Column: Habits Section with Drag & Drop */}
+                <DailyHabitsList
+                  habits={habits}
+                  displayedDailyHabits={displayedDailyHabits}
+                  doHabits={doHabits}
+                  dontHabits={dontHabits}
+                  statusFilter={statusFilter}
+                  categoryFilter={categoryFilter}
+                  onSelectStatusFilter={setStatusFilter}
+                  onSelectCategoryFilter={setCategoryFilter}
+                  onResetFilters={handleResetFilters}
+                  logs={logs}
+                  statsMap={statsMap}
+                  selectedDate={selectedDate}
+                  safeFocusedIndex={safeFocusedIndex}
+                  focusRequestId={focusRequestId}
+                  reorderAnnouncement={reorderAnnouncement}
+                  onFocusIndex={setFocusedIndex}
+                  onToggleHabit={handleToggleHabitWithUndo}
+                  onInspectHabit={handleInspectHabit}
+                  onEditHabit={handleEditHabit}
+                  onArchiveHabit={handleArchiveHabitWithUndo}
+                  onDeleteHabit={deleteHabit}
+                  onReorderHabits={reorderHabits}
+                  onOpenAddModal={handleOpenAddModal}
+                  onOpenImportModal={handleOpenImportModal}
+                  onQuickAddHabit={handleSaveHabit}
+                />
 
-        {activeTab === 'planner' && (
-          <div className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6">
-            <DailyPlanner
+                {/* Right Column: Desktop Daily Planner Sidebar separated by hairline */}
+                <aside
+                  ref={plannerSidebarRef}
+                  tabIndex={-1}
+                  aria-label="Daily planner"
+                  className="hidden xl:block xl:col-span-5 sticky top-4 max-h-[calc(100dvh-2rem)] overflow-y-auto border-l border-subtle pl-6 pr-1 focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--accent)"
+                >
+                  <ErrorBoundary
+                    variant="compact"
+                    title="Daily planner unavailable"
+                    description="The planner sidebar couldn't load. Your habits are unaffected."
+                  >
+                    {isDesktopViewport && (
+                      <DailyPlanner
+                        selectedDate={selectedDate}
+                        onSelectDate={setSelectedDate}
+                        initialSnapshot={initialSnapshot}
+                        headingLevel="h2"
+                      />
+                    )}
+                  </ErrorBoundary>
+                </aside>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'planner' && (
+            <div className="w-full max-w-4xl xl:max-w-7xl mx-auto px-4 sm:px-6">
+              <DailyPlanner
+                selectedDate={selectedDate}
+                onSelectDate={setSelectedDate}
+                initialSnapshot={initialSnapshot}
+                headingLevel="h1"
+              />
+            </div>
+          )}
+
+          {activeTab === 'projects' && currentUser && (
+            <ProjectsView
+              key={currentUser.id}
+              userId={currentUser.id}
+              onSessionExpired={handleSessionExpired}
+            />
+          )}
+
+          {activeTab === 'week' && (
+            <WeeklyGrid
+              habits={habits}
+              logs={logs}
               selectedDate={selectedDate}
               onSelectDate={setSelectedDate}
-              initialSnapshot={initialSnapshot}
-              headingLevel="h1"
+              onToggle={handleToggleHabitWithUndo}
+              onOpenAddModal={handleOpenAddModal}
+              onOpenImportModal={handleOpenImportModal}
             />
-          </div>
-        )}
+          )}
 
-        {activeTab === 'projects' && currentUser && (
-          <ProjectsView
-            key={currentUser.id}
-            userId={currentUser.id}
-            onSessionExpired={handleSessionExpired}
-          />
-        )}
+          {activeTab === 'heatmap' && (
+            <MinimalHeatmap
+              habits={habits}
+              logs={logs}
+              statsMap={statsMap}
+              onOpenAddModal={handleOpenAddModal}
+              onOpenImportModal={handleOpenImportModal}
+              onInspectHabit={handleInspectHabit}
+            />
+          )}
 
-        {activeTab === 'week' && (
-          <WeeklyGrid
-            habits={habits}
-            logs={logs}
-            selectedDate={selectedDate}
-            onSelectDate={setSelectedDate}
-            onToggle={handleToggleHabitWithUndo}
-          />
-        )}
-
-        {activeTab === 'heatmap' && (
-          <MinimalHeatmap habits={habits} logs={logs} statsMap={statsMap} />
-        )}
-
-        {activeTab === 'analytics' && (
-          <AnalyticsView
-            habits={habits}
-            logs={logs}
-            profile={gamificationProfile}
-            statsMap={statsMap}
-          />
-        )}
+          {activeTab === 'analytics' && (
+            <AnalyticsView
+              habits={habits}
+              logs={logs}
+              profile={gamificationProfile}
+              statsMap={statsMap}
+              onOpenAddModal={handleOpenAddModal}
+              onOpenImportModal={handleOpenImportModal}
+              onInspectHabit={handleInspectHabit}
+            />
+          )}
+        </ErrorBoundary>
       </main>
 
       {/* Minimal Footer */}
@@ -816,83 +893,164 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
       </div>
 
       {/* Main Single Settings Modal */}
-      {isSettingsModalOpen && (
-        <SettingsModal
-          isOpen={isSettingsModalOpen}
-          onClose={() => setIsSettingsModalOpen(false)}
-          onOpenShortcutsModal={() => setIsShortcutsModalOpen(true)}
-          enableSingleKeyShortcuts={enableSingleKeyShortcuts}
-          onToggleSingleKeyShortcuts={handleToggleSingleKeyShortcuts}
-          enableMilestoneNotifications={enableMilestoneNotifications}
-          onToggleMilestoneNotifications={handleToggleMilestoneNotifications}
-          onOpenShareModal={() => setIsShareModalOpen(true)}
-          onOpenNotificationModal={() => setIsNotificationModalOpen(true)}
-          onOpenImportModal={() => setIsImportModalOpen(true)}
-          onTriggerAbsenceCheck={handleTriggerAudit}
-          onSignOut={handleSignOut}
-          onProfileUpdated={handleProfileUpdated}
-        />
-      )}
+      <ErrorBoundary
+        key={`settings-${isSettingsModalOpen}`}
+        variant="modal"
+        title="Settings couldn't open"
+        description="Something interrupted the settings dialog. Try again or close to continue tracking."
+        returnLabel="Close"
+        onReturn={() => setIsSettingsModalOpen(false)}
+      >
+        {isSettingsModalOpen && (
+          <SettingsModal
+            isOpen={isSettingsModalOpen}
+            onClose={() => setIsSettingsModalOpen(false)}
+            onOpenShortcutsModal={() => setIsShortcutsModalOpen(true)}
+            enableSingleKeyShortcuts={enableSingleKeyShortcuts}
+            onToggleSingleKeyShortcuts={handleToggleSingleKeyShortcuts}
+            enableMilestoneNotifications={enableMilestoneNotifications}
+            onToggleMilestoneNotifications={handleToggleMilestoneNotifications}
+            onOpenShareModal={() => setIsShareModalOpen(true)}
+            onOpenNotificationModal={() => setIsNotificationModalOpen(true)}
+            onOpenImportModal={() => setIsImportModalOpen(true)}
+            onTriggerAbsenceCheck={handleTriggerAudit}
+            onSignOut={handleSignOut}
+            onProfileUpdated={handleProfileUpdated}
+          />
+        )}
+      </ErrorBoundary>
 
       {/* Import Habit Data Modal */}
-      {isImportModalOpen && (
-        <ImportDataModal isOpen={isImportModalOpen} onClose={() => setIsImportModalOpen(false)} />
-      )}
+      <ErrorBoundary
+        key={`import-${isImportModalOpen}`}
+        variant="modal"
+        title="Import dialog couldn't open"
+        description="Something interrupted the import dialog. Try again or close to continue."
+        returnLabel="Close"
+        onReturn={() => setIsImportModalOpen(false)}
+      >
+        {isImportModalOpen && (
+          <ImportDataModal isOpen={isImportModalOpen} onClose={() => setIsImportModalOpen(false)} />
+        )}
+      </ErrorBoundary>
 
       {/* Habit Create / Edit Modal */}
-      {isHabitModalOpen && (
-        <HabitModal
-          isOpen={isHabitModalOpen}
-          onClose={() => setIsHabitModalOpen(false)}
-          onSave={handleSaveHabit}
-          onArchive={handleArchiveHabitWithUndo}
-          editingHabit={editingHabit}
-          initialNature={modalInitialNature}
-          availableHabits={habits}
+      <ErrorBoundary
+        key={`habit-${isHabitModalOpen}`}
+        variant="modal"
+        title="Habit editor couldn't open"
+        description="Something interrupted the habit dialog. Try again or close to continue."
+        returnLabel="Close"
+        onReturn={() => {
+          setIsHabitModalOpen(false);
+          setEditingHabit(null);
+        }}
+      >
+        {isHabitModalOpen && (
+          <HabitModal
+            isOpen={isHabitModalOpen}
+            onClose={() => {
+              setIsHabitModalOpen(false);
+              setEditingHabit(null);
+            }}
+            onSave={handleSaveHabit}
+            onArchive={handleArchiveHabitWithUndo}
+            editingHabit={editingHabit}
+            initialNature={modalInitialNature}
+            availableHabits={habits}
+          />
+        )}
+      </ErrorBoundary>
+
+      {/* Habit Detail Analytics Modal */}
+      {inspectedHabit && (
+        <HabitDetailModal
+          key={inspectedHabit.id}
+          isOpen={true}
+          onClose={() => setInspectedHabitId(null)}
+          habit={inspectedHabit}
+          logs={logs}
+          stats={statsMap[inspectedHabit.id] ?? calculateHabitStats(inspectedHabit, logs)}
         />
       )}
 
       {/* Keyboard Shortcuts Modal */}
-      {isShortcutsModalOpen && (
-        <ShortcutsModal
-          isOpen={isShortcutsModalOpen}
-          onClose={() => setIsShortcutsModalOpen(false)}
-          enableSingleKeyShortcuts={enableSingleKeyShortcuts}
-        />
-      )}
+      <ErrorBoundary
+        key={`shortcuts-${isShortcutsModalOpen}`}
+        variant="modal"
+        title="Shortcuts dialog couldn't open"
+        description="Something interrupted the shortcuts guide. Try again or close to continue."
+        returnLabel="Close"
+        onReturn={() => setIsShortcutsModalOpen(false)}
+      >
+        {isShortcutsModalOpen && (
+          <ShortcutsModal
+            isOpen={isShortcutsModalOpen}
+            onClose={() => setIsShortcutsModalOpen(false)}
+            enableSingleKeyShortcuts={enableSingleKeyShortcuts}
+          />
+        )}
+      </ErrorBoundary>
 
       {/* Share Streak & Stats Modal */}
-      {isShareModalOpen && (
-        <ShareStreakModal
-          isOpen={isShareModalOpen}
-          onClose={() => setIsShareModalOpen(false)}
-          habits={habits}
-          logs={logs}
-          profile={gamificationProfile}
-          statsMap={statsMap}
-        />
-      )}
+      <ErrorBoundary
+        key={`share-${isShareModalOpen}`}
+        variant="modal"
+        title="Share dialog couldn't open"
+        description="Something interrupted the share view. Try again or close to continue."
+        returnLabel="Close"
+        onReturn={() => setIsShareModalOpen(false)}
+      >
+        {isShareModalOpen && (
+          <ShareStreakModal
+            isOpen={isShareModalOpen}
+            onClose={() => setIsShareModalOpen(false)}
+            habits={habits}
+            logs={logs}
+            profile={gamificationProfile}
+            statsMap={statsMap}
+          />
+        )}
+      </ErrorBoundary>
 
       {/* Daily Reminder Notification Modal */}
-      {isNotificationModalOpen && (
-        <NotificationModal
-          isOpen={isNotificationModalOpen}
-          onClose={() => setIsNotificationModalOpen(false)}
-        />
-      )}
+      <ErrorBoundary
+        key={`notifications-${isNotificationModalOpen}`}
+        variant="modal"
+        title="Reminders dialog couldn't open"
+        description="Something interrupted the reminders dialog. Try again or close to continue."
+        returnLabel="Close"
+        onReturn={() => setIsNotificationModalOpen(false)}
+      >
+        {isNotificationModalOpen && (
+          <NotificationModal
+            isOpen={isNotificationModalOpen}
+            onClose={() => setIsNotificationModalOpen(false)}
+          />
+        )}
+      </ErrorBoundary>
 
       {/* 24-Hour Absence Audit Modal */}
-      {isAbsenceModalOpen && absenceInfo && currentUser?.id && (
-        <AbsenceCatchUpModal
-          isOpen={isAbsenceModalOpen}
-          userId={currentUser.id}
-          absence={absenceInfo}
-          habits={habits}
-          logs={logs}
-          onClose={() => setIsAbsenceModalOpen(false)}
-          onSaveLogs={handleSaveAbsenceLogs}
-        />
-      )}
+      <ErrorBoundary
+        key={`absence-${isAbsenceModalOpen}`}
+        variant="modal"
+        title="Catch-up dialog couldn't open"
+        description="Something interrupted the absence catch-up dialog. Try again or close to continue."
+        returnLabel="Close"
+        onReturn={() => setIsAbsenceModalOpen(false)}
+      >
+        {isAbsenceModalOpen && absenceInfo && currentUser?.id && (
+          <AbsenceCatchUpModal
+            isOpen={isAbsenceModalOpen}
+            userId={currentUser.id}
+            absence={absenceInfo}
+            habits={habits}
+            logs={logs}
+            onClose={() => setIsAbsenceModalOpen(false)}
+            onSaveLogs={handleSaveAbsenceLogs}
+          />
+        )}
+      </ErrorBoundary>
 
       {/* Stacked Editorial Toasts (Milestone + Undo) */}
       {(milestoneToast || undoEntry) && (
