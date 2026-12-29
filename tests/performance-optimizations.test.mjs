@@ -25,7 +25,7 @@ globalThis.localStorage = {
 
 // Controllable mock harness for proxy + server supabase client
 const harness = {
-  proxyGetUserCalls: 0,
+  proxyGetClaimsCalls: 0,
   proxyHasUser: false,
   supabaseClient: null,
 };
@@ -86,12 +86,12 @@ registerHooks({
           export function createServerClient() {
             return {
               auth: {
-                async getUser() {
-                  globalThis.__perfTestHarness.proxyGetUserCalls++;
+                async getClaims() {
+                  globalThis.__perfTestHarness.proxyGetClaimsCalls++;
                   if (globalThis.__perfTestHarness.proxyHasUser) {
-                    return { data: { user: { id: '${USER_ID}' } }, error: null };
+                    return { data: { claims: { sub: '${USER_ID}' } }, error: null };
                   }
-                  return { data: { user: null }, error: null };
+                  return { data: null, error: null };
                 },
               },
             };
@@ -300,28 +300,32 @@ function makeMockRequest(urlStr, method = 'GET', headersInit = {}) {
   };
 }
 
-test('proxy() skips supabase.auth.getUser() on Server Action POSTs while preserving CSP and GET redirects', async () => {
+test('proxy() skips supabase.auth.getClaims() on Server Action POSTs while preserving CSP and GET redirects', async () => {
   const prevUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const prevKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://example.supabase.co';
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'anon-key-test';
 
   try {
-    harness.proxyGetUserCalls = 0;
+    harness.proxyGetClaimsCalls = 0;
     harness.proxyHasUser = false;
 
     const actionReq = makeMockRequest('https://app.example.com/', 'POST', {
       'next-action': 'action-id-123',
     });
     const actionRes = await proxy(actionReq);
-    assert.equal(harness.proxyGetUserCalls, 0, 'Server Action POST must not call proxy getUser()');
+    assert.equal(
+      harness.proxyGetClaimsCalls,
+      0,
+      'Server Action POST must not call proxy getClaims()'
+    );
     assert.equal(actionRes.status, 200);
     assert.ok(actionRes.headers.get('Content-Security-Policy'));
     assert.equal(actionRes.headers.get('X-Content-Type-Options'), 'nosniff');
 
     const getReq = makeMockRequest('https://app.example.com/', 'GET');
     const getRes = await proxy(getReq);
-    assert.equal(harness.proxyGetUserCalls, 1, 'GET / navigation must call proxy getUser()');
+    assert.equal(harness.proxyGetClaimsCalls, 1, 'GET / navigation must call proxy getClaims()');
     assert.equal(getRes.status, 307);
     assert.equal(new URL(getRes.redirectUrl).pathname, '/login');
     assert.ok(getRes.headers.get('Content-Security-Policy'));
