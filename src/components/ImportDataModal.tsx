@@ -527,6 +527,8 @@ function ImportDataModalDialog({ isOpen, onClose }: ImportDataModalProps) {
                     [
                       ['category', 'Category'],
                       ['frequency', 'Frequency'],
+                      ['weeklyTarget', 'Weekly target (1–7)'],
+                      ['status', 'Log status'],
                       ['type', 'Tracking type'],
                       ['nature', 'Nature (do / dont)'],
                       ['targetValue', 'Target value'],
