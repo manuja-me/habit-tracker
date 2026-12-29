@@ -54,11 +54,11 @@ const THEMES: { id: Theme; label: string; desc: string; icon: typeof Sun }[] = [
 ];
 
 const ACCENTS: { id: AccentId; label: string; light: string; dark: string }[] = [
-  { id: 'terracotta', label: 'Terracotta', light: '#A83B24', dark: '#E07456' },
+  { id: 'terracotta', label: 'Terracotta', light: '#9C341E', dark: '#ED886A' },
   { id: 'forest', label: 'Forest', light: '#2A5C43', dark: '#6BB88F' },
-  { id: 'ochre', label: 'Ochre', light: '#8A5A10', dark: '#D8A84E' },
+  { id: 'ochre', label: 'Ochre', light: '#7D500C', dark: '#D8A84E' },
   { id: 'slate', label: 'Slate', light: '#2F566B', dark: '#7AA9C2' },
-  { id: 'plum', label: 'Plum', light: '#6E3B5B', dark: '#C98CB0' },
+  { id: 'plum', label: 'Plum', light: '#6E3B5B', dark: '#D194B8' },
 ];
 
 export function SettingsModal(props: SettingsModalProps) {
@@ -326,7 +326,7 @@ function SettingsModalDialog({
                     className={`flex min-h-[60px] items-center gap-3 rounded-[8px] border px-3.5 py-2.5 text-left transition-colors ${
                       isSelected
                         ? 'border-accent bg-accent-soft text-main'
-                        : 'border-main bg-input text-sub hover:border-strong hover:text-main'
+                        : 'border-control bg-input text-sub hover:border-strong hover:text-main'
                     }`}
                   >
                     <Icon
@@ -358,7 +358,7 @@ function SettingsModalDialog({
                     className={`flex min-h-[44px] items-center gap-2.5 rounded-[8px] border px-3 py-2 text-left text-xs font-medium transition-colors ${
                       isSelected
                         ? 'border-accent bg-accent-soft text-main'
-                        : 'border-main bg-input text-sub hover:border-strong hover:text-main'
+                        : 'border-control bg-input text-sub hover:border-strong hover:text-main'
                     }`}
                   >
                     <span
@@ -771,7 +771,7 @@ function SettingsModalDialog({
                 type="button"
                 disabled={isSigningOut}
                 onClick={handleSignOutClick}
-                className="btn-ghost min-h-[44px] shrink-0 border border-main text-destructive hover:bg-destructive-soft hover:text-destructive disabled:opacity-50"
+                className="btn-ghost min-h-[44px] shrink-0 border border-control text-destructive hover:border-strong hover:bg-destructive-soft hover:text-destructive disabled:opacity-50"
               >
                 <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{isSigningOut ? 'Signing out...' : 'Sign out'}</span>
