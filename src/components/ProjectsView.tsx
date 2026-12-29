@@ -97,7 +97,7 @@ function AddForm({
   const [error, setError] = useState('');
   const onSessionExpired = useContext(SessionExpiredContext);
 
-  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
+  const submit = async (event: React.SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (pending) return;
     const input = event.currentTarget.elements.namedItem('name') as HTMLInputElement | null;
