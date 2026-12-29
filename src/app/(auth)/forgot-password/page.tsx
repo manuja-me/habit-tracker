@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import Link from 'next/link';
 import { Loader2 } from 'lucide-react';
 import { AuthAlert, AuthCard, EmailField } from '@/components/AuthCard';
@@ -10,8 +10,15 @@ import { validateEmail } from '@/lib/auth/validation';
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [emailError, setEmailError] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const emailInputRef = useRef<HTMLInputElement>(null);
+
+  const handleEmailChange = (value: string) => {
+    setEmail(value);
+    if (emailError) setEmailError(null);
+  };
 
   const handleSubmit = async (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -19,10 +26,12 @@ export default function ForgotPasswordPage() {
 
     const emailCheck = validateEmail(email);
     if (!emailCheck.valid) {
-      setError(emailCheck.error);
+      setEmailError(emailCheck.error);
+      emailInputRef.current?.focus();
       return;
     }
 
+    setEmailError(null);
     setIsSubmitting(true);
     try {
       const result = await requestPasswordResetAction(emailCheck.email);
@@ -60,9 +69,20 @@ export default function ForgotPasswordPage() {
         </AuthAlert>
       ) : (
         <form onSubmit={handleSubmit} className="space-y-4" noValidate>
-          {error && <AuthAlert variant="error">{error}</AuthAlert>}
+          {error && (
+            <AuthAlert id="forgot-password-form-error" variant="error">
+              {error}
+            </AuthAlert>
+          )}
 
-          <EmailField id="forgot-email" value={email} onChange={setEmail} disabled={isSubmitting} />
+          <EmailField
+            id="forgot-email"
+            value={email}
+            onChange={handleEmailChange}
+            error={emailError}
+            inputRef={emailInputRef}
+            disabled={isSubmitting}
+          />
 
           <button type="submit" disabled={isSubmitting} className="btn-primary w-full min-h-[44px]">
             {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
