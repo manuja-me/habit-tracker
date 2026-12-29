@@ -16,6 +16,9 @@ registerHooks({
 
 const {
   EXPORT_SCHEMA_VERSION,
+  CSV_EXPORT_HEADERS,
+  VALID_HABIT_FREQUENCIES,
+  classifyImportOutcome,
   neutralizeCsvFormula,
   escapeCsvCell,
   buildJsonBackup,
@@ -25,6 +28,8 @@ const {
   isValidCalendarDate,
   normalizeImportedDate,
   parseCompletedFlag,
+  parseLogStatus,
+  validateHabitRecord,
   previewJsonImport,
   previewCsvImport,
   planTwoPassHabitImport,
@@ -36,6 +41,11 @@ const { formatDate } = await import('../src/lib/utils/date.ts');
 
 const actionsSource = readFileSync(
   new URL('../src/lib/server/actions.ts', import.meta.url),
+  'utf8'
+);
+const storeSource = readFileSync(new URL('../src/lib/store.ts', import.meta.url), 'utf8');
+const importModalSource = readFileSync(
+  new URL('../src/components/ImportDataModal.tsx', import.meta.url),
   'utf8'
 );
 
@@ -523,4 +533,415 @@ test('actions.ts preserves bounded dashboard sync window and enforces RLS/auth i
     false,
     'bulkImportDataAction must never delete habits'
   );
+  assert.ok(
+    bulkImport.includes('validateWeeklyTarget: true'),
+    'bulkImportDataAction must validate weekly_target'
+  );
+  assert.ok(
+    actionsSource.includes(
+      "weekly_target: h.frequency === 'weekly' ? (h.weekly_target as number) : null"
+    ),
+    'buildImportHabitUpdatePayload must persist weekly_target'
+  );
+  assert.ok(
+    bulkImport.includes(
+      "duplicateMode === 'overwrite' ? passOneHabits.filter((h) => existingIdSet.has(h.id)) : []"
+    ),
+    'bulkImportDataAction Pass 1b must skip matched habit updates under duplicateMode: skip'
+  );
+  assert.ok(
+    bulkImport.includes("if (duplicateMode === 'skip' && existingIdSet.has(link.habitId))"),
+    'bulkImportDataAction Pass 2 must skip matched habit replacement links under duplicateMode: skip'
+  );
+  assert.ok(
+    bulkImport.includes('classifyImportOutcome('),
+    'bulkImportDataAction must classify outcome honestly based on batchErrors'
+  );
+});
+
+test('weekly habits and skipped logs round-trip losslessly through JSON and preserve streaks', () => {
+  assert.equal(VALID_HABIT_FREQUENCIES.has('weekly'), true);
+
+  const today = new Date();
+  const d0 = formatDate(today);
+  const d1 = formatDate(new Date(today.getTime() - 1 * 86400_000));
+  const d2 = formatDate(new Date(today.getTime() - 2 * 86400_000));
+
+  const weeklyHabit = {
+    id: HABIT_DO_ID,
+    title: 'Strength Training',
+    description: '3x per week',
+    category: 'fitness',
+    color: '#A83B24',
+    icon: 'Dumbbell',
+    type: 'boolean',
+    nature: 'do',
+    target_value: 1,
+    target_unit: '',
+    frequency: 'weekly',
+    custom_days: [],
+    weekly_target: 3,
+    archived: false,
+    order: 0,
+    created_at: '2024-01-01T00:00:00.000Z',
+  };
+
+  const dailyHabit = {
+    id: HABIT_ARCHIVED_ID,
+    title: 'Daily Reading',
+    description: '',
+    category: 'learning',
+    color: '#2A5C43',
+    icon: 'Book',
+    type: 'boolean',
+    nature: 'do',
+    target_value: 1,
+    target_unit: '',
+    frequency: 'daily',
+    custom_days: [],
+    archived: false,
+    order: 1,
+    created_at: '2024-01-01T00:00:00.000Z',
+  };
+
+  const logs = [
+    {
+      id: 'aaaa0001-1111-4111-8111-111111111111',
+      habit_id: HABIT_DO_ID,
+      date: d0,
+      completed: true,
+      value: 1,
+      status: 'completed',
+      created_at: `${d0}T09:00:00.000Z`,
+      updated_at: `${d0}T09:00:00.000Z`,
+    },
+    {
+      id: 'bbbb0001-1111-4111-8111-111111111111',
+      habit_id: HABIT_ARCHIVED_ID,
+      date: d2,
+      completed: true,
+      value: 1,
+      status: 'completed',
+      created_at: `${d2}T09:00:00.000Z`,
+      updated_at: `${d2}T09:00:00.000Z`,
+    },
+    {
+      id: 'bbbb0002-1111-4111-8111-111111111111',
+      habit_id: HABIT_ARCHIVED_ID,
+      date: d1,
+      completed: true, // intentionally inconsistent to verify normalization
+      value: 5,
+      status: 'skipped',
+      created_at: `${d1}T09:00:00.000Z`,
+      updated_at: `${d1}T09:00:00.000Z`,
+    },
+    {
+      id: 'bbbb0003-1111-4111-8111-111111111111',
+      habit_id: HABIT_ARCHIVED_ID,
+      date: d0,
+      completed: true,
+      value: 1,
+      status: 'completed',
+      created_at: `${d0}T09:00:00.000Z`,
+      updated_at: `${d0}T09:00:00.000Z`,
+    },
+  ];
+
+  const originalLogsMap = Object.fromEntries(logs.map((l) => [`${l.habit_id}_${l.date}`, l]));
+  const statsBefore = calculateHabitStats(dailyHabit, originalLogsMap);
+  assert.equal(statsBefore.currentStreak, 2);
+
+  const backup = buildJsonBackup({ habits: [weeklyHabit, dailyHabit], logs, dayNotes: {} });
+  assert.equal(backup.habits[0].frequency, 'weekly');
+  assert.equal(backup.habits[0].weekly_target, 3);
+  const exportedSkipped = backup.logs.find(
+    (l) => l.habit_id === HABIT_ARCHIVED_ID && l.date === d1
+  );
+  assert.ok(exportedSkipped);
+  assert.equal(exportedSkipped.status, 'skipped');
+  assert.equal(exportedSkipped.completed, false);
+  assert.equal(exportedSkipped.value, 0);
+
+  const restored = previewJsonImport(JSON.stringify(backup), [], {});
+  assert.equal(restored.ok, true);
+  assert.equal(restored.preview.invalidRows.length, 0);
+
+  const restoredWeekly = restored.preview.habitsToImport.find((h) => h.id === HABIT_DO_ID);
+  assert.equal(restoredWeekly?.frequency, 'weekly');
+  assert.equal(restoredWeekly?.weekly_target, 3);
+
+  const restoredSkipped = restored.preview.logsToImport.find(
+    (l) => l.habit_id === HABIT_ARCHIVED_ID && l.date === d1
+  );
+  assert.equal(restoredSkipped?.status, 'skipped');
+  assert.equal(restoredSkipped?.completed, false);
+  assert.equal(restoredSkipped?.value, 0);
+
+  const restoredDaily = restored.preview.habitsToImport.find((h) => h.id === HABIT_ARCHIVED_ID);
+  const restoredLogsMap = Object.fromEntries(
+    restored.preview.logsToImport.map((l) => [`${l.habit_id}_${l.date}`, l])
+  );
+  const statsAfter = calculateHabitStats(restoredDaily, restoredLogsMap);
+  assert.equal(statsAfter.currentStreak, statsBefore.currentStreak);
+  assert.equal(statsAfter.longestStreak, statsBefore.longestStreak);
+});
+
+test('validateHabitRecord validates weekly_target bounds and accepts legacy backups omitting weekly_target and status', () => {
+  const validWeekly = validateHabitRecord({
+    id: HABIT_DO_ID,
+    title: 'Swim',
+    category: 'fitness',
+    color: '#A83B24',
+    icon: 'Flame',
+    type: 'boolean',
+    frequency: 'weekly',
+    weekly_target: 4,
+    target_value: 1,
+  });
+  assert.equal(validWeekly.valid, true);
+  if (validWeekly.valid) {
+    assert.equal(validWeekly.habit.frequency, 'weekly');
+    assert.equal(validWeekly.habit.weekly_target, 4);
+  }
+
+  for (const badTarget of [undefined, 0, 8, 2.5, 'abc']) {
+    const invalid = validateHabitRecord({
+      id: HABIT_DO_ID,
+      title: 'Swim',
+      category: 'fitness',
+      color: '#A83B24',
+      icon: 'Flame',
+      type: 'boolean',
+      frequency: 'weekly',
+      weekly_target: badTarget,
+      target_value: 1,
+    });
+    assert.equal(invalid.valid, false, `Expected weekly_target=${String(badTarget)} to fail`);
+  }
+
+  const invalidQuitWeekly = validateHabitRecord({
+    id: HABIT_DONT_ID,
+    title: 'No Soda',
+    category: 'health',
+    color: '#A83B24',
+    icon: 'Flame',
+    type: 'boolean',
+    nature: 'dont',
+    frequency: 'weekly',
+    weekly_target: 3,
+    target_value: 1,
+  });
+  assert.equal(invalidQuitWeekly.valid, false);
+
+  // Legacy JSON backup without weekly_target or log status imports cleanly
+  const legacyRes = previewJsonImport(
+    JSON.stringify({
+      version: 1,
+      habits: [
+        {
+          id: HABIT_DO_ID,
+          title: 'Legacy Daily',
+          category: 'health',
+          color: '#A83B24',
+          icon: 'Flame',
+          type: 'boolean',
+          frequency: 'daily',
+          target_value: 1,
+        },
+      ],
+      logs: [{ habit_id: HABIT_DO_ID, date: '2026-04-01', completed: true, value: 1 }],
+    }),
+    [],
+    {}
+  );
+  assert.equal(legacyRes.ok, true);
+  assert.equal(legacyRes.preview.invalidRows.length, 0);
+  assert.equal(legacyRes.preview.logsToImport[0].status, 'completed');
+});
+
+test('CSV export and import round-trip weekly_target and skipped status, including Loop Habit Tracker 3', () => {
+  assert.ok(CSV_EXPORT_HEADERS.includes('weekly_target'));
+  assert.ok(CSV_EXPORT_HEADERS.includes('status'));
+
+  assert.equal(parseLogStatus('skipped'), 'skipped');
+  assert.equal(parseLogStatus('skip'), 'skipped');
+  assert.equal(parseLogStatus('3'), 'skipped');
+  assert.equal(parseLogStatus(3), 'skipped');
+  assert.equal(parseLogStatus('2'), 'completed');
+  assert.equal(parseLogStatus('missed'), 'incomplete');
+  assert.equal(parseLogStatus('unknown-token'), null);
+
+  const today = new Date();
+  const d0 = formatDate(today);
+  const d1 = formatDate(new Date(today.getTime() - 1 * 86400_000));
+  const d2 = formatDate(new Date(today.getTime() - 2 * 86400_000));
+
+  const habits = [
+    {
+      id: HABIT_DO_ID,
+      title: 'Gym Session',
+      description: '',
+      category: 'fitness',
+      color: '#A83B24',
+      icon: 'Dumbbell',
+      type: 'boolean',
+      nature: 'do',
+      target_value: 1,
+      target_unit: '',
+      frequency: 'weekly',
+      custom_days: [],
+      weekly_target: 4,
+      archived: false,
+      order: 0,
+      created_at: '2024-01-01T00:00:00.000Z',
+    },
+    {
+      id: HABIT_ARCHIVED_ID,
+      title: 'Evening Walk',
+      description: '',
+      category: 'health',
+      color: '#2A5C43',
+      icon: 'Footprints',
+      type: 'boolean',
+      nature: 'do',
+      target_value: 1,
+      target_unit: '',
+      frequency: 'daily',
+      custom_days: [],
+      archived: false,
+      order: 1,
+      created_at: '2024-01-01T00:00:00.000Z',
+    },
+  ];
+  const logs = [
+    {
+      id: 'cccc0001-1111-4111-8111-111111111111',
+      habit_id: HABIT_DO_ID,
+      date: d0,
+      completed: true,
+      value: 1,
+      status: 'completed',
+      created_at: `${d0}T08:00:00.000Z`,
+      updated_at: `${d0}T08:00:00.000Z`,
+    },
+    {
+      id: 'dddd0001-1111-4111-8111-111111111111',
+      habit_id: HABIT_ARCHIVED_ID,
+      date: d2,
+      completed: true,
+      value: 1,
+      status: 'completed',
+      created_at: `${d2}T08:00:00.000Z`,
+      updated_at: `${d2}T08:00:00.000Z`,
+    },
+    {
+      id: 'dddd0002-1111-4111-8111-111111111111',
+      habit_id: HABIT_ARCHIVED_ID,
+      date: d1,
+      completed: false,
+      value: 0,
+      status: 'skipped',
+      created_at: `${d1}T08:00:00.000Z`,
+      updated_at: `${d1}T08:00:00.000Z`,
+    },
+    {
+      id: 'dddd0003-1111-4111-8111-111111111111',
+      habit_id: HABIT_ARCHIVED_ID,
+      date: d0,
+      completed: true,
+      value: 1,
+      status: 'completed',
+      created_at: `${d0}T08:00:00.000Z`,
+      updated_at: `${d0}T08:00:00.000Z`,
+    },
+  ];
+
+  const csv = buildCsvExport(habits, logs);
+  const parsed = parseCsv(csv);
+  const mapping = detectCsvColumnMapping(parsed.headers);
+  assert.equal(mapping.weeklyTarget, 'weekly_target');
+  assert.equal(mapping.status, 'status');
+
+  const res = previewCsvImport(parsed, mapping, [], {});
+  assert.equal(res.ok, true);
+  assert.equal(res.preview.invalidRows.length, 0);
+
+  const importedWeekly = res.preview.newHabits.find((h) => h.title === 'Gym Session');
+  assert.equal(importedWeekly?.frequency, 'weekly');
+  assert.equal(importedWeekly?.weekly_target, 4);
+
+  const importedDaily = res.preview.newHabits.find((h) => h.title === 'Evening Walk');
+  const skippedLog = res.preview.logsToImport.find(
+    (l) => l.habit_id === importedDaily?.id && l.date === d1
+  );
+  assert.equal(skippedLog?.status, 'skipped');
+  assert.equal(skippedLog?.completed, false);
+  assert.equal(skippedLog?.value, 0);
+
+  const csvLogsMap = Object.fromEntries(
+    res.preview.logsToImport.map((l) => [`${l.habit_id}_${l.date}`, l])
+  );
+  const stats = calculateHabitStats(importedDaily, csvLogsMap);
+  assert.equal(stats.currentStreak, 2);
+
+  // Loop Habit Tracker CSV with '3' (SKIP) and '2' (YES_MANUAL)
+  const loopCsv = [
+    'Habit,Date,Checkmarks,NumRepetitions',
+    `Meditate,${d2},2,1`,
+    `Meditate,${d1},3,0`,
+    `Meditate,${d0},2,1`,
+  ].join('\n');
+  const loopParsed = parseCsv(loopCsv);
+  const loopMapping = detectCsvColumnMapping(loopParsed.headers);
+  const loopRes = previewCsvImport(loopParsed, loopMapping, [], {});
+  assert.equal(loopRes.ok, true);
+  assert.equal(loopRes.preview.invalidRows.length, 0);
+  const loopSkipped = loopRes.preview.logsToImport.find((l) => l.date === d1);
+  assert.equal(loopSkipped?.status, 'skipped');
+  assert.equal(loopSkipped?.completed, false);
+  assert.equal(loopSkipped?.value, 0);
+  const loopLogsMap = Object.fromEntries(
+    loopRes.preview.logsToImport.map((l) => [`${l.habit_id}_${l.date}`, l])
+  );
+  assert.equal(calculateHabitStats(loopRes.preview.newHabits[0], loopLogsMap).currentStreak, 2);
+});
+
+test('classifyImportOutcome and ImportDataModal report honest batch error states and protect matched habits on skip', () => {
+  assert.deepEqual(
+    classifyImportOutcome(
+      { habitsCreated: 2, habitsUpdated: 0, logsImported: 10, dayNotesImported: 1 },
+      []
+    ),
+    { success: true, status: 'completed' }
+  );
+  assert.deepEqual(
+    classifyImportOutcome(
+      { habitsCreated: 1, habitsUpdated: 0, logsImported: 0, dayNotesImported: 0 },
+      ['Log batch 1 failed (500 rows).']
+    ),
+    { success: false, status: 'partial' }
+  );
+  assert.deepEqual(
+    classifyImportOutcome(
+      { habitsCreated: 0, habitsUpdated: 0, logsImported: 0, dayNotesImported: 0 },
+      ['Habit insert batch 1 failed (2 habits).']
+    ),
+    { success: false, status: 'failed' }
+  );
+
+  // Store local import skips matched habits under duplicateMode: 'skip'
+  assert.ok(
+    storeSource.includes("if (payload.duplicateMode === 'skip') {\n          continue;\n        }"),
+    'applyImportedData must leave matched habits unchanged under duplicateMode: skip'
+  );
+
+  // ImportDataModal gates green completion banner on zero batchErrors and renders partial/failed states
+  assert.ok(
+    importModalSource.includes("outcome.status === 'completed' && outcome.batchErrors.length === 0")
+  );
+  assert.ok(importModalSource.includes("outcome.status === 'partial'"));
+  assert.ok(importModalSource.includes('Import completed with errors'));
+  assert.ok(importModalSource.includes('Import failed'));
+  assert.ok(importModalSource.includes("['weeklyTarget', 'Weekly target']"));
+  assert.ok(importModalSource.includes("['status', 'Log status']"));
 });

@@ -33,11 +33,13 @@ import type {
 import { getPlannerCutoffDateString, isPlannerNoteExpired } from '../utils/date';
 import { serializeHabitDescription } from '../utils/habit-serialization';
 import {
+  classifyImportOutcome,
   isValidCalendarDate,
   planTwoPassHabitImport,
   MAX_IMPORT_DAY_NOTES,
   MAX_IMPORT_HABITS,
   MAX_IMPORT_LOG_ROWS,
+  type BulkImportStatus,
   type ImportDuplicateMode,
 } from '../utils/export-import';
 import {
@@ -1004,8 +1006,11 @@ export interface BulkImportPayload {
   duplicateMode: ImportDuplicateMode;
 }
 
+export type { BulkImportStatus };
+
 export interface BulkImportResult {
   success: boolean;
+  status: BulkImportStatus;
   habitsCreated: number;
   habitsUpdated: number;
   logsImported: number;
@@ -1030,6 +1035,7 @@ function buildImportHabitUpdatePayload(
     target_unit: typeof h.target_unit === 'string' ? h.target_unit.trim().slice(0, 50) : '',
     frequency: h.frequency,
     custom_days: h.custom_days ? [...new Set(h.custom_days)] : [],
+    weekly_target: h.frequency === 'weekly' ? (h.weekly_target as number) : null,
     archived: Boolean(h.archived),
     sort_order: h.order === undefined ? 0 : Math.trunc(h.order),
     replacement_habit_id: null,
@@ -1043,6 +1049,7 @@ export async function bulkImportDataAction(
 ): Promise<BulkImportResult> {
   const emptyResult: BulkImportResult = {
     success: false,
+    status: 'failed',
     habitsCreated: 0,
     habitsUpdated: 0,
     logsImported: 0,
@@ -1089,7 +1096,7 @@ export async function bulkImportDataAction(
     const validatedHabits: Habit[] = [];
     for (const habit of habits) {
       const { error: validationErr } = validateHabitFields(habit, {
-        validateWeeklyTarget: false,
+        validateWeeklyTarget: true,
         replacementMode: 'non-empty',
       });
       if (validationErr) {
@@ -1115,7 +1122,8 @@ export async function bulkImportDataAction(
 
     const nowIso = new Date().toISOString();
     const toInsert = passOneHabits.filter((h) => !existingIdSet.has(h.id));
-    const toUpdate = passOneHabits.filter((h) => existingIdSet.has(h.id));
+    const toUpdate =
+      duplicateMode === 'overwrite' ? passOneHabits.filter((h) => existingIdSet.has(h.id)) : [];
 
     let habitsCreated = 0;
     let habitsUpdated = 0;
@@ -1161,6 +1169,9 @@ export async function bulkImportDataAction(
 
     // Pass 2: Link replacement_habit_id for quit habits once all parent habits exist in DB
     for (const link of passTwoLinks) {
+      if (duplicateMode === 'skip' && existingIdSet.has(link.habitId)) {
+        continue;
+      }
       if (!ownedHabitIds.has(link.habitId) || !ownedHabitIds.has(link.replacementHabitId)) {
         continue;
       }
@@ -1259,14 +1270,23 @@ export async function bulkImportDataAction(
       }
     }
 
+    const outcome = classifyImportOutcome(
+      { habitsCreated, habitsUpdated, logsImported, dayNotesImported },
+      batchErrors
+    );
+
     return {
-      success: true,
+      success: outcome.success,
+      status: outcome.status,
       habitsCreated,
       habitsUpdated,
       logsImported,
       logsSkipped,
       dayNotesImported,
       batchErrors,
+      ...(outcome.status === 'failed'
+        ? { error: 'Import failed. No changes were saved.' }
+        : undefined),
     };
   } catch (err: unknown) {
     return {

@@ -3,6 +3,7 @@ import type {
   HabitCategory,
   HabitFrequency,
   HabitLog,
+  HabitLogStatus,
   HabitNature,
   HabitType,
   WeaningConfig,
@@ -35,7 +36,10 @@ export const VALID_HABIT_FREQUENCIES = new Set<HabitFrequency>([
   'weekdays',
   'weekends',
   'custom',
+  'weekly',
 ]);
+
+export const VALID_LOG_STATUSES = new Set<HabitLogStatus>(['completed', 'incomplete', 'skipped']);
 
 export const VALID_WEANING_PROTOCOLS = new Set<WeaningConfig['protocol']>([
   'exponential',
@@ -60,6 +64,36 @@ export interface ZenithBackupV1 {
 
 export type ImportDuplicateMode = 'skip' | 'overwrite';
 
+export type BulkImportStatus = 'completed' | 'partial' | 'failed';
+
+export function classifyImportOutcome(
+  counts: {
+    habitsCreated: number;
+    habitsUpdated: number;
+    logsImported: number;
+    dayNotesImported: number;
+  },
+  batchErrors: readonly string[]
+): { success: boolean; status: BulkImportStatus } {
+  if (batchErrors.length === 0) {
+    return { success: true, status: 'completed' };
+  }
+  const totalWritten =
+    counts.habitsCreated + counts.habitsUpdated + counts.logsImported + counts.dayNotesImported;
+  return {
+    success: false,
+    status: totalWritten > 0 ? 'partial' : 'failed',
+  };
+}
+
+export function normalizeLogStatus(
+  status: HabitLogStatus | null | undefined,
+  completed: boolean
+): HabitLogStatus {
+  if (status === 'skipped') return 'skipped';
+  return completed ? 'completed' : 'incomplete';
+}
+
 export interface ImportRowError {
   row: number;
   message: string;
@@ -69,12 +103,14 @@ export interface CsvColumnMapping {
   title: string | null;
   date: string | null;
   completed: string | null;
+  status: string | null;
   value: string | null;
   habitId: string | null;
   category: string | null;
   type: string | null;
   nature: string | null;
   frequency: string | null;
+  weeklyTarget: string | null;
   targetValue: string | null;
   targetUnit: string | null;
   archived: string | null;
@@ -115,6 +151,8 @@ export const CSV_EXPORT_HEADERS = [
   'date',
   'completed',
   'value',
+  'weekly_target',
+  'status',
 ] as const;
 
 /**
@@ -228,6 +266,13 @@ export function buildJsonBackup(params: {
       target_unit: h.target_unit || '',
       frequency: h.frequency,
       custom_days: Array.isArray(h.custom_days) ? [...h.custom_days] : [],
+      ...(h.frequency === 'weekly' &&
+      typeof h.weekly_target === 'number' &&
+      Number.isInteger(h.weekly_target) &&
+      h.weekly_target >= 1 &&
+      h.weekly_target <= 7
+        ? { weekly_target: h.weekly_target }
+        : {}),
       archived: Boolean(h.archived),
       order: Number.isFinite(h.order) ? Math.trunc(h.order) : 0,
       created_at: h.created_at,
@@ -235,8 +280,18 @@ export function buildJsonBackup(params: {
     };
   });
 
-  const logsList = Array.isArray(params.logs) ? [...params.logs] : Object.values(params.logs || {});
-  logsList.sort((a, b) => a.date.localeCompare(b.date) || a.habit_id.localeCompare(b.habit_id));
+  const rawLogsList = Array.isArray(params.logs) ? params.logs : Object.values(params.logs || {});
+  const logsList: HabitLog[] = rawLogsList
+    .map((log) => {
+      const status = normalizeLogStatus(log.status, Boolean(log.completed));
+      return {
+        ...log,
+        completed: status === 'skipped' ? false : Boolean(log.completed),
+        value: status === 'skipped' ? 0 : Number(log.value) || 0,
+        status,
+      };
+    })
+    .sort((a, b) => a.date.localeCompare(b.date) || a.habit_id.localeCompare(b.habit_id));
 
   const cleanNotes: Record<string, string> = {};
   for (const [dateStr, content] of Object.entries(params.dayNotes || {})) {
@@ -283,6 +338,17 @@ export function buildCsvExport(
   for (const log of logsList) {
     const habit = habitById.get(log.habit_id);
     if (!habit) continue;
+    const status = normalizeLogStatus(log.status, Boolean(log.completed));
+    const completed = status === 'skipped' ? false : Boolean(log.completed);
+    const value = status === 'skipped' ? 0 : Number(log.value) || 0;
+    const weeklyTargetCell =
+      habit.frequency === 'weekly' &&
+      typeof habit.weekly_target === 'number' &&
+      Number.isInteger(habit.weekly_target) &&
+      habit.weekly_target >= 1 &&
+      habit.weekly_target <= 7
+        ? habit.weekly_target
+        : '';
     const row = [
       escapeCsvCell(habit.id, true),
       escapeCsvCell(habit.title, true),
@@ -294,8 +360,10 @@ export function buildCsvExport(
       escapeCsvCell(habit.target_unit || '', true),
       escapeCsvCell(Boolean(habit.archived), false),
       escapeCsvCell(log.date, false),
-      escapeCsvCell(Boolean(log.completed), false),
-      escapeCsvCell(Number(log.value) || 0, false),
+      escapeCsvCell(completed, false),
+      escapeCsvCell(value, false),
+      escapeCsvCell(weeklyTargetCell, false),
+      escapeCsvCell(status, true),
     ];
     lines.push(row.join(','));
   }
@@ -435,6 +503,7 @@ export function detectCsvColumnMapping(headers: string[]): CsvColumnMapping {
       'checkmarks',
       'result',
     ]),
+    status: findMatchingHeader(headers, ['status', 'log_status', 'entry_status']),
     value: findMatchingHeader(headers, [
       'value',
       'quantity',
@@ -450,6 +519,12 @@ export function detectCsvColumnMapping(headers: string[]): CsvColumnMapping {
     type: findMatchingHeader(headers, ['type', 'habit_type', 'tracking_type']),
     nature: findMatchingHeader(headers, ['nature', 'habit_nature', 'polarity']),
     frequency: findMatchingHeader(headers, ['frequency', 'schedule', 'cadence']),
+    weeklyTarget: findMatchingHeader(headers, [
+      'weekly_target',
+      'weekly_quota',
+      'weekly_goal',
+      'times_per_week',
+    ]),
     targetValue: findMatchingHeader(headers, ['target_value', 'target', 'goal_value']),
     targetUnit: findMatchingHeader(headers, ['target_unit', 'unit', 'units']),
     archived: findMatchingHeader(headers, ['archived', 'is_archived']),
@@ -504,6 +579,34 @@ export function parseCompletedFlag(
     return false;
   }
 
+  return null;
+}
+
+/**
+ * Status-aware parser for log completion/rest-day strings from Zenith, Streaks,
+ * Loop Habit Tracker (uhabits), and generic CSVs.
+ * Resolves 'skipped', 'skip', and '3' (Loop Habit Tracker SKIP) to 'skipped'.
+ */
+export function parseLogStatus(
+  raw: string | boolean | number | null | undefined
+): HabitLogStatus | null {
+  if (typeof raw === 'boolean') return raw ? 'completed' : 'incomplete';
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw)) return null;
+    if (raw === 3) return 'skipped';
+    return raw > 0 ? 'completed' : 'incomplete';
+  }
+  if (typeof raw !== 'string') return null;
+  const v = raw.trim().toLowerCase();
+  if (!v) return null;
+
+  if (v === 'skipped' || v === 'skip' || v === '3') {
+    return 'skipped';
+  }
+
+  const completed = parseCompletedFlag(v);
+  if (completed === true) return 'completed';
+  if (completed === false) return 'incomplete';
   return null;
 }
 
@@ -601,6 +704,39 @@ export function validateHabitRecord(
       ? (obj.frequency as HabitFrequency)
       : 'daily';
 
+  if (frequency === 'weekly' && nature === 'dont') {
+    return {
+      valid: false,
+      error: `Weekly frequency is only supported for build habits ("${title}").`,
+    };
+  }
+
+  let weekly_target: number | undefined;
+  const hasWeeklyTarget =
+    obj.weekly_target !== undefined && obj.weekly_target !== null && obj.weekly_target !== '';
+  if (frequency === 'weekly') {
+    const parsedWeeklyTarget =
+      hasWeeklyTarget && typeof obj.weekly_target !== 'boolean'
+        ? Number(obj.weekly_target)
+        : Number.NaN;
+    if (!Number.isInteger(parsedWeeklyTarget) || parsedWeeklyTarget < 1 || parsedWeeklyTarget > 7) {
+      return {
+        valid: false,
+        error: `Weekly target must be an integer between 1 and 7 for "${title}".`,
+      };
+    }
+    weekly_target = parsedWeeklyTarget;
+  } else if (hasWeeklyTarget) {
+    const parsedWeeklyTarget =
+      typeof obj.weekly_target !== 'boolean' ? Number(obj.weekly_target) : Number.NaN;
+    if (!Number.isInteger(parsedWeeklyTarget) || parsedWeeklyTarget < 1 || parsedWeeklyTarget > 7) {
+      return {
+        valid: false,
+        error: `Weekly target must be an integer between 1 and 7 for "${title}".`,
+      };
+    }
+  }
+
   let custom_days: number[] = [];
   if (obj.custom_days !== undefined) {
     if (
@@ -645,6 +781,7 @@ export function validateHabitRecord(
       target_unit,
       frequency,
       custom_days,
+      ...(weekly_target !== undefined ? { weekly_target } : {}),
       archived: Boolean(obj.archived),
       order: Math.trunc(rawOrder),
       created_at,
@@ -802,8 +939,35 @@ export function previewJsonImport(
       return;
     }
 
-    const value = obj.value === undefined ? (obj.completed ? 1 : 0) : Number(obj.value);
-    if (!Number.isFinite(value) || value < 0 || value > 1_000_000) {
+    let parsedStatus: HabitLogStatus | undefined;
+    if (obj.status !== undefined && obj.status !== null && obj.status !== '') {
+      if (typeof obj.status !== 'string') {
+        invalidRows.push({
+          row: rowNum,
+          message: `Log #${rowNum}: Invalid log status.`,
+        });
+        return;
+      }
+      const normalizedStatus = obj.status.trim().toLowerCase();
+      if (!VALID_LOG_STATUSES.has(normalizedStatus as HabitLogStatus)) {
+        invalidRows.push({
+          row: rowNum,
+          message: `Log #${rowNum}: Invalid log status "${obj.status}".`,
+        });
+        return;
+      }
+      parsedStatus = normalizedStatus as HabitLogStatus;
+    }
+
+    const rawCompleted =
+      parsedStatus === 'skipped'
+        ? false
+        : obj.completed !== undefined
+          ? Boolean(obj.completed)
+          : parsedStatus === 'completed';
+
+    const rawValue = obj.value === undefined ? (rawCompleted ? 1 : 0) : Number(obj.value);
+    if (!Number.isFinite(rawValue) || rawValue < 0 || rawValue > 1_000_000) {
       invalidRows.push({
         row: rowNum,
         message: `Log #${rowNum}: Value must be between 0 and 1,000,000.`,
@@ -811,7 +975,9 @@ export function previewJsonImport(
       return;
     }
 
-    const completed = Boolean(obj.completed);
+    const status = normalizeLogStatus(parsedStatus, rawCompleted);
+    const completed = status === 'skipped' ? false : rawCompleted;
+    const value = status === 'skipped' ? 0 : rawValue;
     const key = `${resolvedHabitId}_${date}`;
     if (dedupedLogs.has(key)) {
       intraFileDuplicateCount++;
@@ -822,6 +988,7 @@ export function previewJsonImport(
       date,
       completed,
       value,
+      status,
       created_at:
         typeof obj.created_at === 'string' && !Number.isNaN(Date.parse(obj.created_at))
           ? obj.created_at
@@ -951,6 +1118,7 @@ export function previewCsvImport(
       continue;
     }
 
+    const rawStatus = getCell(row, mapping.status);
     const rawCompleted = getCell(row, mapping.completed);
     const rawValue = getCell(row, mapping.value);
 
@@ -967,25 +1135,41 @@ export function previewCsvImport(
       numericValue = parsedNum;
     }
 
+    let status: HabitLogStatus;
     let completed: boolean;
-    if (mapping.completed && rawCompleted !== '') {
-      const parsedFlag = parseCompletedFlag(rawCompleted);
-      if (parsedFlag === null) {
+    if (mapping.status && rawStatus !== '') {
+      const parsedStatus = parseLogStatus(rawStatus);
+      if (parsedStatus === null) {
+        invalidRows.push({
+          row: rowNum,
+          message: `Unrecognized log status "${rawStatus}".`,
+        });
+        continue;
+      }
+      status = parsedStatus;
+      completed = status === 'completed';
+    } else if (mapping.completed && rawCompleted !== '') {
+      const parsedStatus = parseLogStatus(rawCompleted);
+      if (parsedStatus === null) {
         invalidRows.push({
           row: rowNum,
           message: `Unrecognized completion status "${rawCompleted}".`,
         });
         continue;
       }
-      completed = parsedFlag;
+      status = parsedStatus;
+      completed = status === 'completed';
     } else if (numericValue !== null) {
       completed = numericValue > 0;
+      status = completed ? 'completed' : 'incomplete';
     } else {
-      // If neither completed nor value is mapped, presence of a row means completed
+      // If neither status, completed, nor value is mapped, presence of a row means completed
       completed = true;
+      status = 'completed';
     }
 
-    const finalValue = numericValue !== null ? numericValue : completed ? 1 : 0;
+    const finalValue =
+      status === 'skipped' ? 0 : numericValue !== null ? numericValue : completed ? 1 : 0;
 
     // Resolve habit (existing by ID -> existing by title -> new habit by title)
     const rawHabitId = getCell(row, mapping.habitId);
@@ -1025,11 +1209,35 @@ export function previewCsvImport(
         const nature: HabitNature = rawNature === 'dont' ? 'dont' : 'do';
 
         const rawFrequency = getCell(row, mapping.frequency).toLowerCase();
-        const frequency: HabitFrequency = VALID_HABIT_FREQUENCIES.has(
+        const parsedFrequency: HabitFrequency = VALID_HABIT_FREQUENCIES.has(
           rawFrequency as HabitFrequency
         )
           ? (rawFrequency as HabitFrequency)
           : 'daily';
+        const frequency: HabitFrequency =
+          parsedFrequency === 'weekly' && nature === 'dont' ? 'daily' : parsedFrequency;
+
+        let weekly_target: number | undefined;
+        if (frequency === 'weekly') {
+          const rawWeeklyTarget = getCell(row, mapping.weeklyTarget);
+          if (rawWeeklyTarget !== '') {
+            const parsedWeeklyTarget = Number(rawWeeklyTarget);
+            if (
+              !Number.isInteger(parsedWeeklyTarget) ||
+              parsedWeeklyTarget < 1 ||
+              parsedWeeklyTarget > 7
+            ) {
+              invalidRows.push({
+                row: rowNum,
+                message: `Invalid weekly target "${rawWeeklyTarget}". Expected an integer between 1 and 7.`,
+              });
+              continue;
+            }
+            weekly_target = parsedWeeklyTarget;
+          } else {
+            weekly_target = 1;
+          }
+        }
 
         const rawTargetVal = Number(getCell(row, mapping.targetValue));
         const target_value =
@@ -1056,6 +1264,7 @@ export function previewCsvImport(
           target_unit,
           frequency,
           custom_days: [],
+          ...(weekly_target !== undefined ? { weekly_target } : {}),
           archived: archivedFlag,
           order: nextOrder++,
           created_at: `${date}T00:00:00.000Z`,
@@ -1084,6 +1293,7 @@ export function previewCsvImport(
       date,
       completed,
       value: finalValue,
+      status,
       created_at: nowIso,
       updated_at: nowIso,
     });
