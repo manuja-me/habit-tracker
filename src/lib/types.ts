@@ -57,6 +57,19 @@ export interface HabitStats {
   todayValue: number;
 }
 
+export interface StatsCalendarDay {
+  date: string;
+  dayOfWeek: number;
+}
+
+export interface StatsCalendarWindow {
+  todayStr: string;
+  referenceDate: Date;
+  days: StatsCalendarDay[];
+  weeks: string[][];
+  currentWeekStartStr: string;
+}
+
 export interface HeatmapCalendarDay {
   date: string;
   dayOfWeek: number;
@@ -70,12 +83,6 @@ export interface HeatmapDay {
   total: number;
   level: 0 | 1 | 2 | 3 | 4;
   completedHabits: string[];
-}
-
-export interface DayNote {
-  date: string; // YYYY-MM-DD
-  content: string;
-  updated_at: string;
 }
 
 export type ProjectStatus = 'active' | 'planned';

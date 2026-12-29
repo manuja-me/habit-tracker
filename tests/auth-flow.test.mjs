@@ -9,13 +9,13 @@ const {
   isValidUuid,
   isValidEmail,
   parseConfiguredAppOrigin,
+  validateEmail,
   validatePassword,
   validateDisplayName,
   sanitizeRedirectPath,
   safeAvatarUrl,
 } = await import('../src/lib/auth/validation.ts');
-const { getPublicSupabaseConfig, isSupabaseConfigured } =
-  await import('../src/lib/supabase/config.ts');
+const { getPublicSupabaseConfig } = await import('../src/lib/supabase/config.ts');
 
 let mockSupabaseClient = null;
 
@@ -174,6 +174,31 @@ test('isValidEmail accepts valid emails and rejects malformed or oversized input
   assert.equal(isValidEmail(undefined), false);
 });
 
+test('validateEmail trims, lowercases, accepts valid addresses, and rejects invalid inputs', () => {
+  assert.deepEqual(validateEmail('alice@example.com'), {
+    valid: true,
+    email: 'alice@example.com',
+  });
+  assert.deepEqual(validateEmail('  Alice.Smith+Tag@Sub.Example.CO.UK  '), {
+    valid: true,
+    email: 'alice.smith+tag@sub.example.co.uk',
+  });
+
+  const expectedError = {
+    valid: false,
+    error: 'Please enter a valid email address.',
+  };
+  assert.deepEqual(validateEmail(''), expectedError);
+  assert.deepEqual(validateEmail('   '), expectedError);
+  assert.deepEqual(validateEmail('alice.example.com'), expectedError);
+  assert.deepEqual(validateEmail('alice @example.com'), expectedError);
+  assert.deepEqual(validateEmail('alice@domain'), expectedError);
+  assert.deepEqual(validateEmail('alice@domain.c'), expectedError);
+  assert.deepEqual(validateEmail(`${'a'.repeat(244)}@example.com`), expectedError);
+  assert.deepEqual(validateEmail(/** @type {any} */ (null)), expectedError);
+  assert.deepEqual(validateEmail(/** @type {any} */ (undefined)), expectedError);
+});
+
 test('validatePassword enforces length bounds (8..128)', () => {
   assert.equal(validatePassword('').valid, false);
   assert.equal(validatePassword('1234567').valid, false);
@@ -299,7 +324,6 @@ test('safeAvatarUrl accepts HTTPS URLs without credentials and rejects unsafe sc
 test('getPublicSupabaseConfig validates scheme, credentials, loopback, and normalizes dashboard URLs', () => {
   withEnv({}, () => {
     assert.equal(getPublicSupabaseConfig(), null);
-    assert.equal(isSupabaseConfigured(), false);
   });
 
   withEnv(
@@ -309,7 +333,6 @@ test('getPublicSupabaseConfig validates scheme, credentials, loopback, and norma
     },
     () => {
       assert.equal(getPublicSupabaseConfig(), null);
-      assert.equal(isSupabaseConfigured(), false);
     }
   );
 
@@ -343,7 +366,6 @@ test('getPublicSupabaseConfig validates scheme, credentials, loopback, and norma
         url: 'http://127.0.0.1:54321',
         anonKey: 'local-anon-key',
       });
-      assert.equal(isSupabaseConfigured(), true);
     }
   );
 
