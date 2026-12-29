@@ -4,12 +4,6 @@ import { differenceInCalendarDays, parseISO, format, addDays } from 'date-fns';
 
 export type WeaningProtocol = 'exponential' | 'linear' | 'rapid' | 'custom' | 'none';
 
-export interface WeaningLevel {
-  level: number;
-  targetDaysClean: number;
-  title: string;
-}
-
 export const WEANING_PROTOCOLS: Record<WeaningProtocol, number[]> = {
   // Exponential Expansion: 1d -> 2d -> 4d -> 7d -> 14d -> 21d -> 30d -> 60d
   exponential: [1, 2, 4, 7, 14, 21, 30, 60],
