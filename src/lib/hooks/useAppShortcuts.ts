@@ -1,26 +1,10 @@
 'use client';
 
 import { useEffect } from 'react';
-import type { Habit, HabitLog } from '../types';
-import type { ActiveTab } from '../../components/ViewTabs';
-import { handleAppShortcutKeyDown } from '../utils/shortcuts';
+import { handleAppShortcutKeyDown, type HandleAppShortcutOptions } from '../utils/shortcuts';
 
-interface UseAppShortcutsOptions {
-  activeTab: ActiveTab;
+interface UseAppShortcutsOptions extends Omit<HandleAppShortcutOptions, 'hasAriaModal'> {
   isUnlocked: boolean | null;
-  hasOpenModal: boolean;
-  enableSingleKeyShortcuts: boolean;
-  displayedDailyHabits: Habit[];
-  safeFocusedIndex: number;
-  onNavigateHabit: (nextIndex: number) => void;
-  logs: Record<string, HabitLog>;
-  selectedDate: string;
-  setSelectedDate: (date: string) => void;
-  toggleHabit: (habitId: string, date: string, completed?: boolean, value?: number) => void;
-  onOpenAddModal: () => void;
-  onOpenSettingsModal: () => void;
-  onOpenShortcutsModal: () => void;
-  setActiveTab: (tab: ActiveTab) => void;
 }
 
 export function useAppShortcuts({

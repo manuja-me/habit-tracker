@@ -251,7 +251,8 @@ test('UI wiring: UrgeSurferModal has zero confetti, SettingsModal has accessible
   // SettingsModal accessible switch
   assert.ok(settingsSource.includes('Milestone notifications'));
   assert.ok(settingsSource.includes('settings-milestone-notifications-label'));
-  assert.ok(settingsSource.includes('aria-checked={enableMilestoneNotifications}'));
+  assert.ok(settingsSource.includes('checked={enableMilestoneNotifications}'));
+  assert.ok(settingsSource.includes('onCheckedChange={onToggleMilestoneNotifications}'));
 
   // Editorial toast surface in HabitTrackerClient
   assert.ok(clientSource.includes('role="status"'));

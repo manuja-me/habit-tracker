@@ -153,3 +153,24 @@ test('next.config.ts configures experimental.optimizePackageImports for lucide-r
     'next.config.ts must include lucide-react and date-fns in experimental.optimizePackageImports'
   );
 });
+
+test('dashboard entry points do not import the Supabase browser SDK', () => {
+  const forbiddenImportPatterns = [
+    /(?:from|import\s*\()\s*['"](?:@\/|\.\.\/)+lib\/supabase\/client['"]/,
+    /(?:from|import\s*\()\s*['"]@supabase\/ssr['"]/,
+    /(?:from|import\s*\()\s*['"]@supabase\/supabase-js['"]/,
+  ];
+
+  for (const [label, source] of [
+    ['src/components/HabitTrackerClient.tsx', clientShellSource],
+    ['src/app/(app)/page.tsx', pageSource],
+  ]) {
+    for (const pattern of forbiddenImportPatterns) {
+      assert.equal(
+        pattern.test(source),
+        false,
+        `${label} must not import the Supabase browser SDK (${pattern})`
+      );
+    }
+  }
+});

@@ -129,7 +129,7 @@ export function useGamificationFeedback({
     }
 
     const prevLevel = parseInt(storedLevelStr, 10);
-    if (!isNaN(prevLevel) && currentLevel > prevLevel) {
+    if (!Number.isNaN(prevLevel) && currentLevel > prevLevel) {
       localStorage.setItem(PLAYER_LEVEL_STORAGE_KEY, String(currentLevel));
       if (enableMilestoneNotifications) {
         scheduleToast({
@@ -141,7 +141,7 @@ export function useGamificationFeedback({
           tierName: gamificationProfile.tier.name,
         });
       }
-    } else if (!isNaN(prevLevel) && currentLevel !== prevLevel) {
+    } else if (!Number.isNaN(prevLevel) && currentLevel !== prevLevel) {
       localStorage.setItem(PLAYER_LEVEL_STORAGE_KEY, String(currentLevel));
     }
   }, [
