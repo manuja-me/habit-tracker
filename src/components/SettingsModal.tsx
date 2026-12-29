@@ -40,6 +40,8 @@ export interface SettingsModalProps {
   onOpenShortcutsModal?: () => void;
   enableSingleKeyShortcuts?: boolean;
   onToggleSingleKeyShortcuts?: (enabled: boolean) => void;
+  enableMilestoneNotifications?: boolean;
+  onToggleMilestoneNotifications?: (enabled: boolean) => void;
   onOpenShareModal?: () => void;
   onOpenNotificationModal?: () => void;
   onOpenImportModal?: () => void;
@@ -84,6 +86,8 @@ function SettingsModalDialog({
   onOpenShortcutsModal,
   enableSingleKeyShortcuts = true,
   onToggleSingleKeyShortcuts,
+  enableMilestoneNotifications = true,
+  onToggleMilestoneNotifications,
   onOpenShareModal,
   onOpenNotificationModal,
   onOpenImportModal,
@@ -509,7 +513,8 @@ function SettingsModalDialog({
         {onOpenNotificationModal ||
         onOpenShareModal ||
         onOpenShortcutsModal ||
-        onToggleSingleKeyShortcuts ? (
+        onToggleSingleKeyShortcuts ||
+        onToggleMilestoneNotifications ? (
           <section className="space-y-2 border-t border-subtle pt-5">
             <h3 className="text-xs font-medium text-sub">Tools and reminders</h3>
             <div className="divide-y divide-[var(--border-subtle)] rounded-[8px] border border-subtle bg-main/60">
@@ -545,6 +550,51 @@ function SettingsModalDialog({
                     <div className="text-xs text-sub">Copy text or download a PNG card</div>
                   </div>
                 </button>
+              ) : null}
+
+              {onToggleMilestoneNotifications ? (
+                <div className="flex min-h-[52px] items-center justify-between gap-3 px-3.5 py-2.5">
+                  <div className="min-w-0 flex-1">
+                    <div
+                      id="settings-milestone-notifications-label"
+                      className="text-sm font-medium text-main"
+                    >
+                      Milestone notifications
+                    </div>
+                    <div id="settings-milestone-notifications-desc" className="text-xs text-sub">
+                      {enableMilestoneNotifications
+                        ? "Show quiet notices when you finish today's habits or reach a new level."
+                        : 'Daily completion and level-up notices are turned off.'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={enableMilestoneNotifications}
+                    aria-labelledby="settings-milestone-notifications-label"
+                    aria-describedby="settings-milestone-notifications-desc"
+                    onClick={() => onToggleMilestoneNotifications(!enableMilestoneNotifications)}
+                    className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-end gap-2 rounded-[8px] px-1.5 transition-colors hover:bg-subtle"
+                  >
+                    <span className="text-xs font-medium text-sub">
+                      {enableMilestoneNotifications ? 'On' : 'Off'}
+                    </span>
+                    <span
+                      aria-hidden="true"
+                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
+                        enableMilestoneNotifications
+                          ? 'border-accent bg-accent'
+                          : 'border-strong bg-subtle'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 rounded-full bg-[var(--bg-card)] shadow-sm transition-transform ${
+                          enableMilestoneNotifications ? 'translate-x-5' : 'translate-x-1'
+                        }`}
+                      />
+                    </span>
+                  </button>
+                </div>
               ) : null}
 
               {onToggleSingleKeyShortcuts ? (

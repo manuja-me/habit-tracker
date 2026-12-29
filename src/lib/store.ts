@@ -691,6 +691,7 @@ export function clearLocalUserData() {
           `zenith_last_ack_absence_at_${prevUserId}`,
           `zenith_pending_keys_${prevUserId}`,
           'zenith_player_level',
+          'zenith_last_celebrated_date',
         ];
         for (const key of keysToPurge) {
           localStorage.removeItem(key);

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 
 const pageSource = readFileSync(new URL('../src/app/(app)/page.tsx', import.meta.url), 'utf8');
@@ -9,10 +9,6 @@ const clientShellSource = readFileSync(
 );
 const habitItemSource = readFileSync(
   new URL('../src/components/MinimalHabitItem.tsx', import.meta.url),
-  'utf8'
-);
-const confettiSource = readFileSync(
-  new URL('../src/lib/utils/confetti.ts', import.meta.url),
   'utf8'
 );
 const nextConfigSource = readFileSync(new URL('../next.config.ts', import.meta.url), 'utf8');
@@ -131,20 +127,22 @@ test('src/components/MinimalHabitItem.tsx dynamically loads UrgeSurferModal behi
   );
 });
 
-test('src/lib/utils/confetti.ts dynamically imports canvas-confetti and caches the instance', () => {
+test('canvas-confetti is removed from the repository and client bundle', () => {
   assert.equal(
-    /^import\s+(?!type\b)[^;\n]*from\s+['"]canvas-confetti['"]/m.test(confettiSource),
+    existsSync(new URL('../src/lib/utils/confetti.ts', import.meta.url)),
     false,
-    'confetti.ts must not statically import canvas-confetti'
+    'src/lib/utils/confetti.ts must be deleted'
   );
-  assert.match(
-    confettiSource,
-    /import\(['"]canvas-confetti['"]\)/,
-    'confetti.ts must dynamically import canvas-confetti'
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(
+    Boolean(pkg.dependencies?.['canvas-confetti']),
+    false,
+    'package.json dependencies must not include canvas-confetti'
   );
-  assert.ok(
-    confettiSource.includes('celebrationInstance'),
-    'confetti.ts must cache the created confetti instance'
+  assert.equal(
+    Boolean(pkg.devDependencies?.['@types/canvas-confetti']),
+    false,
+    'package.json devDependencies must not include @types/canvas-confetti'
   );
 });
 

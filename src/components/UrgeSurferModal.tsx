@@ -3,7 +3,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { Play, Pause, ShieldCheck, ArrowRight, Check } from 'lucide-react';
 import { Habit } from '../lib/types';
-import { triggerDailyCelebration } from '../lib/utils/confetti';
 import { ModalShell } from './ui/ModalShell';
 import { Progress } from './ui/progress';
 
@@ -87,7 +86,6 @@ export function UrgeSurferModal({
     setIsCompleted(true);
     setIsActive(false);
     targetEndTimeRef.current = null;
-    triggerDailyCelebration();
     onCravingResisted?.();
   }, [onCravingResisted]);
 
@@ -132,7 +130,6 @@ export function UrgeSurferModal({
     if (replacementHabit && onCompleteReplacement) {
       onCompleteReplacement(replacementHabit.id);
       setReplacementDone(true);
-      triggerDailyCelebration();
     }
   };
 
