@@ -258,7 +258,7 @@ export function DailyHabitsList({
 
       <div
         role="list"
-        className="divide-y divide-[var(--border-subtle)] border-t border-b border-main bg-card"
+        className="divide-y divide-(--border-subtle) border-t border-b border-main bg-card"
       >
         {sectionHabits.map((habit, sectionIndex) => {
           const globalIdx = habitIndexMap.get(habit.id);
@@ -362,7 +362,7 @@ export function DailyHabitsList({
                 onClick={() => onSelectFilterCategory(active ? 'all' : category.id)}
                 className={`min-h-[44px] sm:min-h-[32px] rounded-[8px] border px-3 text-xs font-medium transition-colors ${
                   active
-                    ? 'border-accent bg-accent text-[var(--accent-fg)]'
+                    ? 'border-accent bg-accent text-(--accent-fg)'
                     : 'border-control bg-card text-sub hover:border-strong hover:text-main'
                 }`}
               >

@@ -442,7 +442,7 @@ export function HabitDetailModal({
               {calendar.days.map((day) => {
                 const cellStyle =
                   day.status === 'completed'
-                    ? 'bg-positive text-[var(--positive-fg)]'
+                    ? 'bg-positive text-(--positive-fg)'
                     : day.status === 'skipped'
                       ? 'border border-dashed border-strong bg-transparent text-sub'
                       : day.status === 'missed'
@@ -452,7 +452,7 @@ export function HabitDetailModal({
                         : 'bg-subtle/45 text-muted/60';
 
                 const todayRing = day.isToday
-                  ? 'ring-2 ring-[var(--accent)] ring-offset-1 ring-offset-[var(--bg-card)] font-medium'
+                  ? 'ring-2 ring-(--accent) ring-offset-1 ring-offset-(--bg-card) font-medium'
                   : '';
 
                 const label = getCalendarCellLabel(day, habit);
@@ -486,9 +486,7 @@ export function HabitDetailModal({
               <span className="inline-flex items-center gap-1.5">
                 <span
                   className={`w-2.5 h-2.5 rounded-[3px] ${
-                    isDont
-                      ? 'bg-destructive-soft border border-[var(--destructive)]/40'
-                      : 'bg-subtle'
+                    isDont ? 'bg-destructive-soft border border-(--destructive)/40' : 'bg-subtle'
                   }`}
                   aria-hidden="true"
                 />

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 
 const migrationSql = readFileSync(
@@ -12,10 +12,7 @@ const rlsFixMigrationSql = readFileSync(
 );
 const schemaSql = readFileSync(new URL('../supabase/schema.sql', import.meta.url), 'utf8');
 const proxySource = readFileSync(new URL('../src/proxy.ts', import.meta.url), 'utf8');
-const confettiSource = readFileSync(
-  new URL('../src/lib/utils/confetti.ts', import.meta.url),
-  'utf8'
-);
+const packageJsonSource = readFileSync(new URL('../package.json', import.meta.url), 'utf8');
 
 const TABLES = ['profiles', 'habits', 'habit_logs', 'day_notes', 'project_groups', 'projects'];
 
@@ -167,7 +164,7 @@ test('proxy.ts enforces nonce CSP, strict security headers, auth redirects, and 
   );
   assert.match(
     proxySource,
-    /if \(!hasUser && pathname === '\/'\)[\s\S]*?loginUrl\.pathname = '\/login'/
+    /if \(!hasUser && pathname === '\/'\)[\s\S]*?redirectWithResponseCookies\([^)]*'\/login'/
   );
   assert.match(
     proxySource,
@@ -193,9 +190,9 @@ test('proxy.ts enforces nonce CSP, strict security headers, auth redirects, and 
   );
 });
 
-test('confetti.ts disables web worker (CSP-safe) and respects reduced motion', () => {
-  assert.ok(confettiSource.includes('useWorker: false'));
-  assert.ok(confettiSource.includes('disableForReducedMotion: true'));
+test('canvas-confetti overlay utility and dependency are removed', () => {
+  assert.equal(existsSync(new URL('../src/lib/utils/confetti.ts', import.meta.url)), false);
+  assert.equal(packageJsonSource.includes('canvas-confetti'), false);
 });
 
 test('weekly quota migration and schema.sql allow weekly frequency and validate weekly_target (1..7)', () => {
@@ -227,4 +224,67 @@ test('weekly quota migration and schema.sql allow weekly frequency and validate 
       `${label} must require weekly_target between 1 and 7 for weekly habits`
     );
   }
+});
+
+test('dependabot.yml configures groups, 7-day cooldown, and major-version ignore rules', () => {
+  const dependabotConfig = readFileSync(
+    new URL('../.github/dependabot.yml', import.meta.url),
+    'utf8'
+  );
+
+  const npmBlockMatch = dependabotConfig.match(
+    /- package-ecosystem:\s*'npm'[\s\S]*?(?=\n\s*- package-ecosystem:|$)/
+  );
+  const actionsBlockMatch = dependabotConfig.match(
+    /- package-ecosystem:\s*'github-actions'[\s\S]*?(?=\n\s*- package-ecosystem:|$)/
+  );
+
+  assert.ok(npmBlockMatch, 'dependabot.yml must configure npm updates');
+  assert.ok(actionsBlockMatch, 'dependabot.yml must configure github-actions updates');
+
+  const npmBlock = npmBlockMatch[0];
+  const actionsBlock = actionsBlockMatch[0];
+
+  assert.match(
+    npmBlock,
+    /cooldown:\s*\n\s+default-days:\s*7\b/,
+    'npm updates must set a 7-day release cooldown'
+  );
+  assert.match(
+    actionsBlock,
+    /cooldown:\s*\n\s+default-days:\s*7\b/,
+    'github-actions updates must set a 7-day release cooldown'
+  );
+
+  assert.match(
+    npmBlock,
+    /groups:[\s\S]*?dependency-type:\s*'production'[\s\S]*?update-types:\s*\n\s+- 'minor'\s*\n\s+- 'patch'/,
+    'npm updates must group minor and patch production dependency updates'
+  );
+  assert.match(
+    npmBlock,
+    /groups:[\s\S]*?dependency-type:\s*'development'[\s\S]*?update-types:\s*\n\s+- 'minor'\s*\n\s+- 'patch'/,
+    'npm updates must group minor and patch development dependency updates'
+  );
+  assert.match(
+    actionsBlock,
+    /groups:[\s\S]*?github-actions:[\s\S]*?update-types:\s*\n\s+- 'minor'\s*\n\s+- 'patch'/,
+    'github-actions updates must group minor and patch action updates'
+  );
+
+  assert.match(
+    npmBlock,
+    /ignore:[\s\S]*?dependency-name:\s*'eslint'[\s\S]*?update-types:\s*\n\s+- 'version-update:semver-major'/,
+    'npm updates must ignore eslint major version updates'
+  );
+  assert.match(
+    npmBlock,
+    /ignore:[\s\S]*?dependency-name:\s*'typescript'[\s\S]*?update-types:\s*\n\s+- 'version-update:semver-major'/,
+    'npm updates must ignore typescript major version updates'
+  );
+  assert.match(
+    npmBlock,
+    /ignore:[\s\S]*?dependency-name:\s*'@types\/node'[\s\S]*?versions:\s*\n\s+- '>=23'/,
+    'npm updates must ignore @types/node versions >=23 to match Node 22 in CI'
+  );
 });

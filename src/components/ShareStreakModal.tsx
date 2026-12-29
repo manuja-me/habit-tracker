@@ -347,7 +347,7 @@ function ShareStreakModalDialog({
           </div>
 
           {activeHabits.length > 0 ? (
-            <ul className="divide-y divide-[var(--border-subtle)] border-t border-subtle">
+            <ul className="divide-y divide-(--border-subtle) border-t border-subtle">
               {activeHabits.slice(0, 5).map((h) => {
                 const s = statsList.find((x) => x.habit.id === h.id)?.stats;
                 return (
