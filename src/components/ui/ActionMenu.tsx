@@ -26,6 +26,10 @@ export interface ActionMenuProps {
   anchorKey?: string | number;
   /** Optional guard called before opening via trigger click; return false to suppress opening (e.g. after a drag). */
   onBeforeOpen?: () => boolean;
+  onTriggerPointerDown?: (event: React.PointerEvent<HTMLButtonElement>) => void;
+  onTriggerPointerMove?: (event: React.PointerEvent<HTMLButtonElement>) => void;
+  onTriggerPointerUp?: (event: React.PointerEvent<HTMLButtonElement>) => void;
+  onTriggerPointerCancel?: (event: React.PointerEvent<HTMLButtonElement>) => void;
   align?: 'start' | 'end';
 }
 
@@ -52,6 +56,10 @@ export function ActionMenu({
   disabled = false,
   anchorKey,
   onBeforeOpen,
+  onTriggerPointerDown,
+  onTriggerPointerMove,
+  onTriggerPointerUp,
+  onTriggerPointerCancel,
   align = 'start',
 }: ActionMenuProps) {
   const generatedId = useId();
@@ -327,6 +335,10 @@ export function ActionMenu({
             openMenu('first');
           }
         }}
+        onPointerDown={onTriggerPointerDown}
+        onPointerMove={onTriggerPointerMove}
+        onPointerUp={onTriggerPointerUp}
+        onPointerCancel={onTriggerPointerCancel}
         onKeyDown={handleTriggerKeyDown}
         className={triggerClassName}
       >
