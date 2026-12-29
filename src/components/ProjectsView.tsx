@@ -33,6 +33,7 @@ import {
   deleteProjectGroupAction,
 } from '../lib/server/actions';
 import { ModalShell } from './ui/ModalShell';
+import { scheduleFocusFirstAvailable } from './ui/focusManagement';
 import { Select, type SelectItem } from './ui/Select';
 
 const STAGE_OPTIONS: SelectItem[] = [
@@ -86,10 +87,12 @@ const boardWrites = new Map<string, Promise<void>>();
 
 function AddForm({
   onAdd,
+  onCancel,
   children,
   className,
 }: {
   onAdd: (name: string) => Promise<Result>;
+  onCancel?: () => void;
   children: React.ReactNode;
   className: string;
 }) {
@@ -118,12 +121,27 @@ function AddForm({
       setError('Could not save. Try again.');
     } finally {
       setPending(false);
-      input.focus();
+      if (input.isConnected) {
+        input.focus();
+      }
     }
   };
 
   return (
-    <form onSubmit={submit} noValidate>
+    <form
+      onSubmit={submit}
+      onKeyDown={
+        onCancel
+          ? (event) => {
+              if (event.key === 'Escape' && !pending) {
+                event.preventDefault();
+                onCancel();
+              }
+            }
+          : undefined
+      }
+      noValidate
+    >
       <fieldset disabled={pending} aria-busy={pending} className={className}>
         {children}
       </fieldset>
@@ -886,9 +904,26 @@ function ProjectRow({
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [addingTask, setAddingTask] = useState(false);
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
+  const checkboxButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const editButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const addTaskButtonRef = useRef<HTMLButtonElement>(null);
 
   const doneCount = project.tasks.filter((t) => t.done).length;
   const totalCount = project.tasks.length;
+
+  const closeTaskEditor = (taskId: string) => {
+    setEditingTaskId(null);
+    scheduleFocusFirstAvailable([
+      () => editButtonRefs.current.get(taskId) ?? null,
+      () => checkboxButtonRefs.current.get(taskId) ?? null,
+      addTaskButtonRef,
+    ]);
+  };
+
+  const closeAddTask = () => {
+    setAddingTask(false);
+    scheduleFocusFirstAvailable([addTaskButtonRef]);
+  };
 
   const updateTask = (id: string, changes: Partial<ProjectTask>) =>
     onChange((current) => ({
@@ -902,11 +937,20 @@ function ProjectRow({
   };
 
   const removeTask = (taskId: string) => {
+    const index = project.tasks.findIndex((item) => item.id === taskId);
+    const nextTaskId = index >= 0 ? project.tasks[index + 1]?.id : undefined;
+    const prevTaskId = index > 0 ? project.tasks[index - 1]?.id : undefined;
+
     if (editingTaskId === taskId) setEditingTaskId(null);
     void onChange((current) => ({
       ...current,
       tasks: current.tasks.filter((item) => item.id !== taskId),
     }));
+    scheduleFocusFirstAvailable([
+      () => (nextTaskId ? (checkboxButtonRefs.current.get(nextTaskId) ?? null) : null),
+      () => (prevTaskId ? (checkboxButtonRefs.current.get(prevTaskId) ?? null) : null),
+      addTaskButtonRef,
+    ]);
   };
 
   return (
@@ -966,11 +1010,18 @@ function ProjectRow({
                         <TaskTitleEditor
                           task={t}
                           onSave={(title) => updateTask(t.id, { title })}
-                          onClose={() => setEditingTaskId(null)}
+                          onClose={() => closeTaskEditor(t.id)}
                         />
                       ) : (
                         <>
                           <button
+                            ref={(el) => {
+                              if (el) {
+                                checkboxButtonRefs.current.set(t.id, el);
+                              } else {
+                                checkboxButtonRefs.current.delete(t.id);
+                              }
+                            }}
                             type="button"
                             role="checkbox"
                             aria-checked={t.done}
@@ -1001,6 +1052,13 @@ function ProjectRow({
                           </span>
                           <div className="flex items-center shrink-0">
                             <button
+                              ref={(el) => {
+                                if (el) {
+                                  editButtonRefs.current.set(t.id, el);
+                                } else {
+                                  editButtonRefs.current.delete(t.id);
+                                }
+                              }}
                               type="button"
                               onClick={() => setEditingTaskId(t.id)}
                               aria-label={`Edit task "${t.title}"`}
@@ -1033,9 +1091,10 @@ function ProjectRow({
               <AddForm
                 onAdd={async (title) => {
                   const res = await addTask(title);
-                  if (res.success) setAddingTask(false);
+                  if (res.success) closeAddTask();
                   return res;
                 }}
+                onCancel={closeAddTask}
                 className="space-y-1.5 pt-1"
               >
                 <label htmlFor={quickTaskId} className="block text-xs font-medium text-sub">
@@ -1054,11 +1113,7 @@ function ProjectRow({
                     <button type="submit" className="btn-secondary min-h-[44px]">
                       Add
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setAddingTask(false)}
-                      className="btn-ghost min-h-[44px]"
-                    >
+                    <button type="button" onClick={closeAddTask} className="btn-ghost min-h-[44px]">
                       Cancel
                     </button>
                   </div>
@@ -1067,6 +1122,7 @@ function ProjectRow({
             ) : (
               <div>
                 <button
+                  ref={addTaskButtonRef}
                   type="button"
                   onClick={() => setAddingTask(true)}
                   className="inline-flex min-h-[44px] sm:min-h-[36px] items-center gap-1.5 rounded-[8px] px-2 -ml-2 text-xs font-medium text-sub hover:bg-subtle hover:text-main transition-colors"

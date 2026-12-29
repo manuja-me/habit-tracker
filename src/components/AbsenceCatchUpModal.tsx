@@ -276,10 +276,10 @@ function AbsenceCatchUpModalDialog({
               </div>
               <button
                 type="button"
-                disabled={unloggedDoPairs.length === 0}
+                aria-disabled={unloggedDoPairs.length === 0}
                 onClick={handleSkipAllUnloggedBuild}
                 aria-label={`Skip all ${unloggedDoPairs.length} unlogged build habit dates`}
-                className="btn-secondary min-h-[36px] px-2.5 py-1 text-xs"
+                className="btn-secondary min-h-[36px] px-2.5 py-1 text-xs aria-disabled:opacity-50"
               >
                 <SkipForward className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Skip all unlogged</span>
