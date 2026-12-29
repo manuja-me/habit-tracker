@@ -1,19 +1,10 @@
 'use client';
 
-import React, { useState, useSyncExternalStore } from 'react';
+import React, { useState } from 'react';
 import { Sun, Moon, Eye, EyeOff, AlertCircle, CheckCircle2, Info, Loader2 } from 'lucide-react';
+import { useIsHydrated } from '@/lib/hooks/useIsHydrated';
 import { useTheme } from '@/lib/theme';
 import { formatDisplayDate, getTodayDateString } from '@/lib/utils/date';
-
-const emptySubscribe = () => () => {};
-
-function useIsHydrated(): boolean {
-  return useSyncExternalStore(
-    emptySubscribe,
-    () => true,
-    () => false
-  );
-}
 
 interface AuthCardProps {
   title: string;

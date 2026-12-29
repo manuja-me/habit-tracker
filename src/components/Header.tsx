@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   Plus,
   Settings,
@@ -18,6 +18,7 @@ import { addDays, subDays } from 'date-fns';
 import { Progress } from './ui/progress';
 import { PrestigeTier } from '../lib/utils/gamification';
 import { useTheme } from '../lib/theme';
+import { useIsHydrated } from '../lib/hooks/useIsHydrated';
 
 export interface HeaderUser {
   displayName: string;
@@ -37,16 +38,6 @@ interface HeaderProps {
   totalXp?: number;
   progressPercent?: number;
   user?: HeaderUser | null;
-}
-
-const emptySubscribe = () => () => {};
-
-function useIsHydrated() {
-  return useSyncExternalStore(
-    emptySubscribe,
-    () => true,
-    () => false
-  );
 }
 
 export function Header({
