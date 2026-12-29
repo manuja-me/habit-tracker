@@ -258,6 +258,7 @@ interface DailyPlannerProps {
   onSelectDate?: (dateStr: string) => void;
   className?: string;
   initialSnapshot?: HabitStoreState;
+  headingLevel?: 'h1' | 'h2';
 }
 
 export const DailyPlanner = React.memo(function DailyPlanner({
@@ -265,6 +266,7 @@ export const DailyPlanner = React.memo(function DailyPlanner({
   onSelectDate,
   className = '',
   initialSnapshot,
+  headingLevel = 'h2',
 }: DailyPlannerProps) {
   const { dayNotes, currentUser, isSyncing, syncError, isCloudReady, isOnline } =
     useHabitStoreSelector(
@@ -329,18 +331,23 @@ export const DailyPlanner = React.memo(function DailyPlanner({
   };
 
   const hasPending = Object.keys(pendingDates).length > 0;
+  const HeadingTag = headingLevel;
 
   return (
     <section aria-labelledby="daily-planner-heading" className={`space-y-3 ${className}`}>
       {/* Header & 7-Day Navigation */}
       <div className="flex flex-wrap items-center justify-between gap-2.5 pb-2 border-b border-subtle">
         <div>
-          <h2
+          <HeadingTag
             id="daily-planner-heading"
-            className="font-serif text-xl font-medium tracking-[-0.01em] text-main"
+            className={
+              headingLevel === 'h1'
+                ? 'font-serif text-2xl sm:text-[28px] font-medium tracking-[-0.02em] leading-[1.2] text-main'
+                : 'font-serif text-xl font-medium tracking-[-0.01em] text-main'
+            }
           >
             Daily planner
-          </h2>
+          </HeadingTag>
           <p className="font-mono text-xs tabular-nums text-muted mt-0.5">
             {format(parseISO(days[0]), 'MMM d')} to {format(parseISO(days[6]), 'MMM d, yyyy')}
           </p>

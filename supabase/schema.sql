@@ -95,6 +95,9 @@ CREATE TABLE public.habits (
     category TEXT NOT NULL DEFAULT 'productivity' CHECK (category IN (
         'productivity', 'health', 'fitness', 'mindfulness', 'learning', 'finance', 'lifestyle'
     )),
+    time_of_day TEXT NOT NULL DEFAULT 'anytime' CHECK (time_of_day IN (
+        'morning', 'afternoon', 'evening', 'anytime'
+    )),
     color TEXT NOT NULL DEFAULT '#A83B24' CHECK (color ~ '^#[0-9a-fA-F]{3,8}$'),
     icon TEXT NOT NULL DEFAULT 'Flame' CHECK (icon ~ '^[A-Za-z0-9_-]{1,64}$'),
     type TEXT NOT NULL DEFAULT 'boolean' CHECK (type IN ('boolean', 'number')),

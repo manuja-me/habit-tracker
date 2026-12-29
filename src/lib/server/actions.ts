@@ -26,11 +26,13 @@ import type {
   HabitCategory,
   HabitFrequency,
   HabitLog,
+  HabitTimeOfDay,
   Project,
   ProjectGroup,
   ProjectStatus,
   ProjectTask,
 } from '../types';
+import { normalizeHabitTimeOfDay } from '../utils/time-of-day';
 import { getPlannerCutoffDateString, isPlannerNoteExpired } from '../utils/date';
 import { serializeHabitDescription } from '../utils/habit-serialization';
 import {
@@ -104,6 +106,12 @@ const VALID_HABIT_FREQUENCIES = new Set<HabitFrequency>([
   'weekends',
   'custom',
   'weekly',
+]);
+const VALID_HABIT_TIME_OF_DAYS = new Set<HabitTimeOfDay>([
+  'morning',
+  'afternoon',
+  'evening',
+  'anytime',
 ]);
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
 const ICON_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -514,6 +522,9 @@ function validateHabitFields(
   if (!VALID_HABIT_CATEGORIES.has(habit.category)) {
     return { error: 'Invalid habit category.', replacementId: null };
   }
+  if (habit.time_of_day !== undefined && !VALID_HABIT_TIME_OF_DAYS.has(habit.time_of_day)) {
+    return { error: 'Invalid habit time of day.', replacementId: null };
+  }
   if (typeof habit.color !== 'string' || !HEX_COLOR_RE.test(habit.color.trim())) {
     return { error: 'Invalid habit color.', replacementId: null };
   }
@@ -651,6 +662,7 @@ export async function saveHabitAction(
       title: cleanTitle,
       description: storedDesc,
       category: habit.category,
+      time_of_day: normalizeHabitTimeOfDay(habit.time_of_day),
       color: cleanColor,
       icon: cleanIcon,
       type: habit.type,
@@ -1170,6 +1182,7 @@ function buildImportHabitUpdatePayload(
     title: h.title.trim().slice(0, 200),
     description: h.serializedDescriptionPassOne.slice(0, 5000),
     category: h.category,
+    time_of_day: normalizeHabitTimeOfDay(h.time_of_day),
     color: h.color.trim(),
     icon: h.icon.trim(),
     type: h.type,

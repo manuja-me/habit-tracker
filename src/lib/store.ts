@@ -33,6 +33,7 @@ import {
   loadLocalData,
 } from './utils/storage';
 import { getHabitCreatedDateString, getTodayDateString, isPlannerNoteExpired } from './utils/date';
+import { normalizeHabitTimeOfDay } from './utils/time-of-day';
 import { isAuthError } from './auth/errors';
 
 export { generateId, clearAppShellCache };
@@ -2138,6 +2139,7 @@ export function useHabitStoreActions(sessionIdOverride?: string) {
       if (!hasSession()) return;
       const newHabit: Habit = {
         ...habitData,
+        time_of_day: normalizeHabitTimeOfDay(habitData.time_of_day),
         id: generateId(),
         archived: false,
         order: globalHabits.reduce((max, habit) => Math.max(max, habit.order), -1) + 1,
