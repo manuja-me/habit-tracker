@@ -381,7 +381,7 @@ export function ActionMenu({
                     e.stopPropagation();
                     handleItemActivate(item);
                   }}
-                  className="flex min-h-[38px] w-full items-center gap-2 px-3 py-2 text-left text-sm text-main transition-colors hover:bg-subtle focus-visible:bg-subtle focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-45"
+                  className="flex min-h-[38px] w-full items-center gap-2 px-3 py-2 text-left text-sm text-main transition-colors hover:bg-subtle focus-visible:bg-subtle focus-visible:-outline-offset-2 disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   {item.icon}
                   <span>{item.label}</span>

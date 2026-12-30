@@ -1112,7 +1112,7 @@ export function DailyHabitsList({
                 onChange={(e) => onSearchQueryChange?.(e.target.value)}
                 placeholder="Search habits..."
                 aria-label="Search habits"
-                className="w-full min-h-[44px] sm:min-h-[38px] rounded-[8px] border border-main bg-input pl-8 pr-11 sm:pr-9 text-sm font-sans text-main placeholder:text-muted transition-colors focus:border-accent focus:outline-none"
+                className="input-editorial min-h-[44px] sm:min-h-[38px] pl-8 pr-11 sm:pr-9 text-sm font-sans"
               />
               {searchQuery.length > 0 && (
                 <button
