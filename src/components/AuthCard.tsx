@@ -5,6 +5,7 @@ import { Sun, Moon, Eye, EyeOff, AlertCircle, CheckCircle2, Info, Loader2 } from
 import { useIsHydrated } from '@/lib/hooks/useIsHydrated';
 import { useTheme } from '@/lib/theme';
 import { formatDisplayDate, getTodayDateString } from '@/lib/utils/date';
+import { FormField } from '@/components/ui/FormField';
 
 interface AuthCardProps {
   title: string;
@@ -40,6 +41,7 @@ export function AuthCard({ title, description, children, footer }: AuthCardProps
 
       <main
         id="main-content"
+        tabIndex={-1}
         className="flex-1 flex items-center justify-center px-4 pb-12 sm:px-6 sm:pb-16"
       >
         <div className="w-full max-w-[420px] bg-card border border-main rounded-[12px] p-6 sm:p-8">
@@ -128,11 +130,12 @@ export function GoogleAuthButton({
 }
 
 interface AuthAlertProps {
+  id?: string;
   variant: 'error' | 'success' | 'info';
   children: React.ReactNode;
 }
 
-export function AuthAlert({ variant, children }: AuthAlertProps) {
+export function AuthAlert({ id, variant, children }: AuthAlertProps) {
   const isError = variant === 'error';
   const Icon = variant === 'error' ? AlertCircle : variant === 'success' ? CheckCircle2 : Info;
 
@@ -145,6 +148,7 @@ export function AuthAlert({ variant, children }: AuthAlertProps) {
 
   return (
     <div
+      id={id}
       role={isError ? 'alert' : 'status'}
       aria-live={isError ? 'assertive' : 'polite'}
       className={`flex items-start gap-2.5 rounded-[8px] border px-3.5 py-3 text-sm leading-snug ${styleClass}`}
@@ -178,6 +182,10 @@ interface EmailFieldProps {
   placeholder?: string;
   required?: boolean;
   disabled?: boolean;
+  hint?: string;
+  error?: string | null;
+  describedBy?: string;
+  inputRef?: React.Ref<HTMLInputElement>;
 }
 
 export function EmailField({
@@ -188,26 +196,29 @@ export function EmailField({
   placeholder = 'you@example.com',
   required = true,
   disabled = false,
+  hint,
+  error,
+  describedBy,
+  inputRef,
 }: EmailFieldProps) {
   return (
-    <div className="space-y-1.5">
-      <label htmlFor={id} className="block text-sm font-medium text-main">
-        {label}
-      </label>
-      <input
-        id={id}
-        name="email"
-        type="email"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        autoComplete="email"
-        inputMode="email"
-        placeholder={placeholder}
-        required={required}
-        disabled={disabled}
-        className="input-editorial"
-      />
-    </div>
+    <FormField
+      id={id}
+      label={label}
+      hint={hint}
+      error={error}
+      describedBy={describedBy}
+      inputRef={inputRef}
+      name="email"
+      type="email"
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      autoComplete="email"
+      inputMode="email"
+      placeholder={placeholder}
+      required={required}
+      disabled={disabled}
+    />
   );
 }
 
@@ -221,6 +232,12 @@ interface PasswordFieldProps {
   required?: boolean;
   disabled?: boolean;
   hint?: string;
+  hintPlacement?: 'label' | 'below';
+  error?: string | null;
+  describedBy?: string;
+  maxLength?: number;
+  labelClassName?: string;
+  inputRef?: React.Ref<HTMLInputElement>;
 }
 
 export function PasswordField({
@@ -233,50 +250,57 @@ export function PasswordField({
   required = true,
   disabled = false,
   hint,
+  hintPlacement = 'label',
+  error,
+  describedBy,
+  maxLength,
+  labelClassName,
+  inputRef,
 }: PasswordFieldProps) {
   const [visible, setVisible] = useState(false);
 
   return (
-    <div className="space-y-1.5">
-      <div className="flex items-baseline justify-between gap-2">
-        <label htmlFor={id} className="block text-sm font-medium text-main">
-          {label}
-        </label>
-        {hint && (
-          <span id={`${id}-hint`} className="text-xs text-muted">
-            {hint}
-          </span>
-        )}
-      </div>
-      <div className="relative">
-        <input
-          id={id}
-          name={id}
-          type={visible ? 'text' : 'password'}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          autoComplete={autoComplete}
-          placeholder={placeholder}
-          required={required}
-          disabled={disabled}
-          aria-describedby={hint ? `${id}-hint` : undefined}
-          className="input-editorial pr-12"
-        />
-        <button
-          type="button"
-          onClick={() => setVisible((prev) => !prev)}
-          disabled={disabled}
-          aria-label={visible ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`}
-          aria-pressed={visible}
-          className="absolute right-0 top-0 flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-[8px] text-muted hover:text-main transition-colors touch-manipulation"
-        >
-          {visible ? (
-            <EyeOff className="w-4 h-4" aria-hidden="true" />
-          ) : (
-            <Eye className="w-4 h-4" aria-hidden="true" />
-          )}
-        </button>
-      </div>
-    </div>
+    <FormField
+      id={id}
+      label={label}
+      hint={hint}
+      hintPlacement={hintPlacement}
+      error={error}
+      describedBy={describedBy}
+      labelClassName={labelClassName}
+    >
+      {(controlProps) => (
+        <div className="relative">
+          <input
+            ref={inputRef}
+            {...controlProps}
+            name={id}
+            type={visible ? 'text' : 'password'}
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            autoComplete={autoComplete}
+            placeholder={placeholder}
+            required={required}
+            disabled={disabled}
+            maxLength={maxLength}
+            className="input-editorial pr-12"
+          />
+          <button
+            type="button"
+            onClick={() => setVisible((prev) => !prev)}
+            disabled={disabled}
+            aria-label={visible ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`}
+            aria-pressed={visible}
+            className="absolute right-0 top-0 flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-[8px] text-muted hover:text-main transition-colors touch-manipulation"
+          >
+            {visible ? (
+              <EyeOff className="w-4 h-4" aria-hidden="true" />
+            ) : (
+              <Eye className="w-4 h-4" aria-hidden="true" />
+            )}
+          </button>
+        </div>
+      )}
+    </FormField>
   );
 }

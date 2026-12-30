@@ -7,7 +7,11 @@ interface LoadingScreenProps {
 
 export function LoadingScreen({ message = 'Loading your habits', statusText }: LoadingScreenProps) {
   return (
-    <main className="min-h-[100dvh] bg-main text-main flex flex-col items-center justify-center p-6">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="min-h-[100dvh] bg-main text-main flex flex-col items-center justify-center p-6"
+    >
       <div
         role="status"
         aria-live="polite"

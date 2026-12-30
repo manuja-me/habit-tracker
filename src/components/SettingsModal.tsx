@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { addDays } from 'date-fns';
 import { GithubIcon } from './ui/GithubIcon';
+import { FormField } from './ui/FormField';
 import { ModalShell } from './ui/ModalShell';
 import { InlineConfirm } from './ui/InlineConfirm';
 import { Switch } from './ui/Switch';
@@ -292,14 +293,24 @@ function SettingsModalDialog({
   });
 
   const [displayNameInput, setDisplayNameInput] = useState(currentUser?.username || '');
+  const [displayNameError, setDisplayNameError] = useState<string | null>(null);
   const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [profileMsg, setProfileMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const displayNameInputRef = useRef<HTMLInputElement>(null);
 
   const [currentPasswordInput, setCurrentPasswordInput] = useState('');
   const [newPasswordInput, setNewPasswordInput] = useState('');
   const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
+  const [passwordErrors, setPasswordErrors] = useState<{
+    currentPassword?: string;
+    newPassword?: string;
+    confirmPassword?: string;
+  }>({});
   const [isSavingPassword, setIsSavingPassword] = useState(false);
   const [passwordMsg, setPasswordMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const currentPasswordInputRef = useRef<HTMLInputElement>(null);
+  const newPasswordInputRef = useRef<HTMLInputElement>(null);
+  const confirmPasswordInputRef = useRef<HTMLInputElement>(null);
 
   const [isSigningOut, setIsSigningOut] = useState(false);
 
@@ -312,9 +323,11 @@ function SettingsModalDialog({
     setProfileMsg(null);
     const check = validateDisplayName(displayNameInput);
     if (!check.valid) {
-      setProfileMsg({ type: 'err', text: check.error || 'Enter a valid display name.' });
+      setDisplayNameError(check.error || 'Enter a valid display name.');
+      displayNameInputRef.current?.focus();
       return;
     }
+    setDisplayNameError(null);
     setIsSavingProfile(true);
     try {
       const res = await updateProfileAction(displayNameInput);
@@ -336,19 +349,39 @@ function SettingsModalDialog({
     e.preventDefault();
     if (isSavingPassword) return;
     setPasswordMsg(null);
+
+    const nextErrors: {
+      currentPassword?: string;
+      newPassword?: string;
+      confirmPassword?: string;
+    } = {};
+
     if (!currentPasswordInput) {
-      setPasswordMsg({ type: 'err', text: 'Current password is required.' });
-      return;
+      nextErrors.currentPassword = 'Current password is required.';
     }
     const check = validatePassword(newPasswordInput);
     if (!check.valid) {
-      setPasswordMsg({ type: 'err', text: check.error || 'Enter a valid password.' });
+      nextErrors.newPassword = check.error || 'Enter a valid password.';
+    }
+    if (!confirmPasswordInput) {
+      nextErrors.confirmPassword = 'Please confirm your new password.';
+    } else if (newPasswordInput !== confirmPasswordInput) {
+      nextErrors.confirmPassword = 'Passwords do not match.';
+    }
+
+    if (nextErrors.currentPassword || nextErrors.newPassword || nextErrors.confirmPassword) {
+      setPasswordErrors(nextErrors);
+      if (nextErrors.currentPassword) {
+        currentPasswordInputRef.current?.focus();
+      } else if (nextErrors.newPassword) {
+        newPasswordInputRef.current?.focus();
+      } else {
+        confirmPasswordInputRef.current?.focus();
+      }
       return;
     }
-    if (newPasswordInput !== confirmPasswordInput) {
-      setPasswordMsg({ type: 'err', text: 'Passwords do not match.' });
-      return;
-    }
+
+    setPasswordErrors({});
     setIsSavingPassword(true);
     try {
       const res = await changePasswordAction(currentPasswordInput, newPasswordInput);
@@ -1166,30 +1199,38 @@ function SettingsModalDialog({
               className="space-y-2 border-t border-subtle pt-4"
               noValidate
             >
-              <label htmlFor="settings-display-name" className="block text-xs font-medium text-sub">
-                Display name
-              </label>
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                <input
-                  id="settings-display-name"
-                  type="text"
-                  autoComplete="name"
-                  maxLength={80}
-                  value={displayNameInput}
-                  onChange={(e) => {
-                    setDisplayNameInput(e.target.value);
-                    if (profileMsg) setProfileMsg(null);
-                  }}
-                  className="input-editorial min-w-0 flex-1"
-                />
-                <button
-                  type="submit"
-                  disabled={isSavingProfile}
-                  className="btn-secondary min-h-[44px] shrink-0"
-                >
-                  {isSavingProfile ? 'Saving...' : 'Save name'}
-                </button>
-              </div>
+              <FormField
+                id="settings-display-name"
+                label="Display name"
+                labelClassName="block text-xs font-medium text-sub"
+                error={displayNameError}
+              >
+                {(controlProps) => (
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                    <input
+                      ref={displayNameInputRef}
+                      {...controlProps}
+                      type="text"
+                      autoComplete="name"
+                      maxLength={80}
+                      value={displayNameInput}
+                      onChange={(e) => {
+                        setDisplayNameInput(e.target.value);
+                        if (displayNameError) setDisplayNameError(null);
+                        if (profileMsg) setProfileMsg(null);
+                      }}
+                      className="input-editorial min-w-0 flex-1"
+                    />
+                    <button
+                      type="submit"
+                      disabled={isSavingProfile}
+                      className="btn-secondary min-h-[44px] shrink-0"
+                    >
+                      {isSavingProfile ? 'Saving...' : 'Save name'}
+                    </button>
+                  </div>
+                )}
+              </FormField>
               {profileMsg ? (
                 <p
                   role={profileMsg.type === 'err' ? 'alert' : 'status'}
@@ -1210,68 +1251,64 @@ function SettingsModalDialog({
                 noValidate
               >
                 <div className="text-xs font-medium text-sub">Change password</div>
-                <div>
-                  <label
-                    htmlFor="settings-current-password"
-                    className="mb-1.5 block text-xs font-medium text-sub"
-                  >
-                    Current password
-                  </label>
-                  <input
-                    id="settings-current-password"
+                <FormField
+                  id="settings-current-password"
+                  label="Current password"
+                  labelClassName="block text-xs font-medium text-sub"
+                  type="password"
+                  autoComplete="current-password"
+                  required
+                  maxLength={128}
+                  value={currentPasswordInput}
+                  onChange={(e) => {
+                    setCurrentPasswordInput(e.target.value);
+                    if (passwordErrors.currentPassword) {
+                      setPasswordErrors((prev) => ({ ...prev, currentPassword: undefined }));
+                    }
+                    if (passwordMsg) setPasswordMsg(null);
+                  }}
+                  error={passwordErrors.currentPassword}
+                  inputRef={currentPasswordInputRef}
+                />
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <FormField
+                    id="settings-new-password"
+                    label="New password"
+                    labelClassName="block text-xs font-medium text-sub"
+                    hint="At least 8 characters."
+                    hintPlacement="below"
                     type="password"
-                    autoComplete="current-password"
-                    required
+                    autoComplete="new-password"
                     maxLength={128}
-                    value={currentPasswordInput}
+                    value={newPasswordInput}
                     onChange={(e) => {
-                      setCurrentPasswordInput(e.target.value);
+                      setNewPasswordInput(e.target.value);
+                      if (passwordErrors.newPassword) {
+                        setPasswordErrors((prev) => ({ ...prev, newPassword: undefined }));
+                      }
                       if (passwordMsg) setPasswordMsg(null);
                     }}
-                    className="input-editorial"
+                    error={passwordErrors.newPassword}
+                    inputRef={newPasswordInputRef}
                   />
-                </div>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div>
-                    <label
-                      htmlFor="settings-new-password"
-                      className="mb-1.5 block text-xs font-medium text-sub"
-                    >
-                      New password
-                    </label>
-                    <input
-                      id="settings-new-password"
-                      type="password"
-                      autoComplete="new-password"
-                      maxLength={128}
-                      value={newPasswordInput}
-                      onChange={(e) => {
-                        setNewPasswordInput(e.target.value);
-                        if (passwordMsg) setPasswordMsg(null);
-                      }}
-                      className="input-editorial"
-                    />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="settings-confirm-password"
-                      className="mb-1.5 block text-xs font-medium text-sub"
-                    >
-                      Confirm password
-                    </label>
-                    <input
-                      id="settings-confirm-password"
-                      type="password"
-                      autoComplete="new-password"
-                      maxLength={128}
-                      value={confirmPasswordInput}
-                      onChange={(e) => {
-                        setConfirmPasswordInput(e.target.value);
-                        if (passwordMsg) setPasswordMsg(null);
-                      }}
-                      className="input-editorial"
-                    />
-                  </div>
+                  <FormField
+                    id="settings-confirm-password"
+                    label="Confirm password"
+                    labelClassName="block text-xs font-medium text-sub"
+                    type="password"
+                    autoComplete="new-password"
+                    maxLength={128}
+                    value={confirmPasswordInput}
+                    onChange={(e) => {
+                      setConfirmPasswordInput(e.target.value);
+                      if (passwordErrors.confirmPassword) {
+                        setPasswordErrors((prev) => ({ ...prev, confirmPassword: undefined }));
+                      }
+                      if (passwordMsg) setPasswordMsg(null);
+                    }}
+                    error={passwordErrors.confirmPassword}
+                    inputRef={confirmPasswordInputRef}
+                  />
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   {passwordMsg ? (
@@ -1285,7 +1322,7 @@ function SettingsModalDialog({
                       {passwordMsg.text}
                     </p>
                   ) : (
-                    <span className="text-xs text-muted">At least 8 characters.</span>
+                    <span aria-hidden="true" />
                   )}
                   <button
                     type="submit"
