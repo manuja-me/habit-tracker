@@ -606,6 +606,7 @@ function HabitModalDialog({
               {nature === 'dont' ? (
                 <div className="border-t border-subtle pt-4">
                   <label
+                    id="habit-replacement-label"
                     htmlFor="habit-replacement"
                     className="mb-1.5 block text-xs font-medium text-sub"
                   >
@@ -616,6 +617,7 @@ function HabitModalDialog({
                   </p>
                   <Select
                     id="habit-replacement"
+                    aria-labelledby="habit-replacement-label"
                     value={replacementHabitId}
                     onChange={setReplacementHabitId}
                     options={[
@@ -896,10 +898,17 @@ function HabitModalDialog({
               {/* Symbol (sm and wider viewports only, matching MinimalHabitItem icon visibility) */}
               {isSmViewport ? (
                 <fieldset className="space-y-2 border-t border-subtle pt-4">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <legend className="text-xs font-medium text-sub">Symbol</legend>
-                    <span className="font-mono text-[11px] text-muted">{icon}</span>
-                  </div>
+                  <legend className="w-full text-xs font-medium text-sub">
+                    <span className="flex w-full items-baseline justify-between gap-2">
+                      <span>Symbol</span>
+                      <span
+                        className="font-mono text-[11px] font-normal text-muted"
+                        aria-hidden="true"
+                      >
+                        {icon}
+                      </span>
+                    </span>
+                  </legend>
                   <div className="grid grid-cols-10 gap-1.5 p-0.5">
                     {Object.keys(AVAILABLE_ICONS).map((iconName) => {
                       const IconComp = AVAILABLE_ICONS[iconName];

@@ -487,11 +487,16 @@ function ProjectSettingsModal({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="space-y-1.5">
-            <label htmlFor={groupId} className="block text-xs font-medium text-sub">
+            <label
+              id={`${groupId}-label`}
+              htmlFor={groupId}
+              className="block text-xs font-medium text-sub"
+            >
               Organization or person
             </label>
             <Select
               id={groupId}
+              aria-labelledby={`${groupId}-label`}
               value={project.group_id ?? ''}
               onChange={(val) =>
                 void onChange((current) => ({ ...current, group_id: val || null }))
@@ -501,11 +506,16 @@ function ProjectSettingsModal({
           </div>
 
           <div className="space-y-1.5">
-            <label htmlFor={statusId} className="block text-xs font-medium text-sub">
+            <label
+              id={`${statusId}-label`}
+              htmlFor={statusId}
+              className="block text-xs font-medium text-sub"
+            >
               Stage
             </label>
             <Select
               id={statusId}
+              aria-labelledby={`${statusId}-label`}
               value={project.status}
               onChange={(val) =>
                 void onChange((current) => ({
@@ -735,11 +745,16 @@ function GlobalProjectSettingsModal({
             </div>
 
             <div className="space-y-1.5">
-              <label htmlFor={kindId} className="block text-xs font-medium text-sub">
+              <label
+                id={`${kindId}-label`}
+                htmlFor={kindId}
+                className="block text-xs font-medium text-sub"
+              >
                 Type
               </label>
               <Select
                 id={kindId}
+                aria-labelledby={`${kindId}-label`}
                 value={kind}
                 onChange={(val) => setKind(val as ProjectGroupKind)}
                 options={GROUP_KIND_OPTIONS}
@@ -1193,11 +1208,16 @@ function CreateProjectRow({
       </div>
 
       <div className="space-y-1 min-w-0">
-        <label htmlFor={ownerId} className="block text-xs font-medium text-sub">
+        <label
+          id={`${ownerId}-label`}
+          htmlFor={ownerId}
+          className="block text-xs font-medium text-sub"
+        >
           Group
         </label>
         <Select
           id={ownerId}
+          aria-labelledby={`${ownerId}-label`}
           value={selectedOwner}
           onChange={setOwner}
           options={buildGroupSelectOptions(groups)}

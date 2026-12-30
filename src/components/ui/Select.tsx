@@ -77,6 +77,10 @@ export function Select({
   const [isOpen, setIsOpen] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState(-1);
   const [menuPos, setMenuPos] = useState<MenuPosition | null>(null);
+  const [fallbackListboxLabel, setFallbackListboxLabel] = useState<{
+    labelledBy?: string;
+    label?: string;
+  }>({});
 
   const { flatOptions, renderItems } = useMemo(() => {
     const flat: SelectOption[] = [];
@@ -172,11 +176,29 @@ export function Select({
     [flatOptions]
   );
 
+  const resolveExternalLabel = useCallback((): { labelledBy?: string; label?: string } => {
+    if (ariaLabelledBy || ariaLabel || typeof document === 'undefined') {
+      return {};
+    }
+    const escapedId =
+      typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(triggerId)
+        : triggerId.replace(/["\\]/g, '\\$&');
+    const labelEl = document.querySelector<HTMLLabelElement>(`label[for="${escapedId}"]`);
+    if (!labelEl) return {};
+    if (labelEl.id) {
+      return { labelledBy: labelEl.id };
+    }
+    const text = labelEl.textContent?.trim();
+    return text ? { label: text } : {};
+  }, [ariaLabelledBy, ariaLabel, triggerId]);
+
   const openMenu = useCallback(
     (preferred: 'selected' | 'first' | 'last' = 'selected') => {
       if (disabled) return;
       const pos = computeMenuPosition();
       if (!pos) return;
+      setFallbackListboxLabel(resolveExternalLabel());
       setMenuPos(pos);
       let nextIdx = -1;
       if (preferred === 'selected' && selectedIndex >= 0 && !flatOptions[selectedIndex]?.disabled) {
@@ -189,7 +211,14 @@ export function Select({
       setHighlightedIndex(nextIdx);
       setIsOpen(true);
     },
-    [disabled, computeMenuPosition, selectedIndex, flatOptions, findEnabledIndex]
+    [
+      disabled,
+      computeMenuPosition,
+      resolveExternalLabel,
+      selectedIndex,
+      flatOptions,
+      findEnabledIndex,
+    ]
   );
 
   const closeMenu = useCallback(() => {
@@ -345,6 +374,12 @@ export function Select({
       ? `${listboxId}-opt-${highlightedIndex}`
       : undefined;
 
+  const listboxAriaLabelledBy =
+    ariaLabelledBy ?? (!ariaLabel ? fallbackListboxLabel.labelledBy : undefined);
+  const listboxAriaLabel = !listboxAriaLabelledBy
+    ? (ariaLabel ?? fallbackListboxLabel.label)
+    : undefined;
+
   const renderOption = (option: SelectOption, flatIndex: number) => {
     const isSelected = option.value === value;
     const isHighlighted = highlightedIndex === flatIndex;
@@ -432,7 +467,8 @@ export function Select({
               ref={listboxRef}
               id={listboxId}
               role="listbox"
-              aria-labelledby={ariaLabelledBy ?? triggerId}
+              aria-labelledby={listboxAriaLabelledBy}
+              aria-label={listboxAriaLabel}
               style={{
                 top: menuPos.top,
                 left: menuPos.left,
@@ -448,6 +484,7 @@ export function Select({
                 ) : (
                   <div key={`group-${item.label}-${idx}`} role="group" aria-label={item.label}>
                     <div
+                      aria-hidden="true"
                       className={`select-none px-3 pt-2 pb-1 text-[11px] font-medium text-muted ${
                         item.isFirst ? '' : 'mt-1 border-t border-subtle'
                       }`}
