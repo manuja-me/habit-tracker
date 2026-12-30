@@ -278,7 +278,7 @@ export function Header({
                   {isSyncing ? (
                     <>
                       <RefreshCw className="w-3.5 h-3.5 shrink-0 animate-spin" aria-hidden="true" />
-                      <span className="hidden xs:inline sm:inline">
+                      <span className="sr-only sm:not-sr-only">
                         Syncing{pendingWriteCount > 0 ? ` (${pendingWriteCount})` : ''}
                       </span>
                     </>
@@ -300,7 +300,7 @@ export function Header({
               ) : isSyncing ? (
                 <>
                   <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
-                  <span className="hidden xs:inline sm:inline">
+                  <span className="sr-only sm:not-sr-only">
                     Syncing{pendingWriteCount > 0 ? ` (${pendingWriteCount})` : ''}
                   </span>
                 </>
@@ -372,7 +372,7 @@ export function Header({
                         <button
                           type="button"
                           onClick={discardAllQuarantinedWrites}
-                          className="text-[11px] text-muted hover:text-destructive transition-colors"
+                          className="inline-flex items-center justify-center min-h-[28px] min-w-[24px] px-2 py-1 -my-1 -mr-2 rounded-[6px] text-[11px] text-muted hover:text-destructive transition-colors touch-manipulation"
                         >
                           Discard all
                         </button>
