@@ -37,6 +37,11 @@ import { getHabitIcon } from '../lib/utils/icons';
 import { getWeeklyQuotaProgress } from '../lib/utils/streaks';
 import { EmptyHabitsState } from './EmptyHabitsState';
 import { DaySelectorButton } from './ui/DaySelectorButton';
+import {
+  focusFirstAvailable,
+  scheduleFocusFirstAvailable,
+  shouldRestoreFocus,
+} from './ui/focusManagement';
 
 interface WeeklyGridProps {
   habits: Habit[];
@@ -81,6 +86,10 @@ export function WeeklyGrid({
   const [hoveredNote, setHoveredNote] = useState<NotePreviewState | null>(null);
   const [pinnedNote, setPinnedNote] = useState<NotePreviewState | null>(null);
   const pinnedPopoverRef = useRef<HTMLDivElement | null>(null);
+  const pinnedCloseButtonRef = useRef<HTMLButtonElement | null>(null);
+  const pinnedTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const hoverCloseTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dismissedHoverCellKeyRef = useRef<string | null>(null);
   const weekDays = useMemo(() => getWeekDays(selectedDate), [selectedDate]);
   const todayStr = getTodayDateString();
   const activePausePeriod = useMemo(
@@ -92,39 +101,127 @@ export function WeeklyGrid({
     [weekDays, pausePeriods]
   );
 
+  const clearHoverCloseTimeout = () => {
+    if (hoverCloseTimeoutRef.current !== null) {
+      clearTimeout(hoverCloseTimeoutRef.current);
+      hoverCloseTimeoutRef.current = null;
+    }
+  };
+
+  const scheduleHoverClose = () => {
+    clearHoverCloseTimeout();
+    hoverCloseTimeoutRef.current = setTimeout(() => {
+      hoverCloseTimeoutRef.current = null;
+      setHoveredNote(null);
+    }, 150);
+  };
+
   useEffect(() => {
-    if (!pinnedNote) return;
+    return () => {
+      clearHoverCloseTimeout();
+    };
+  }, []);
+
+  const pinnedNoteKey = pinnedNote ? `${pinnedNote.habitId}_${pinnedNote.dateStr}` : null;
+
+  useEffect(() => {
+    if (!pinnedNoteKey) return;
+    return scheduleFocusFirstAvailable([pinnedCloseButtonRef, pinnedPopoverRef]);
+  }, [pinnedNoteKey]);
+
+  useEffect(() => {
+    if (!pinnedNote && !hoveredNote) return;
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (event.key !== 'Escape') return;
+      if (pinnedNote) {
+        event.preventDefault();
+        clearHoverCloseTimeout();
         setPinnedNote(null);
+        focusFirstAvailable([pinnedTriggerRef]);
+      } else if (hoveredNote) {
+        clearHoverCloseTimeout();
+        dismissedHoverCellKeyRef.current = `${hoveredNote.habitId}_${hoveredNote.dateStr}`;
+        setHoveredNote(null);
       }
     };
+
     const handlePointerDown = (event: PointerEvent) => {
+      if (!pinnedNote) return;
       const target = event.target as Node | null;
       if (!target) return;
-      if (pinnedPopoverRef.current?.contains(target)) return;
+      if (
+        pinnedPopoverRef.current?.contains(target) ||
+        pinnedTriggerRef.current?.contains(target)
+      ) {
+        return;
+      }
+      const isInteractiveOutside =
+        target instanceof Element &&
+        Boolean(target.closest('button, a, input, select, textarea, [tabindex]'));
+      const shouldRestore = !isInteractiveOutside && shouldRestoreFocus(pinnedPopoverRef.current);
       setPinnedNote(null);
+      if (shouldRestore) {
+        scheduleFocusFirstAvailable([pinnedTriggerRef]);
+      }
     };
-    const handleDismiss = () => setPinnedNote(null);
+
+    const handleResize = () => {
+      clearHoverCloseTimeout();
+      setHoveredNote(null);
+      if (pinnedNote) {
+        const shouldRestore = shouldRestoreFocus(pinnedPopoverRef.current);
+        setPinnedNote(null);
+        if (shouldRestore) {
+          scheduleFocusFirstAvailable([pinnedTriggerRef]);
+        }
+      }
+    };
+
+    const handleScroll = (event: Event) => {
+      const target = event.target as Node | null;
+      if (target && pinnedPopoverRef.current?.contains(target)) return;
+      clearHoverCloseTimeout();
+      setHoveredNote(null);
+      if (pinnedNote) {
+        const shouldRestore = shouldRestoreFocus(pinnedPopoverRef.current);
+        setPinnedNote(null);
+        if (shouldRestore) {
+          scheduleFocusFirstAvailable([pinnedTriggerRef]);
+        }
+      }
+    };
 
     document.addEventListener('keydown', handleKeyDown);
-    document.addEventListener('pointerdown', handlePointerDown);
-    window.addEventListener('resize', handleDismiss);
-    window.addEventListener('scroll', handleDismiss, true);
+    if (pinnedNote) {
+      document.addEventListener('pointerdown', handlePointerDown);
+    }
+    window.addEventListener('resize', handleResize);
+    window.addEventListener('scroll', handleScroll, true);
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
-      document.removeEventListener('pointerdown', handlePointerDown);
-      window.removeEventListener('resize', handleDismiss);
-      window.removeEventListener('scroll', handleDismiss, true);
+      if (pinnedNote) {
+        document.removeEventListener('pointerdown', handlePointerDown);
+      }
+      window.removeEventListener('resize', handleResize);
+      window.removeEventListener('scroll', handleScroll, true);
     };
-  }, [pinnedNote]);
+  }, [pinnedNote, hoveredNote]);
+
+  const dismissNotePreviews = () => {
+    clearHoverCloseTimeout();
+    dismissedHoverCellKeyRef.current = null;
+    setHoveredNote(null);
+    setPinnedNote(null);
+  };
 
   const handlePrevWeek = () => {
+    dismissNotePreviews();
     onSelectDate(formatDate(subDays(parseDate(selectedDate), 7)));
   };
 
   const handleNextWeek = () => {
+    dismissNotePreviews();
     onSelectDate(formatDate(addDays(parseDate(selectedDate), 7)));
   };
 
@@ -187,7 +284,7 @@ export function WeeklyGrid({
 
           if (!isDue) {
             return (
-              <td key={dStr} className={`py-2 px-1 text-center align-middle ${todayCellClass}`}>
+              <td key={dStr} className={`py-2 px-1 text-center align-top ${todayCellClass}`}>
                 <span
                   className="inline-flex w-11 h-11 items-center justify-center text-muted text-xs select-none"
                   title="Not scheduled"
@@ -217,8 +314,13 @@ export function WeeklyGrid({
             return { top: r.top, left: r.left, bottom: r.bottom, right: r.right };
           };
 
+          const cellKey = `${habit.id}_${dStr}`;
+          const isPinnedForCell = pinnedNote?.habitId === habit.id && pinnedNote?.dateStr === dStr;
+
           const handleCellMouseEnter = (e: React.MouseEvent<HTMLDivElement>) => {
+            clearHoverCloseTimeout();
             if (!hasNote || pinnedNote) return;
+            if (dismissedHoverCellKeyRef.current === cellKey) return;
             setHoveredNote({
               habitId: habit.id,
               habitTitle: habit.title,
@@ -229,8 +331,11 @@ export function WeeklyGrid({
           };
 
           const handleCellMouseLeave = () => {
+            if (dismissedHoverCellKeyRef.current === cellKey) {
+              dismissedHoverCellKeyRef.current = null;
+            }
             if (hoveredNote?.habitId === habit.id && hoveredNote?.dateStr === dStr) {
-              setHoveredNote(null);
+              scheduleHoverClose();
             }
           };
 
@@ -240,23 +345,28 @@ export function WeeklyGrid({
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
+                  clearHoverCloseTimeout();
+                  dismissedHoverCellKeyRef.current = null;
                   setHoveredNote(null);
-                  const rect = captureRect(e.currentTarget);
-                  setPinnedNote((prev) =>
-                    prev && prev.habitId === habit.id && prev.dateStr === dStr
-                      ? null
-                      : {
-                          habitId: habit.id,
-                          habitTitle: habit.title,
-                          dateStr: dStr,
-                          note: noteText,
-                          rect,
-                        }
-                  );
+                  const trigger = e.currentTarget;
+                  const rect = captureRect(trigger);
+                  if (isPinnedForCell) {
+                    setPinnedNote(null);
+                    return;
+                  }
+                  pinnedTriggerRef.current = trigger;
+                  setPinnedNote({
+                    habitId: habit.id,
+                    habitTitle: habit.title,
+                    dateStr: dStr,
+                    note: noteText,
+                    rect,
+                  });
                 }}
+                aria-expanded={isPinnedForCell}
+                aria-haspopup="dialog"
                 aria-label={`View note for ${habit.title} on ${dayLabel}`}
-                title={`View note: ${noteText.slice(0, 120)}`}
-                className="absolute -top-1 -right-1 z-10 w-4 h-4 rounded-full flex items-center justify-center bg-card border border-accent-soft hover:border-accent transition-colors"
+                className="w-6 h-6 min-w-6 min-h-6 rounded-full inline-flex items-center justify-center bg-card border border-accent-soft hover:border-accent transition-colors touch-manipulation shrink-0"
               >
                 <span className="w-2 h-2 rounded-full bg-accent" aria-hidden="true" />
               </button>
@@ -300,7 +410,7 @@ export function WeeklyGrid({
 
           if (isPausedCell) {
             return (
-              <td key={dStr} className={`py-2 px-1 text-center align-middle ${todayCellClass}`}>
+              <td key={dStr} className={`py-2 px-1 text-center align-top ${todayCellClass}`}>
                 <button
                   type="button"
                   disabled={isDont || isDisabledInSkipMode}
@@ -327,9 +437,9 @@ export function WeeklyGrid({
 
           if (isSkipped) {
             return (
-              <td key={dStr} className={`py-2 px-1 text-center align-middle ${todayCellClass}`}>
+              <td key={dStr} className={`py-2 px-1 text-center align-top ${todayCellClass}`}>
                 <div
-                  className="relative inline-flex"
+                  className="inline-flex flex-col items-center gap-1"
                   onMouseEnter={handleCellMouseEnter}
                   onMouseLeave={handleCellMouseLeave}
                 >
@@ -365,9 +475,9 @@ export function WeeklyGrid({
 
           if (isDont) {
             return (
-              <td key={dStr} className={`py-2 px-1 text-center align-middle ${todayCellClass}`}>
+              <td key={dStr} className={`py-2 px-1 text-center align-top ${todayCellClass}`}>
                 <div
-                  className="relative inline-flex"
+                  className="inline-flex flex-col items-center gap-1"
                   onMouseEnter={handleCellMouseEnter}
                   onMouseLeave={handleCellMouseLeave}
                 >
@@ -413,9 +523,9 @@ export function WeeklyGrid({
           }
 
           return (
-            <td key={dStr} className={`py-2 px-1 text-center align-middle ${todayCellClass}`}>
+            <td key={dStr} className={`py-2 px-1 text-center align-top ${todayCellClass}`}>
               <div
-                className="relative inline-flex"
+                className="inline-flex flex-col items-center gap-1"
                 onMouseEnter={handleCellMouseEnter}
                 onMouseLeave={handleCellMouseLeave}
               >
@@ -524,7 +634,10 @@ export function WeeklyGrid({
               </button>
               <button
                 type="button"
-                onClick={() => onSelectDate(todayStr)}
+                onClick={() => {
+                  dismissNotePreviews();
+                  onSelectDate(todayStr);
+                }}
                 className="min-h-[44px] sm:min-h-[36px] px-3 rounded-[6px] text-xs font-medium text-sub hover:bg-subtle hover:text-main transition-colors touch-manipulation whitespace-nowrap"
               >
                 Current week
@@ -709,12 +822,23 @@ export function WeeklyGrid({
           return (
             <div
               ref={isPinned ? pinnedPopoverRef : undefined}
+              tabIndex={isPinned ? -1 : undefined}
               role={isPinned ? 'dialog' : 'tooltip'}
               aria-label={`Check-in note for ${active.habitTitle} on ${formatShortDate(active.dateStr)}`}
               style={{ top: `${topPos}px`, left: `${clampedLeft}px`, width: `${popoverWidth}px` }}
-              className={`fixed z-40 rounded-[12px] border border-main bg-card p-3.5 shadow-dialog ${
-                isPinned ? '' : 'pointer-events-none'
-              }`}
+              onMouseEnter={isPinned ? undefined : clearHoverCloseTimeout}
+              onMouseLeave={isPinned ? undefined : scheduleHoverClose}
+              onBlur={
+                isPinned
+                  ? (event) => {
+                      const nextFocus = event.relatedTarget as Node | null;
+                      if (nextFocus && !event.currentTarget.contains(nextFocus)) {
+                        setPinnedNote(null);
+                      }
+                    }
+                  : undefined
+              }
+              className="fixed z-40 rounded-[12px] border border-main bg-card p-3.5 shadow-dialog"
             >
               <div className="flex items-start justify-between gap-2 mb-1.5">
                 <div className="flex items-center gap-1.5 min-w-0">
@@ -725,8 +849,12 @@ export function WeeklyGrid({
                 </div>
                 {isPinned && (
                   <button
+                    ref={pinnedCloseButtonRef}
                     type="button"
-                    onClick={() => setPinnedNote(null)}
+                    onClick={() => {
+                      setPinnedNote(null);
+                      focusFirstAvailable([pinnedTriggerRef]);
+                    }}
                     aria-label="Close note preview"
                     className="w-6 h-6 flex items-center justify-center rounded-[6px] text-sub hover:text-main hover:bg-subtle transition-colors shrink-0"
                   >
