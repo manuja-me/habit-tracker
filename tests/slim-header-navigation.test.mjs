@@ -191,3 +191,27 @@ test('Header stays a slim global utility bar while TodayHeader owns daily contro
     /<EmptyHabitsState[\s\S]*?headingLevel="h1"[\s\S]*?title="No habit data yet"/
   );
 });
+
+test('Header keeps sync button and status accessible names on mobile and gives Discard all a >= 28px target', () => {
+  const root = process.cwd();
+  const headerSrc = readFileSync(resolve(root, 'src/components/Header.tsx'), 'utf8');
+
+  // Avoid undefined Tailwind v4 `xs:inline` utility (no --breakpoint-xs token)
+  assert.doesNotMatch(headerSrc, /\bxs:inline\b/);
+
+  // Both syncing spans (interactive sync alert button + non-interactive status) keep text in the a11y tree below sm
+  const srOnlySyncingSpans = headerSrc.match(
+    /<span className="sr-only sm:not-sr-only">\s*Syncing\{pendingWriteCount > 0 \? ` \(\$\{pendingWriteCount\}\)` : ''\}\s*<\/span>/g
+  );
+  assert.equal(srOnlySyncingSpans?.length, 2);
+
+  // Discard all button meets WCAG 2.2 SC 2.5.8 target size (>= 28x24 CSS px)
+  const discardAllButtonMatch = headerSrc.match(
+    /<button\b[^>]*onClick=\{discardAllQuarantinedWrites\}[^>]*className="([^"]+)"[^>]*>\s*Discard all\s*<\/button>/
+  );
+  assert.ok(discardAllButtonMatch, 'Expected Discard all button in Header.tsx');
+  const discardAllClasses = new Set(discardAllButtonMatch[1].split(/\s+/));
+  assert.ok(discardAllClasses.has('min-h-[28px]'), 'Discard all must set min-h-[28px]');
+  assert.ok(discardAllClasses.has('min-w-[24px]'), 'Discard all must set min-w-[24px]');
+  assert.ok(discardAllClasses.has('inline-flex'), 'Discard all must use inline-flex');
+});
