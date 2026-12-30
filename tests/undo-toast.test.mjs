@@ -32,6 +32,13 @@ const {
 
 const { isHabitChecked, isHabitSkipped, isHabitSlipped } =
   await import('../src/lib/utils/habit-input.ts');
+const { createLiveAnnouncerController } =
+  await import('../src/components/ui/liveAnnouncerController.ts');
+const {
+  HABIT_LIST_CONTAINER_SELECTOR,
+  NUMERIC_STEP_ANNOUNCE_DEBOUNCE_MS,
+  handleAppShortcutKeyDown,
+} = await import('../src/lib/utils/shortcuts.ts');
 
 function makeHabit(overrides = {}) {
   return {
@@ -388,10 +395,138 @@ test('End-to-end undo restoration: archive, toggle, skip, and quit slip-up resto
   assert.equal(activeToast, null);
 });
 
+test('Undo live announcements: archive, toggle, repeated identical messages, and keyboard shortcut deduplication/debouncing', () => {
+  const clock = createFakeClock();
+  const slotUpdates = [];
+  const announcer = createLiveAnnouncerController((slots) => slotUpdates.push(slots), clock);
+
+  const habits = [
+    makeHabit({ id: 'h-do', title: 'Read 20 pages', nature: 'do', type: 'boolean' }),
+    makeHabit({
+      id: 'h-num',
+      title: 'Drink Water',
+      nature: 'do',
+      type: 'number',
+      target_value: 8,
+      target_unit: 'cups',
+    }),
+  ];
+  const logs = {};
+  let undoId = 0;
+  let activeToast = null;
+
+  const archiveWithUndo = (habitId) => {
+    const habit = habits.find((item) => item.id === habitId);
+    if (!habit) return;
+    const message = formatArchiveUndoMessage(habit.title);
+    undoId += 1;
+    activeToast = { id: undoId, message, undo: () => {} };
+    announcer.announcePolite(message);
+  };
+
+  const toggleWithUndo = (habitId, dateStr, completed, value, status, shouldAnnounce = true) => {
+    const habit = habits.find((item) => item.id === habitId);
+    if (!habit || !isHabitLogMutationAllowed(habit, dateStr, status)) return;
+    const priorLog = logs[`${habitId}_${dateStr}`];
+    logs[`${habitId}_${dateStr}`] = makeLog({
+      habit_id: habitId,
+      date: dateStr,
+      completed: Boolean(completed),
+      value: value ?? 0,
+      status: status ?? (completed ? 'completed' : 'incomplete'),
+    });
+    const message = formatHabitToggleUndoMessage({ habit, priorLog, completed, value, status });
+    undoId += 1;
+    activeToast = { id: undoId, message, undo: () => {} };
+    if (shouldAnnounce) {
+      announcer.announcePolite(message);
+    }
+  };
+
+  // 1. Archive announces politely
+  archiveWithUndo('h-do');
+  assert.equal(activeToast?.message, 'Archived "Read 20 pages"');
+  assert.deepEqual(slotUpdates.at(-1)?.polite, ['Archived "Read 20 pages"', '']);
+
+  // 2. Consecutive identical undo messages alternate polite slots so screen readers re-announce them
+  archiveWithUndo('h-do');
+  assert.deepEqual(slotUpdates.at(-1)?.polite, ['', 'Archived "Read 20 pages"']);
+
+  // 3. UI toggle announces politely
+  toggleWithUndo('h-do', '2026-05-01', true, 1, 'completed', true);
+  assert.deepEqual(slotUpdates.at(-1)?.polite, ['Completed "Read 20 pages"', '']);
+
+  // 4. Keyboard toggle (x / Space) emits exactly one announcement (no duplicate from undo handler)
+  const makeEvent = (key, insideHabitList = false) => ({
+    key,
+    defaultPrevented: false,
+    isComposing: false,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    target: {
+      closest(selector) {
+        return selector === HABIT_LIST_CONTAINER_SELECTOR && insideHabitList ? {} : null;
+      },
+    },
+    preventDefault() {},
+  });
+
+  const shortcutOptions = {
+    activeTab: 'today',
+    hasOpenModal: false,
+    enableSingleKeyShortcuts: true,
+    displayedDailyHabits: habits,
+    safeFocusedIndex: 0,
+    onNavigateHabit: () => {},
+    logs,
+    selectedDate: '2026-05-01',
+    setSelectedDate: () => {},
+    toggleHabit: (habitId, dateStr, completed, value) =>
+      toggleWithUndo(habitId, dateStr, completed, value, undefined, false),
+    onOpenAddModal: () => {},
+    onOpenSettingsModal: () => {},
+    onOpenShortcutsModal: () => {},
+    setActiveTab: () => {},
+    hasAriaModal: () => false,
+    onAnnounce: (message, options) => announcer.announcePolite(message, options),
+  };
+
+  const countBeforeX = slotUpdates.length;
+  handleAppShortcutKeyDown(makeEvent('x'), shortcutOptions);
+  assert.equal(slotUpdates.length, countBeforeX + 1);
+  assert.deepEqual(slotUpdates.at(-1)?.polite, ['', 'Read 20 pages marked incomplete.']);
+  assert.equal(activeToast?.message, 'Marked "Read 20 pages" incomplete');
+
+  const countBeforeSpace = slotUpdates.length;
+  handleAppShortcutKeyDown(makeEvent(' ', true), shortcutOptions);
+  assert.equal(slotUpdates.length, countBeforeSpace + 1);
+  assert.deepEqual(slotUpdates.at(-1)?.polite, ['Read 20 pages marked completed.', '']);
+  assert.equal(activeToast?.message, 'Completed "Read 20 pages"');
+
+  // 5. Rapid numeric step shortcuts (+ / -) do not cancel the pending debounceMs timer
+  const countBeforeSteps = slotUpdates.length;
+  handleAppShortcutKeyDown(makeEvent('+'), { ...shortcutOptions, safeFocusedIndex: 1 });
+  clock.advance(100);
+  handleAppShortcutKeyDown(makeEvent('+'), { ...shortcutOptions, safeFocusedIndex: 1 });
+  clock.advance(100);
+  handleAppShortcutKeyDown(makeEvent('-'), { ...shortcutOptions, safeFocusedIndex: 1 });
+  assert.equal(slotUpdates.length, countBeforeSteps);
+  assert.equal(clock.activeTimerCount(), 1);
+  assert.equal(activeToast?.message, 'Updated "Drink Water" (1/8)');
+
+  clock.advance(NUMERIC_STEP_ANNOUNCE_DEBOUNCE_MS - 1);
+  assert.equal(slotUpdates.length, countBeforeSteps);
+
+  clock.advance(1);
+  assert.equal(slotUpdates.length, countBeforeSteps + 1);
+  assert.deepEqual(slotUpdates.at(-1)?.polite, ['', 'Drink Water: 1 of 8 cups.']);
+});
+
 test('UI & accessibility wiring: UndoToast, HabitTrackerClient, and ShortcutsModal satisfy contract', () => {
   const undoToastSrc = readFileSync(resolve('src/components/UndoToast.tsx'), 'utf8');
-  assert.match(undoToastSrc, /role="status"/);
-  assert.match(undoToastSrc, /aria-live="polite"/);
+  assert.doesNotMatch(undoToastSrc, /role="status"/);
+  assert.doesNotMatch(undoToastSrc, /aria-live=/);
   assert.match(undoToastSrc, /min-h-\[44px\]/);
   assert.match(undoToastSrc, /onMouseEnter=/);
   assert.match(undoToastSrc, /onMouseLeave=/);
@@ -399,8 +534,11 @@ test('UI & accessibility wiring: UndoToast, HabitTrackerClient, and ShortcutsMod
   assert.match(undoToastSrc, /onBlur=/);
 
   const clientSrc = readFileSync(resolve('src/components/HabitTrackerClient.tsx'), 'utf8');
+  assert.match(clientSrc, /useLiveAnnouncer/);
   assert.match(clientSrc, /restoreHabit/);
   assert.match(clientSrc, /<UndoToast/);
+  assert.match(clientSrc, /announcePolite\(message\)/);
+  assert.match(clientSrc, /toggleHabit:\s*handleShortcutToggleHabitWithUndo/);
   assert.match(clientSrc, /onToggleHabit=\{handleToggleHabitWithUndo\}/);
   assert.match(clientSrc, /onArchiveHabit=\{handleArchiveHabitWithUndo\}/);
   assert.match(clientSrc, /onToggle=\{handleToggleHabitWithUndo\}/);

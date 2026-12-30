@@ -88,8 +88,6 @@ export function UndoToast({
   return (
     <div
       key={entry.id}
-      role="status"
-      aria-live="polite"
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
       onFocus={handleFocus}

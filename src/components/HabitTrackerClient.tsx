@@ -918,16 +918,57 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
       const habit = habits.find((h) => h.id === habitId);
       void archiveHabit(habitId);
       if (!habit) return;
+      const message = formatArchiveUndoMessage(habit.title);
       undoIdRef.current += 1;
       setUndoEntry({
         id: undoIdRef.current,
-        message: formatArchiveUndoMessage(habit.title),
+        message,
         undo: () => {
           void restoreHabit(habitId);
         },
       });
+      announcePolite(message);
     },
-    [habits, archiveHabit, restoreHabit]
+    [habits, archiveHabit, restoreHabit, announcePolite]
+  );
+
+  const toggleHabitWithUndo = useCallback(
+    (
+      habitId: string,
+      dateStr: string,
+      completed?: boolean,
+      value?: number,
+      status?: HabitLogStatus,
+      shouldAnnounce = true
+    ) => {
+      const habit = habits.find((h) => h.id === habitId);
+      const priorLog = logs[`${habitId}_${dateStr}`];
+      const allowed = habit ? isHabitLogMutationAllowed(habit, dateStr, status) : false;
+
+      void toggleHabit(habitId, dateStr, completed, value, status);
+
+      if (!habit || !allowed) return;
+      const snapshot = getHabitLogUndoSnapshot(habit, priorLog);
+      const message = formatHabitToggleUndoMessage({
+        habit,
+        priorLog,
+        completed,
+        value,
+        status,
+      });
+      undoIdRef.current += 1;
+      setUndoEntry({
+        id: undoIdRef.current,
+        message,
+        undo: () => {
+          void toggleHabit(habitId, dateStr, snapshot.completed, snapshot.value, snapshot.status);
+        },
+      });
+      if (shouldAnnounce) {
+        announcePolite(message);
+      }
+    },
+    [habits, logs, toggleHabit, announcePolite]
   );
 
   const handleToggleHabitWithUndo = useCallback(
@@ -938,30 +979,16 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
       value?: number,
       status?: HabitLogStatus
     ) => {
-      const habit = habits.find((h) => h.id === habitId);
-      const priorLog = logs[`${habitId}_${dateStr}`];
-      const allowed = habit ? isHabitLogMutationAllowed(habit, dateStr, status) : false;
-
-      void toggleHabit(habitId, dateStr, completed, value, status);
-
-      if (!habit || !allowed) return;
-      const snapshot = getHabitLogUndoSnapshot(habit, priorLog);
-      undoIdRef.current += 1;
-      setUndoEntry({
-        id: undoIdRef.current,
-        message: formatHabitToggleUndoMessage({
-          habit,
-          priorLog,
-          completed,
-          value,
-          status,
-        }),
-        undo: () => {
-          void toggleHabit(habitId, dateStr, snapshot.completed, snapshot.value, snapshot.status);
-        },
-      });
+      toggleHabitWithUndo(habitId, dateStr, completed, value, status, true);
     },
-    [habits, logs, toggleHabit]
+    [toggleHabitWithUndo]
+  );
+
+  const handleShortcutToggleHabitWithUndo = useCallback(
+    (habitId: string, dateStr: string, completed?: boolean, value?: number) => {
+      toggleHabitWithUndo(habitId, dateStr, completed, value, undefined, false);
+    },
+    [toggleHabitWithUndo]
   );
 
   const hasOpenModal =
@@ -991,7 +1018,7 @@ export function HabitTrackerClient({ initialData }: { initialData: HabitTrackerI
     logs,
     selectedDate,
     setSelectedDate,
-    toggleHabit: handleToggleHabitWithUndo,
+    toggleHabit: handleShortcutToggleHabitWithUndo,
     onOpenAddModal: () => handleOpenAddModal('do'),
     onOpenSettingsModal: handleOpenSettingsModal,
     onOpenShortcutsModal: handleOpenShortcutsModalInline,
