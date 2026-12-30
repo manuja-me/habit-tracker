@@ -701,3 +701,50 @@ test('updated components adopt Switch, CycleStateButton, and non-conflicting tog
     'MinimalHabitItem must have only one composite toggle button bound to handleToggleClick'
   );
 });
+
+test('auth routes export unique page titles via shared template and expose focusable main landmarks', async () => {
+  const root = process.cwd();
+  const { sharedMetadata } = await import('../src/app/layout-metadata.ts');
+  const { LoadingScreen } = await import('../src/components/LoadingScreen.tsx');
+
+  // layout-metadata.ts defines title default and template
+  assert.deepEqual(sharedMetadata.title, {
+    default: 'Zenith: Daily Habit Ledger',
+    template: '%s | Zenith',
+  });
+
+  // Each auth route layout exports static metadata matching its heading
+  const authRoutes = [
+    { path: 'src/app/(auth)/login/layout.tsx', title: 'Sign in' },
+    { path: 'src/app/(auth)/register/layout.tsx', title: 'Create account' },
+    { path: 'src/app/(auth)/forgot-password/layout.tsx', title: 'Reset password' },
+    { path: 'src/app/(auth)/reset-password/layout.tsx', title: 'Set new password' },
+  ];
+
+  for (const route of authRoutes) {
+    const layoutSrc = readFileSync(resolve(root, route.path), 'utf8');
+    assert.match(
+      layoutSrc,
+      new RegExp(
+        `export const metadata:\\s*Metadata\\s*=\\s*\\{[\\s\\S]*?title:\\s*'${route.title}'`
+      ),
+      `${route.path} must export static metadata with title '${route.title}'`
+    );
+  }
+
+  // AuthCard and LoadingScreen both expose focusable <main id="main-content" tabIndex={-1}>
+  const authCardSrc = readFileSync(resolve(root, 'src/components/AuthCard.tsx'), 'utf8');
+  assert.match(authCardSrc, /<main[\s\S]*?id="main-content"[\s\S]*?tabIndex=\{-1\}/);
+
+  const loadingScreenSrc = readFileSync(resolve(root, 'src/components/LoadingScreen.tsx'), 'utf8');
+  assert.match(loadingScreenSrc, /<main[\s\S]*?id="main-content"[\s\S]*?tabIndex=\{-1\}/);
+
+  const prevReact = globalThis.React;
+  globalThis.React = React;
+  try {
+    const loadingHtml = renderToStaticMarkup(React.createElement(LoadingScreen));
+    assert.match(loadingHtml, /<main[^>]*id="main-content"[^>]*tabindex="-1"/);
+  } finally {
+    globalThis.React = prevReact;
+  }
+});
