@@ -107,9 +107,15 @@ test('MinimalHeatmap renders w streak for weekly-quota habits, surfaces habitStr
   assert.ok(html.includes('4w streak'), 'Weekly-quota habit must display 4w streak in heatmap row');
   assert.equal(html.includes('4d streak'), false, 'Weekly-quota habit must not display 4d streak');
   assert.ok(html.includes('78% strength'), 'Heatmap row must display habitStrength');
-  assert.ok(
-    html.includes('aria-label="Inspect Strength training details"'),
-    'Heatmap row header must be a clickable inspect button when onInspectHabit is provided'
+  assert.match(
+    html,
+    /<button[^>]*type="button"[^>]*>Strength training<span class="sr-only">, inspect details<\/span><\/button>/,
+    'Heatmap row header must expose an accessible inspect button starting with the habit title'
+  );
+  assert.doesNotMatch(
+    html,
+    /aria-label="Inspect Strength training details"/,
+    'Heatmap row inspect button must not override descendant semantics with aria-label'
   );
 });
 
@@ -135,11 +141,19 @@ test('AnalyticsView surfaces habitStrength and renders inspect buttons on By hab
 
   assert.ok(html.includes('74% str'), 'By habit row must surface habitStrength');
   assert.ok(html.includes('83%'), 'By habit row must surface 30-day rate');
-  const inspectButtons = html.match(/aria-label="Inspect Read 30 minutes details"/g) ?? [];
+  const inspectButtons =
+    html.match(
+      /<button[^>]*type="button"[^>]*>Read 30 minutes<span class="sr-only">, inspect details<\/span><\/button>/g
+    ) ?? [];
   assert.equal(
     inspectButtons.length,
     2,
-    'Both Current streaks and By habit rows must expose inspect buttons'
+    'Both Current streaks and By habit rows must expose inspect buttons starting with the habit title'
+  );
+  assert.doesNotMatch(
+    html,
+    /aria-label="Inspect Read 30 minutes details"/,
+    'AnalyticsView inspect buttons must not override descendant semantics with aria-label'
   );
 });
 
