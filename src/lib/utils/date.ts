@@ -102,6 +102,11 @@ export function formatDayName(dateStr: string): string {
   return format(date, 'EEE');
 }
 
+export function formatFullDateDescription(dateStr: string): string {
+  const date = parseISO(dateStr);
+  return format(date, 'EEEE, MMMM d, yyyy');
+}
+
 export function getWeekDays(referenceDateStr: string = getTodayDateString()): string[] {
   const refDate = parseISO(referenceDateStr);
   // Start week on Monday

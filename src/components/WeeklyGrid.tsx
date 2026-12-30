@@ -36,6 +36,7 @@ import {
 import { getHabitIcon } from '../lib/utils/icons';
 import { getWeeklyQuotaProgress } from '../lib/utils/streaks';
 import { EmptyHabitsState } from './EmptyHabitsState';
+import { DaySelectorButton } from './ui/DaySelectorButton';
 
 interface WeeklyGridProps {
   habits: Habit[];
@@ -132,6 +133,7 @@ export function WeeklyGrid({
   const dontHabits = useMemo(() => activeHabits.filter((h) => h.nature === 'dont'), [activeHabits]);
 
   const weekRangeLabel = `${formatShortDate(weekDays[0])} to ${formatShortDate(weekDays[6])}`;
+  const skipModeDescriptionId = 'weekly-skip-mode-description';
 
   const renderHabitRow = (habit: Habit) => {
     const isDont = habit.nature === 'dont';
@@ -495,11 +497,7 @@ export function WeeklyGrid({
               type="button"
               onClick={() => setIsSkipMode((prev) => !prev)}
               aria-pressed={isSkipMode}
-              aria-label={
-                isSkipMode
-                  ? 'Exit skip mode'
-                  : 'Enter skip mode to mark rest days on the weekly grid'
-              }
+              aria-describedby={activeHabits.length > 0 ? skipModeDescriptionId : undefined}
               className={`min-h-[44px] sm:min-h-[38px] px-3 rounded-[8px] border text-xs font-medium inline-flex items-center gap-1.5 transition-colors touch-manipulation whitespace-nowrap ${
                 isSkipMode
                   ? 'bg-subtle border-dashed border-accent text-main'
@@ -567,8 +565,6 @@ export function WeeklyGrid({
                     {weekDays.map((dStr) => {
                       const isToday = dStr === todayStr;
                       const isSelected = dStr === selectedDate;
-                      const dayNum = formatShortDate(dStr).split(' ')[1];
-                      const fullLabel = `${formatDayName(dStr)} ${formatShortDate(dStr)}${isToday ? ' (Today)' : ''}`;
 
                       return (
                         <th
@@ -580,31 +576,13 @@ export function WeeklyGrid({
                               : 'border-t-2 border-t-transparent'
                           }`}
                         >
-                          <button
-                            type="button"
-                            onClick={() => onSelectDate(dStr)}
-                            aria-pressed={isSelected}
-                            aria-label={`Select ${fullLabel}`}
-                            className={`w-full min-h-[44px] px-1.5 py-1.5 rounded-[6px] flex flex-col items-center justify-center gap-0.5 transition-colors touch-manipulation ${
-                              isToday
-                                ? 'text-accent'
-                                : isSelected
-                                  ? 'bg-subtle text-main'
-                                  : 'text-sub hover:bg-subtle/60 hover:text-main'
-                            }`}
-                          >
-                            <span className="text-[11px] font-medium leading-none">
-                              {formatDayName(dStr)}
-                            </span>
-                            <span className="text-xs font-mono tabular-nums font-medium leading-none">
-                              {dayNum}
-                            </span>
-                            {isToday && (
-                              <span className="text-[10px] font-medium leading-none text-accent mt-0.5">
-                                Today
-                              </span>
-                            )}
-                          </button>
+                          <DaySelectorButton
+                            variant="compact"
+                            dateStr={dStr}
+                            isToday={isToday}
+                            isSelected={isSelected}
+                            onSelect={onSelectDate}
+                          />
                         </th>
                       );
                     })}
@@ -647,7 +625,7 @@ export function WeeklyGrid({
               </table>
             </div>
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
-              <p>
+              <p id={skipModeDescriptionId}>
                 {isSkipMode
                   ? 'Skip mode active: click any eligible day to mark or clear a rest day.'
                   : 'Scheduled days shown from each habit\u2019s start date. Use Skip day or Shift+click to mark a rest day.'}
