@@ -797,7 +797,7 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
                         ? 'What triggered this urge or slip-up?'
                         : 'Add a quick reflection for this check-in...'
                     }
-                    className="w-full rounded-[8px] border border-main bg-input px-3 py-2 text-sm text-main placeholder:text-muted focus:border-accent focus:outline-none resize-none leading-relaxed"
+                    className="input-editorial resize-none text-sm leading-relaxed"
                   />
 
                   <div className="mt-2.5 flex items-center justify-between gap-2">
