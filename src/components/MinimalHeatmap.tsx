@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronRight, Flame, LucideIcon, Share2 } from 'lucide-react';
+import { Flame, LucideIcon, Share2 } from 'lucide-react';
 import { loadHistoricalLogs, shallowEqual, useHabitStoreSelector } from '../lib/store';
 import {
   Habit,
@@ -21,6 +21,7 @@ import {
 } from '../lib/utils/streaks';
 import { EmptyHabitsState } from './EmptyHabitsState';
 import { HistoryLoadErrorBanner } from './HistoryLoadErrorBanner';
+import { InspectableHabitRow } from './ui/InspectableHabitRow';
 
 interface MinimalHeatmapProps {
   habits: Habit[];
@@ -452,47 +453,6 @@ const HabitHeatmapRow = React.memo(function HabitHeatmapRow({
     }
   }, []);
 
-  const headerContent = (
-    <>
-      <div className="flex items-center gap-2.5 min-w-0">
-        <span
-          className={`w-7 h-7 rounded-[6px] flex items-center justify-center shrink-0 ${
-            habit.nature === 'dont' ? 'bg-destructive-soft text-destructive' : 'bg-subtle text-sub'
-          }`}
-          aria-hidden="true"
-        >
-          <IconComp className="w-3.5 h-3.5" />
-        </span>
-        <span className="text-sm font-medium text-main truncate">{habit.title}</span>
-        <span className="text-xs text-muted px-2 py-0.5 rounded-[4px] bg-subtle shrink-0">
-          {habit.category}
-        </span>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-3 text-xs font-mono tabular-nums text-sub shrink-0">
-        <span className="inline-flex items-center gap-1 text-accent font-medium">
-          <Flame className="w-3.5 h-3.5" aria-hidden="true" />
-          {formatHabitStreak(habit, stats.currentStreak, 'short')} streak
-        </span>
-        <span className="text-positive font-medium">{stats.habitStrength}% strength</span>
-        <span className="text-sub">{stats.completionRate30Days}% (30d)</span>
-        {isLoadingHistory ? (
-          <span
-            role="status"
-            aria-label={`Loading ${habit.title} total completions`}
-            className="inline-block h-4 w-16 rounded-[4px] bg-subtle animate-pulse align-middle"
-          />
-        ) : (
-          <span className="text-muted">
-            {stats.totalCompletions} {habit.nature === 'dont' ? 'clean' : 'logged'}
-            {isLimitedTo60Days ? ' (60d)' : ''}
-          </span>
-        )}
-        {onInspectHabit && <ChevronRight className="w-3.5 h-3.5 text-muted" aria-hidden="true" />}
-      </div>
-    </>
-  );
-
   return (
     <div
       ref={rowRefCallback}
@@ -501,20 +461,52 @@ const HabitHeatmapRow = React.memo(function HabitHeatmapRow({
       onBlurCapture={handleBlurCapture}
       className="py-5 first:pt-4 last:pb-1 space-y-3"
     >
-      {onInspectHabit ? (
-        <button
-          type="button"
-          onClick={() => onInspectHabit(habit)}
-          aria-label={`Inspect ${habit.title} details`}
-          className="w-full flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-left rounded-[8px] px-2 py-1.5 -mx-2 hover:bg-subtle/50 transition-colors"
-        >
-          {headerContent}
-        </button>
-      ) : (
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          {headerContent}
-        </div>
-      )}
+      <InspectableHabitRow
+        title={habit.title}
+        onInspect={onInspectHabit ? () => onInspectHabit(habit) : undefined}
+        stackOnMobile
+        className={onInspectHabit ? 'py-1.5' : ''}
+        leadingIcon={
+          <span
+            className={`w-7 h-7 rounded-[6px] flex items-center justify-center shrink-0 ${
+              habit.nature === 'dont'
+                ? 'bg-destructive-soft text-destructive'
+                : 'bg-subtle text-sub'
+            }`}
+            aria-hidden="true"
+          >
+            <IconComp className="w-3.5 h-3.5" />
+          </span>
+        }
+        titleBadge={
+          <span className="text-xs text-muted px-2 py-0.5 rounded-[4px] bg-subtle shrink-0">
+            {habit.category}
+          </span>
+        }
+        trailingClassName="flex flex-wrap items-center gap-3 text-xs font-mono tabular-nums text-sub shrink-0"
+        trailingMetrics={
+          <>
+            <span className="inline-flex items-center gap-1 text-accent font-medium">
+              <Flame className="w-3.5 h-3.5" aria-hidden="true" />
+              {formatHabitStreak(habit, stats.currentStreak, 'short')} streak
+            </span>
+            <span className="text-positive font-medium">{stats.habitStrength}% strength</span>
+            <span className="text-sub">{stats.completionRate30Days}% (30d)</span>
+            {isLoadingHistory ? (
+              <span
+                role="status"
+                aria-label={`Loading ${habit.title} total completions`}
+                className="inline-block h-4 w-16 rounded-[4px] bg-subtle animate-pulse align-middle"
+              />
+            ) : (
+              <span className="text-muted">
+                {stats.totalCompletions} {habit.nature === 'dont' ? 'clean' : 'logged'}
+                {isLimitedTo60Days ? ' (60d)' : ''}
+              </span>
+            )}
+          </>
+        }
+      />
 
       {days ? (
         <HeatmapGrid
