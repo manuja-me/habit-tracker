@@ -53,6 +53,7 @@ const { createLiveAnnouncerController } =
   await import('../src/components/ui/liveAnnouncerController.ts');
 const { LiveAnnouncerProvider, useLiveAnnouncer } =
   await import('../src/components/ui/LiveAnnouncer.tsx');
+const { UndoToast } = await import('../src/components/UndoToast.tsx');
 const {
   APP_SHELL_ID,
   LIVE_REGION_ROOT_ID,
@@ -524,6 +525,26 @@ test('Milestone/level-up toast timer pauses on hover/focus, resumes remaining ti
   assert.equal(dismissCount, 1);
 });
 
+test('UndoToast renders visual status and controls without a remounted live region', () => {
+  const html = renderToStaticMarkup(
+    React.createElement(UndoToast, {
+      entry: {
+        id: 1,
+        message: 'Archived "Morning Walk"',
+        undo: () => {},
+      },
+      onUndo: () => {},
+      onDismiss: () => {},
+    })
+  );
+
+  assert.match(html, /Archived &quot;Morning Walk&quot;/);
+  assert.match(html, />Undo</);
+  assert.match(html, /aria-label="Dismiss notification"/);
+  assert.doesNotMatch(html, /role="status"/);
+  assert.doesNotMatch(html, /aria-live=/);
+});
+
 test('Component sources satisfy WCAG 2.2 SC 4.1.3 and SC 2.2.1 live-region and alert contracts', () => {
   const root = process.cwd();
   const layoutSrc = readFileSync(resolve(root, 'src/app/(app)/layout.tsx'), 'utf8');
@@ -534,6 +555,7 @@ test('Component sources satisfy WCAG 2.2 SC 4.1.3 and SC 2.2.1 live-region and a
   const settingsSrc = readFileSync(resolve(root, 'src/components/SettingsModal.tsx'), 'utf8');
   const absenceSrc = readFileSync(resolve(root, 'src/components/AbsenceCatchUpModal.tsx'), 'utf8');
   const importSrc = readFileSync(resolve(root, 'src/components/ImportDataModal.tsx'), 'utf8');
+  const undoToastSrc = readFileSync(resolve(root, 'src/components/UndoToast.tsx'), 'utf8');
   const clientSrc = readFileSync(resolve(root, 'src/components/HabitTrackerClient.tsx'), 'utf8');
 
   // Layout mounts LiveAnnouncerProvider around #app-shell and #modal-root
@@ -563,6 +585,12 @@ test('Component sources satisfy WCAG 2.2 SC 4.1.3 and SC 2.2.1 live-region and a
   assert.doesNotMatch(settingsSrc, /role=\{[^}]*'alert'[^}]*\}\s+aria-live="polite"/);
   assert.match(settingsSrc, /settings-milestone-auto-dismiss-label/);
   assert.match(settingsSrc, /checked=\{autoDismissMilestoneToast\}/);
+
+  // UndoToast omits local remounted live-region attributes; HabitTrackerClient routes undo announcements through LiveAnnouncer
+  assert.doesNotMatch(undoToastSrc, /role="status"/);
+  assert.doesNotMatch(undoToastSrc, /aria-live=/);
+  assert.match(clientSrc, /announcePolite\(message\)/);
+  assert.match(clientSrc, /toggleHabit:\s*handleShortcutToggleHabitWithUndo/);
 
   // HabitTrackerClient wires pause-on-hover/focus and shared announcer for milestone toast & shortcuts
   assert.match(clientSrc, /useLiveAnnouncer/);

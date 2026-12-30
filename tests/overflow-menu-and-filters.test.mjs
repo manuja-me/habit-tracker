@@ -210,6 +210,7 @@ test('HabitTrackerClient splits status/category filters and wires 6s archive und
   assert.match(source, /onArchive=\{handleArchiveHabitWithUndo\}/);
   assert.match(source, /<UndoToast/);
   assert.match(undoToastSource, /UNDO_TOAST_DURATION_MS/);
-  assert.match(undoToastSource, /role="status"/);
-  assert.match(undoToastSource, /aria-live="polite"/);
+  assert.doesNotMatch(undoToastSource, /role="status"/);
+  assert.doesNotMatch(undoToastSource, /aria-live=/);
+  assert.match(source, /announcePolite\(/);
 });
