@@ -1,7 +1,10 @@
 import type { Metadata, Viewport } from 'next';
 
 export const sharedMetadata: Metadata = {
-  title: 'Zenith: Daily Habit Ledger',
+  title: {
+    default: 'Zenith: Daily Habit Ledger',
+    template: '%s | Zenith',
+  },
   description: 'Quiet personal habit tracker, daily planner, and project ledger.',
   applicationName: 'Zenith',
   appleWebApp: {

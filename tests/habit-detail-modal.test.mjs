@@ -174,8 +174,8 @@ test('HabitDetailModal, HabitTrackerClient, and ShareStreakModal satisfy structu
   assert.match(clientSrc, /\{inspectedHabit\s*&&\s*\(\s*<HabitDetailModal/);
   assert.match(clientSrc, /onInspectHabit=\{handleInspectHabit\}/);
 
-  // ShareStreakModal uses isWeeklyQuotaHabit for copy text, canvas export, and preview rows
-  assert.match(shareSrc, /isWeeklyQuotaHabit/);
+  // ShareStreakModal uses formatHabitStreak (backed by isWeeklyQuotaHabit) for copy text, canvas export, and preview rows
+  assert.match(shareSrc, /formatHabitStreak/);
   assert.doesNotMatch(shareSrc, /currentStreak \|\| 0\}d streak/);
   assert.doesNotMatch(shareSrc, /currentStreak \|\| 0\}d \(/);
 });

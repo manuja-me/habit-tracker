@@ -597,6 +597,20 @@
     outline-offset: 1px;
     border-color: var(--accent);
   }
+
+  .input-editorial[aria-invalid='true'] {
+    border-color: var(--destructive);
+  }
+
+  .input-editorial[aria-invalid='true']:hover:not(:disabled) {
+    border-color: var(--destructive);
+  }
+
+  .input-editorial[aria-invalid='true']:focus-visible {
+    outline: 2px solid var(--destructive);
+    outline-offset: 1px;
+    border-color: var(--destructive);
+  }
 }
 
 html.theme-switching *,

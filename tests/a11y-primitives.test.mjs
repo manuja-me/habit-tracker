@@ -60,6 +60,7 @@ const {
   MODAL_ROOT_ID,
   getModalStackSize,
   getOrCreateModalRoot,
+  getPanelFocusables,
   isTopModal,
   pushModal,
   removeModal,
@@ -195,9 +196,12 @@ test('modalStack isolates background siblings, handles nested Escape/Tab, and re
 
     const outerContainer = doc.createElement('div');
     const outerPanel = doc.createElement('div');
+    const hiddenFileInput = doc.createElement('input');
+    hiddenFileInput.setAttribute('aria-hidden', 'true');
     const outerBtn1 = doc.createElement('button');
     const outerBtn2 = doc.createElement('button');
-    outerPanel.focusables = [outerBtn1, outerBtn2];
+    outerPanel.focusables = [hiddenFileInput, outerBtn1, outerBtn2];
+    assert.deepEqual(getPanelFocusables(outerPanel), [outerBtn1, outerBtn2]);
 
     const innerContainer = doc.createElement('div');
     const innerPanel = doc.createElement('div');
@@ -323,6 +327,7 @@ test('component sources preserve required ARIA, portal, and semantic list contra
   const selectSrc = readFileSync(resolve(root, 'src/components/ui/Select.tsx'), 'utf8');
   const viewTabsSrc = readFileSync(resolve(root, 'src/components/ViewTabs.tsx'), 'utf8');
   const pageSrc = readFileSync(resolve(root, 'src/components/HabitTrackerClient.tsx'), 'utf8');
+  const importModalSrc = readFileSync(resolve(root, 'src/components/ImportDataModal.tsx'), 'utf8');
   const globalsCssSrc = readFileSync(resolve(root, 'src/app/globals.css'), 'utf8');
 
   // Root layout exposes #app-shell and #modal-root
@@ -367,6 +372,39 @@ test('component sources preserve required ARIA, portal, and semantic list contra
   assert.doesNotMatch(pageSrc, /role="tabpanel"/);
   assert.doesNotMatch(pageSrc, /getViewTabPanelId/);
   assert.doesNotMatch(pageSrc, /aria-labelledby=\{getViewTabId\(/);
+
+  // ImportDataModal removes the hidden file input from keyboard/SR order and exposes disclosure, required, and table semantics
+  assert.match(
+    importModalSrc,
+    /<input[^<>]*id="import-file-input"[^<>]*type="file"[^<>]*className="hidden"[^<>]*tabIndex=\{-1\}[^<>]*aria-hidden="true"/
+  );
+  assert.doesNotMatch(
+    importModalSrc,
+    /<input[^<>]*id="import-file-input"[^<>]*className="sr-only"/
+  );
+  assert.match(
+    importModalSrc,
+    /<button[^<>]*aria-expanded=\{showAdvancedMapping\}[^<>]*aria-controls="import-advanced-mapping"/
+  );
+  assert.match(importModalSrc, /<div[^<>]*id="import-advanced-mapping"/);
+  assert.match(
+    importModalSrc,
+    /<button[^<>]*aria-expanded=\{showInvalidDetails\}[^<>]*aria-controls="import-invalid-rows"/
+  );
+  assert.match(importModalSrc, /<ul[^<>]*id="import-invalid-rows"/);
+  assert.match(
+    importModalSrc,
+    /<span className="text-destructive" aria-hidden="true">\s*\*\s*<\/span>/
+  );
+  assert.match(
+    importModalSrc,
+    /<select[\s\S]*?id=\{selectId\}[\s\S]*?required=\{Boolean\(required\)\}[\s\S]*?aria-required=\{required \? 'true' : undefined\}/
+  );
+  assert.match(importModalSrc, /field:\s*'title'[\s\S]*?required:\s*true/);
+  assert.match(importModalSrc, /field:\s*'date'[\s\S]*?required:\s*true/);
+  assert.match(importModalSrc, /<span id="import-csv-sample-label">Sample rows from CSV<\/span>/);
+  assert.match(importModalSrc, /<table[^<>]*aria-labelledby="import-csv-sample-label"/);
+  assert.match(importModalSrc, /<th[^<>]*scope="col"/);
 
   // globals.css reserves bottom scroll padding below 768px for the fixed mobile nav bar
   assert.match(
@@ -869,4 +907,51 @@ test('WeeklyGrid and DailyPlanner enforce WCAG 2.2 SC 2.5.3 Label in Name withou
   assert.match(dailyPlannerSrc, /aria-label="Previous 7 days"/);
   assert.match(dailyPlannerSrc, /aria-label="Next 7 days"/);
   assert.match(dailyPlannerSrc, /aria-label=\{`Edit notes for \$\{fullLabel\}`\}/);
+});
+
+test('auth routes export unique page titles via shared template and expose focusable main landmarks', async () => {
+  const root = process.cwd();
+  const { sharedMetadata } = await import('../src/app/layout-metadata.ts');
+  const { LoadingScreen } = await import('../src/components/LoadingScreen.tsx');
+
+  // layout-metadata.ts defines title default and template
+  assert.deepEqual(sharedMetadata.title, {
+    default: 'Zenith: Daily Habit Ledger',
+    template: '%s | Zenith',
+  });
+
+  // Each auth route layout exports static metadata matching its heading
+  const authRoutes = [
+    { path: 'src/app/(auth)/login/layout.tsx', title: 'Sign in' },
+    { path: 'src/app/(auth)/register/layout.tsx', title: 'Create account' },
+    { path: 'src/app/(auth)/forgot-password/layout.tsx', title: 'Reset password' },
+    { path: 'src/app/(auth)/reset-password/layout.tsx', title: 'Set new password' },
+  ];
+
+  for (const route of authRoutes) {
+    const layoutSrc = readFileSync(resolve(root, route.path), 'utf8');
+    assert.match(
+      layoutSrc,
+      new RegExp(
+        `export const metadata:\\s*Metadata\\s*=\\s*\\{[\\s\\S]*?title:\\s*'${route.title}'`
+      ),
+      `${route.path} must export static metadata with title '${route.title}'`
+    );
+  }
+
+  // AuthCard and LoadingScreen both expose focusable <main id="main-content" tabIndex={-1}>
+  const authCardSrc = readFileSync(resolve(root, 'src/components/AuthCard.tsx'), 'utf8');
+  assert.match(authCardSrc, /<main[\s\S]*?id="main-content"[\s\S]*?tabIndex=\{-1\}/);
+
+  const loadingScreenSrc = readFileSync(resolve(root, 'src/components/LoadingScreen.tsx'), 'utf8');
+  assert.match(loadingScreenSrc, /<main[\s\S]*?id="main-content"[\s\S]*?tabIndex=\{-1\}/);
+
+  const prevReact = globalThis.React;
+  globalThis.React = React;
+  try {
+    const loadingHtml = renderToStaticMarkup(React.createElement(LoadingScreen));
+    assert.match(loadingHtml, /<main[^>]*id="main-content"[^>]*tabindex="-1"/);
+  } finally {
+    globalThis.React = prevReact;
+  }
 });
