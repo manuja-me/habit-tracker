@@ -15,6 +15,12 @@ registerHooks({
         shortCircuit: true,
       };
     }
+    if (specifier === './ui/ModalShell') {
+      return {
+        url: 'data:text/javascript,export function ModalShell({ isOpen, children, footer }) { return isOpen ? [children, footer] : null; }',
+        shortCircuit: true,
+      };
+    }
     if (specifier === 'next/server') {
       return nextResolve('next/server.js', context);
     }
@@ -56,6 +62,7 @@ registerHooks({
 
 const { MinimalHeatmap } = await import('../src/components/MinimalHeatmap.tsx');
 const { AnalyticsView } = await import('../src/components/AnalyticsView.tsx');
+const { HabitDetailModal } = await import('../src/components/HabitDetailModal.tsx');
 const { calculateHabitStats } = await import('../src/lib/utils/streaks.ts');
 
 function makeHabit(overrides = {}) {
@@ -178,4 +185,147 @@ test('HabitDetailModal, HabitTrackerClient, and ShareStreakModal satisfy structu
   assert.match(shareSrc, /formatHabitStreak/);
   assert.doesNotMatch(shareSrc, /currentStreak \|\| 0\}d streak/);
   assert.doesNotMatch(shareSrc, /currentStreak \|\| 0\}d \(/);
+});
+
+test('HabitDetailModal renders a semantic HTML table calendar with weekday headers, 7-cell rows, and text-muted inactive days', () => {
+  const habit = makeHabit({
+    id: 'h-meditate',
+    title: 'Meditate',
+    created_at: '2026-04-05',
+  });
+  const referenceDate = new Date(2026, 3, 15, 12, 0, 0); // April 2026 (5-week month)
+  const logs = {
+    'h-meditate_2026-04-15': {
+      id: 'log-1',
+      habit_id: 'h-meditate',
+      date: '2026-04-15',
+      completed: true,
+      value: 1,
+      status: 'completed',
+    },
+  };
+  const stats = calculateHabitStats(habit, logs, referenceDate);
+
+  const html = renderToStaticMarkup(
+    React.createElement(HabitDetailModal, {
+      isOpen: true,
+      onClose: () => {},
+      habit,
+      logs,
+      stats,
+      referenceDate,
+    })
+  );
+
+  // Semantic table with accessible name and native table layout classes
+  assert.match(
+    html,
+    /<table[^>]*class="[^"]*w-full table-fixed border-separate border-spacing-1\.5[^"]*"[^>]*aria-label="Meditate April 2026 completion calendar"/
+  );
+  assert.equal(html.includes('role="grid"'), false, 'Calendar must not use role="grid"');
+  assert.equal(html.includes('role="gridcell"'), false, 'Calendar must not use role="gridcell"');
+
+  // thead with 7 <th scope="col"> weekday headers pairing aria-hidden initial with sr-only full name
+  assert.ok(html.includes('<thead>'), 'Calendar must include <thead>');
+  const thMatches = html.match(/<th\s[^>]*scope="col"[^>]*>[\s\S]*?<\/th>/g) ?? [];
+  assert.equal(thMatches.length, 7, 'Calendar header must have 7 <th scope="col"> cells');
+
+  const expectedWeekdays = [
+    ['S', 'Sunday'],
+    ['M', 'Monday'],
+    ['T', 'Tuesday'],
+    ['W', 'Wednesday'],
+    ['T', 'Thursday'],
+    ['F', 'Friday'],
+    ['S', 'Saturday'],
+  ];
+  for (const [idx, [initial, full]] of expectedWeekdays.entries()) {
+    assert.ok(
+      thMatches[idx].includes(`<span aria-hidden="true">${initial}</span>`),
+      `Header ${idx} must hide visible initial "${initial}" from AT`
+    );
+    assert.ok(
+      thMatches[idx].includes(`<span class="sr-only">${full}</span>`),
+      `Header ${idx} must expose full weekday name "${full}" via sr-only`
+    );
+  }
+
+  // tbody with 5 week rows (April 2026: 3 leading + 30 days + 2 trailing = 35 cells)
+  const tbodyMatch = html.match(/<tbody>([\s\S]*?)<\/tbody>/);
+  assert.ok(tbodyMatch, 'Calendar must include <tbody>');
+  const rowMatches = tbodyMatch[1].match(/<tr>([\s\S]*?)<\/tr>/g) ?? [];
+  assert.equal(rowMatches.length, 5, 'April 2026 must render 5 week rows');
+
+  for (const [rowIdx, rowHtml] of rowMatches.entries()) {
+    const tdMatches = rowHtml.match(/<td\b[^>]*>[\s\S]*?<\/td>/g) ?? [];
+    assert.equal(tdMatches.length, 7, `Week row ${rowIdx} must contain exactly 7 <td> cells`);
+    for (const tdHtml of tdMatches) {
+      assert.doesNotMatch(
+        tdHtml,
+        /^<td\b[^>]*aria-hidden="true"/,
+        'Empty and populated <td> cells must stay in the accessibility tree for column alignment'
+      );
+    }
+  }
+
+  // Day cell exposes sr-only status label, hides numeric label from AT, and keeps tooltip/today ring
+  assert.ok(
+    html.includes('title="2026-04-15: Completed"'),
+    'Completed day cell must preserve title tooltip'
+  );
+  assert.ok(
+    html.includes(
+      '<span aria-hidden="true">15</span><span class="sr-only">2026-04-15: Completed</span>'
+    ),
+    'Day cell must pair aria-hidden day number with sr-only status label'
+  );
+  assert.ok(html.includes('ring-2 ring-(--accent)'), 'Today cell must retain today ring styling');
+
+  // Inactive days (before_creation / future) use text-muted instead of ungenerated text-muted/60
+  assert.ok(
+    html.includes('bg-subtle/45 text-muted'),
+    'Inactive calendar days must apply bg-subtle/45 text-muted'
+  );
+  assert.equal(
+    html.includes('text-muted/60'),
+    false,
+    'Calendar must not use ungenerated text-muted/60 class'
+  );
+});
+
+test('HabitDetailModal calendar handles 4-week, 5-week, and 6-week months cleanly', () => {
+  const habit = makeHabit({ id: 'h-weeks', title: 'Journal', created_at: '2026-01-01' });
+
+  const cases = [
+    {
+      label: 'February 2026 (4-week month)',
+      date: new Date(2026, 1, 14, 12, 0, 0),
+      expectedRows: 4,
+    },
+    { label: 'April 2026 (5-week month)', date: new Date(2026, 3, 15, 12, 0, 0), expectedRows: 5 },
+    { label: 'May 2026 (6-week month)', date: new Date(2026, 4, 15, 12, 0, 0), expectedRows: 6 },
+  ];
+
+  for (const { label, date, expectedRows } of cases) {
+    const stats = calculateHabitStats(habit, {}, date);
+    const html = renderToStaticMarkup(
+      React.createElement(HabitDetailModal, {
+        isOpen: true,
+        onClose: () => {},
+        habit,
+        logs: {},
+        stats,
+        referenceDate: date,
+      })
+    );
+
+    const tbodyMatch = html.match(/<tbody>([\s\S]*?)<\/tbody>/);
+    assert.ok(tbodyMatch, `${label}: must render <tbody>`);
+    const rowMatches = tbodyMatch[1].match(/<tr>([\s\S]*?)<\/tr>/g) ?? [];
+    assert.equal(rowMatches.length, expectedRows, `${label}: expected ${expectedRows} week rows`);
+    for (const rowHtml of rowMatches) {
+      const tdMatches = rowHtml.match(/<td\b[^>]*>[\s\S]*?<\/td>/g) ?? [];
+      assert.equal(tdMatches.length, 7, `${label}: every week row must have 7 <td> cells`);
+    }
+  }
 });

@@ -30,7 +30,15 @@ export interface HabitDetailModalProps {
   referenceDate?: Date;
 }
 
-const CALENDAR_WEEKDAY_INITIALS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'] as const;
+const CALENDAR_WEEKDAYS = [
+  { initial: 'S', full: 'Sunday' },
+  { initial: 'M', full: 'Monday' },
+  { initial: 'T', full: 'Tuesday' },
+  { initial: 'W', full: 'Wednesday' },
+  { initial: 'T', full: 'Thursday' },
+  { initial: 'F', full: 'Friday' },
+  { initial: 'S', full: 'Saturday' },
+] as const;
 const CUSTOM_DAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 
 function formatFrequencySummary(habit: Habit): string {
@@ -155,6 +163,24 @@ export function HabitDetailModal({
     () => buildHabitMonthCalendar(habit, logs, viewMonth.year, viewMonth.month, now),
     [habit, logs, viewMonth.year, viewMonth.month, now]
   );
+
+  const calendarWeeks = useMemo(() => {
+    const slots: Array<HabitCalendarDay | null> = [
+      ...Array.from({ length: calendar.leadingEmptyCells }, () => null),
+      ...calendar.days,
+    ];
+    const remainder = slots.length % 7;
+    if (remainder !== 0) {
+      for (let i = 0; i < 7 - remainder; i++) {
+        slots.push(null);
+      }
+    }
+    const rows: Array<Array<HabitCalendarDay | null>> = [];
+    for (let i = 0; i < slots.length; i += 7) {
+      rows.push(slots.slice(i, i + 7));
+    }
+    return rows;
+  }, [calendar.leadingEmptyCells, calendar.days]);
 
   const handlePrevMonth = () => {
     setViewMonth((prev) =>
@@ -422,54 +448,72 @@ export function HabitDetailModal({
               </div>
             </div>
 
-            <div className="grid grid-cols-7 gap-1.5 text-center mb-2" aria-hidden="true">
-              {CALENDAR_WEEKDAY_INITIALS.map((initial, idx) => (
-                <span key={`${initial}-${idx}`} className="text-[11px] font-mono text-muted">
-                  {initial}
-                </span>
-              ))}
-            </div>
-
-            <div
-              className="grid grid-cols-7 gap-1.5"
-              role="grid"
+            <table
+              className="w-full table-fixed border-separate border-spacing-1.5"
               aria-label={`${habit.title} ${calendar.monthLabel} completion calendar`}
             >
-              {Array.from({ length: calendar.leadingEmptyCells }).map((_, idx) => (
-                <div key={`empty-${idx}`} className="aspect-square" aria-hidden="true" />
-              ))}
+              <thead>
+                <tr>
+                  {CALENDAR_WEEKDAYS.map((weekday) => (
+                    <th
+                      key={weekday.full}
+                      scope="col"
+                      className="pb-0.5 text-center text-[11px] font-mono font-normal text-muted"
+                    >
+                      <span aria-hidden="true">{weekday.initial}</span>
+                      <span className="sr-only">{weekday.full}</span>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {calendarWeeks.map((week, weekIndex) => (
+                  <tr key={`${calendar.monthLabel}-week-${weekIndex}`}>
+                    {week.map((day, dayIndex) => {
+                      if (!day) {
+                        return (
+                          <td
+                            key={`empty-${calendar.monthLabel}-${weekIndex}-${dayIndex}`}
+                            className="p-0"
+                          >
+                            <div className="aspect-square" />
+                          </td>
+                        );
+                      }
 
-              {calendar.days.map((day) => {
-                const cellStyle =
-                  day.status === 'completed'
-                    ? 'bg-positive text-(--positive-fg)'
-                    : day.status === 'skipped'
-                      ? 'border border-dashed border-strong bg-transparent text-sub'
-                      : day.status === 'missed'
-                        ? isDont
-                          ? 'bg-destructive-soft text-destructive'
-                          : 'bg-subtle text-sub'
-                        : 'bg-subtle/45 text-muted/60';
+                      const cellStyle =
+                        day.status === 'completed'
+                          ? 'bg-positive text-(--positive-fg)'
+                          : day.status === 'skipped'
+                            ? 'border border-dashed border-strong bg-transparent text-sub'
+                            : day.status === 'missed'
+                              ? isDont
+                                ? 'bg-destructive-soft text-destructive'
+                                : 'bg-subtle text-sub'
+                              : 'bg-subtle/45 text-muted';
 
-                const todayRing = day.isToday
-                  ? 'ring-2 ring-(--accent) ring-offset-1 ring-offset-(--bg-card) font-medium'
-                  : '';
+                      const todayRing = day.isToday
+                        ? 'ring-2 ring-(--accent) ring-offset-1 ring-offset-(--bg-card) font-medium'
+                        : '';
 
-                const label = getCalendarCellLabel(day, habit);
+                      const label = getCalendarCellLabel(day, habit);
 
-                return (
-                  <div
-                    key={day.date}
-                    role="gridcell"
-                    aria-label={label}
-                    title={label}
-                    className={`aspect-square rounded-[6px] flex items-center justify-center text-xs font-mono tabular-nums ${cellStyle} ${todayRing}`}
-                  >
-                    {day.dayOfMonth}
-                  </div>
-                );
-              })}
-            </div>
+                      return (
+                        <td key={day.date} className="p-0">
+                          <div
+                            title={label}
+                            className={`aspect-square rounded-[6px] flex items-center justify-center text-xs font-mono tabular-nums ${cellStyle} ${todayRing}`}
+                          >
+                            <span aria-hidden="true">{day.dayOfMonth}</span>
+                            <span className="sr-only">{label}</span>
+                          </div>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
 
             <div className="mt-4 pt-3 border-t border-subtle flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-muted">
               <span className="inline-flex items-center gap-1.5">
