@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
@@ -12,6 +12,7 @@ import {
   GoogleAuthButton,
   PasswordField,
 } from '@/components/AuthCard';
+import { FormField } from '@/components/ui/FormField';
 import { useGoogleAuth } from '@/lib/hooks/useGoogleAuth';
 import { signUpWithPasswordAction } from '@/lib/server/auth';
 import { validateDisplayName, validateEmail, validatePassword } from '@/lib/auth/validation';
@@ -23,43 +24,107 @@ export default function RegisterPage() {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{
+    displayName?: string;
+    email?: string;
+    password?: string;
+    confirmPassword?: string;
+  }>({});
   const [needsConfirmation, setNeedsConfirmation] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const displayNameInputRef = useRef<HTMLInputElement>(null);
+  const emailInputRef = useRef<HTMLInputElement>(null);
+  const passwordInputRef = useRef<HTMLInputElement>(null);
+  const confirmPasswordInputRef = useRef<HTMLInputElement>(null);
   const { isGoogleLoading, handleGoogleSignIn } = useGoogleAuth({ onError: setError });
 
   const isBusy = isSubmitting || isGoogleLoading;
+
+  const handleDisplayNameChange = (value: string) => {
+    setDisplayName(value);
+    if (fieldErrors.displayName) {
+      setFieldErrors((prev) => ({ ...prev, displayName: undefined }));
+    }
+  };
+
+  const handleEmailChange = (value: string) => {
+    setEmail(value);
+    if (fieldErrors.email) {
+      setFieldErrors((prev) => ({ ...prev, email: undefined }));
+    }
+  };
+
+  const handlePasswordChange = (value: string) => {
+    setPassword(value);
+    if (fieldErrors.password) {
+      setFieldErrors((prev) => ({ ...prev, password: undefined }));
+    }
+  };
+
+  const handleConfirmPasswordChange = (value: string) => {
+    setConfirmPassword(value);
+    if (fieldErrors.confirmPassword) {
+      setFieldErrors((prev) => ({ ...prev, confirmPassword: undefined }));
+    }
+  };
 
   const handleSubmit = async (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError(null);
 
+    const nextErrors: {
+      displayName?: string;
+      email?: string;
+      password?: string;
+      confirmPassword?: string;
+    } = {};
+
     const cleanName = displayName.trim();
     const nameCheck = validateDisplayName(cleanName);
     if (!nameCheck.valid) {
-      setError(nameCheck.error ?? 'Display name must be at least 2 characters.');
-      return;
+      nextErrors.displayName = nameCheck.error ?? 'Display name must be at least 2 characters.';
     }
 
     const emailCheck = validateEmail(email);
     if (!emailCheck.valid) {
-      setError(emailCheck.error);
-      return;
+      nextErrors.email = emailCheck.error;
     }
 
     const passwordCheck = validatePassword(password);
     if (!passwordCheck.valid) {
-      setError(passwordCheck.error ?? 'Password must be at least 8 characters.');
+      nextErrors.password = passwordCheck.error ?? 'Password must be at least 8 characters.';
+    }
+
+    if (!confirmPassword) {
+      nextErrors.confirmPassword = 'Please confirm your password.';
+    } else if (password !== confirmPassword) {
+      nextErrors.confirmPassword = 'Passwords do not match.';
+    }
+
+    if (
+      nextErrors.displayName ||
+      nextErrors.email ||
+      nextErrors.password ||
+      nextErrors.confirmPassword
+    ) {
+      setFieldErrors(nextErrors);
+      if (nextErrors.displayName) {
+        displayNameInputRef.current?.focus();
+      } else if (nextErrors.email) {
+        emailInputRef.current?.focus();
+      } else if (nextErrors.password) {
+        passwordInputRef.current?.focus();
+      } else {
+        confirmPasswordInputRef.current?.focus();
+      }
       return;
     }
 
-    if (password !== confirmPassword) {
-      setError('Passwords do not match.');
-      return;
-    }
-
+    setFieldErrors({});
     setIsSubmitting(true);
     try {
-      const result = await signUpWithPasswordAction(emailCheck.email, password, cleanName);
+      const normalizedEmail = emailCheck.valid ? emailCheck.email : email.trim().toLowerCase();
+      const result = await signUpWithPasswordAction(normalizedEmail, password, cleanName);
       if (!result.success) {
         setError(result.error ?? 'Could not create account. Please try again.');
         setIsSubmitting(false);
@@ -120,7 +185,11 @@ export default function RegisterPage() {
       }
     >
       <div className="space-y-5">
-        {error && <AuthAlert variant="error">{error}</AuthAlert>}
+        {error && (
+          <AuthAlert id="register-form-error" variant="error">
+            {error}
+          </AuthAlert>
+        )}
 
         <GoogleAuthButton
           label="Continue with Google"
@@ -132,34 +201,40 @@ export default function RegisterPage() {
         <AuthDivider ariaLabel="Or create an account with email" />
 
         <form onSubmit={handleSubmit} className="space-y-4" noValidate>
-          <div className="space-y-1.5">
-            <label htmlFor="register-name" className="block text-sm font-medium text-main">
-              Display name
-            </label>
-            <input
-              id="register-name"
-              name="displayName"
-              type="text"
-              value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
-              autoComplete="name"
-              placeholder="Your name"
-              required
-              disabled={isBusy}
-              className="input-editorial"
-            />
-          </div>
+          <FormField
+            id="register-name"
+            name="displayName"
+            label="Display name"
+            type="text"
+            value={displayName}
+            onChange={(e) => handleDisplayNameChange(e.target.value)}
+            autoComplete="name"
+            placeholder="Your name"
+            required
+            disabled={isBusy}
+            error={fieldErrors.displayName}
+            inputRef={displayNameInputRef}
+          />
 
-          <EmailField id="register-email" value={email} onChange={setEmail} disabled={isBusy} />
+          <EmailField
+            id="register-email"
+            value={email}
+            onChange={handleEmailChange}
+            error={fieldErrors.email}
+            inputRef={emailInputRef}
+            disabled={isBusy}
+          />
 
           <PasswordField
             id="register-password"
             label="Password"
             value={password}
-            onChange={setPassword}
+            onChange={handlePasswordChange}
             autoComplete="new-password"
             placeholder="Create a password"
             hint="8+ characters"
+            error={fieldErrors.password}
+            inputRef={passwordInputRef}
             disabled={isBusy}
           />
 
@@ -167,9 +242,11 @@ export default function RegisterPage() {
             id="register-confirm-password"
             label="Confirm password"
             value={confirmPassword}
-            onChange={setConfirmPassword}
+            onChange={handleConfirmPasswordChange}
             autoComplete="new-password"
             placeholder="Re-enter your password"
+            error={fieldErrors.confirmPassword}
+            inputRef={confirmPasswordInputRef}
             disabled={isBusy}
           />
 
