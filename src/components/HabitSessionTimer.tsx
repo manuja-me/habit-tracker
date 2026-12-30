@@ -12,6 +12,8 @@ import {
   type TimerSession,
 } from '../lib/utils/session-timer';
 import { Progress } from './ui/progress';
+import { PopoverDialog } from './ui/PopoverDialog';
+import type { FocusTarget } from './ui/focusManagement';
 
 export function useLiveTimerElapsedMs(session: TimerSession | null | undefined): number {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
@@ -55,6 +57,7 @@ interface HabitSessionTimerPillProps {
   isPopoverOpen: boolean;
   popoverId: string;
   onClick: (e: React.MouseEvent) => void;
+  ref?: React.Ref<HTMLButtonElement>;
 }
 
 export function HabitSessionTimerPill({
@@ -64,6 +67,7 @@ export function HabitSessionTimerPill({
   isPopoverOpen,
   popoverId,
   onClick,
+  ref,
 }: HabitSessionTimerPillProps) {
   const isRunning = session?.status === 'running';
   const isPaused = session?.status === 'paused';
@@ -71,6 +75,7 @@ export function HabitSessionTimerPill({
 
   return (
     <button
+      ref={ref}
       type="button"
       onClick={onClick}
       aria-expanded={isPopoverOpen}
@@ -116,6 +121,9 @@ interface HabitFocusTimerPopoverProps {
   display: TimerDisplayState;
   isCompleted: boolean;
   popoverId: string;
+  isOpen?: boolean;
+  returnFocusTo?: FocusTarget;
+  ignoreOutsideRefs?: readonly FocusTarget[];
   onStartOrResume: () => void;
   onPause: () => void;
   onReset: () => void;
@@ -129,6 +137,9 @@ export function HabitFocusTimerPopover({
   display,
   isCompleted,
   popoverId,
+  isOpen = true,
+  returnFocusTo,
+  ignoreOutsideRefs,
   onStartOrResume,
   onPause,
   onReset,
@@ -157,17 +168,14 @@ export function HabitFocusTimerPopover({
   const primaryToggleLabel = isRunning ? 'Pause' : isPaused ? 'Resume' : 'Start';
 
   return (
-    <div
+    <PopoverDialog
+      isOpen={isOpen}
+      onClose={onClose}
       id={popoverId}
-      role="dialog"
       aria-labelledby={headingId}
+      returnFocusTo={returnFocusTo}
+      ignoreOutsideRefs={ignoreOutsideRefs}
       onClick={(e) => e.stopPropagation()}
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') {
-          e.stopPropagation();
-          onClose();
-        }
-      }}
       className="mt-3 ml-auto w-full sm:w-80 rounded-[10px] border border-main bg-subtle/45 p-4"
     >
       {/* Header */}
@@ -241,6 +249,6 @@ export function HabitFocusTimerPopover({
           Reset
         </button>
       </div>
-    </div>
+    </PopoverDialog>
   );
 }

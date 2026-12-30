@@ -20,11 +20,8 @@ import {
   discardQuarantinedWrite,
   discardAllQuarantinedWrites,
 } from '../lib/store';
-import {
-  focusFirstAvailable,
-  scheduleFocusFirstAvailable,
-  shouldRestoreFocus,
-} from './ui/focusManagement';
+import { scheduleFocusFirstAvailable, shouldRestoreFocus } from './ui/focusManagement';
+import { PopoverDialog } from './ui/PopoverDialog';
 import { PrestigeTier } from '../lib/utils/gamification';
 import { useTheme } from '../lib/theme';
 import { useIsHydrated } from '../lib/hooks/useIsHydrated';
@@ -120,34 +117,6 @@ export function Header({
       }
     }
   }, [syncError]);
-
-  useEffect(() => {
-    if (!showSyncPopover) return;
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        setIsSyncPopoverOpen(false);
-        focusFirstAvailable([syncTriggerRef, settingsButtonRef]);
-      }
-    };
-
-    const handlePointerDown = (event: MouseEvent) => {
-      const target = event.target as HTMLElement | null;
-      if (!target || syncContainerRef.current?.contains(target)) return;
-      setIsSyncPopoverOpen(false);
-      if (!target.closest('button, a, input, select, textarea, [tabindex]')) {
-        scheduleFocusFirstAvailable([syncTriggerRef, settingsButtonRef]);
-      }
-    };
-
-    document.addEventListener('keydown', handleKeyDown);
-    document.addEventListener('mousedown', handlePointerDown);
-    return () => {
-      document.removeEventListener('keydown', handleKeyDown);
-      document.removeEventListener('mousedown', handlePointerDown);
-    };
-  }, [showSyncPopover]);
 
   const safeAvatar =
     user?.avatarUrl && user.avatarUrl.startsWith('https://') && failedAvatarUrl !== user.avatarUrl
@@ -323,135 +292,137 @@ export function Header({
               )}
             </span>
 
-            {showSyncPopover && hasSyncAlert && (
-              <div
-                id={syncPopoverId}
-                role="dialog"
-                aria-labelledby={syncHeadingId}
-                className="absolute left-0 right-0 sm:right-auto sm:left-0 top-full mt-2 z-40 sm:w-[min(22rem,calc(100vw-2rem))] rounded-[12px] border border-main bg-card p-3.5 text-left text-main shadow-dialog dialog-panel-in"
-              >
-                <div className="flex items-center justify-between gap-2 text-xs font-medium text-main">
-                  <div className="flex items-center gap-1.5">
-                    <AlertCircle
-                      className="w-3.5 h-3.5 shrink-0 text-destructive"
-                      aria-hidden="true"
-                    />
-                    <span id={syncHeadingId}>
-                      {syncErrorKind === 'auth'
-                        ? 'Session expired'
-                        : syncError
-                          ? 'Sync issue'
-                          : 'Skipped changes'}
-                    </span>
-                  </div>
-                  {pendingWriteCount > 0 && (
-                    <span className="font-mono text-[11px] text-muted tabular-nums">
-                      {pendingWriteCount} pending
-                    </span>
-                  )}
-                </div>
-
-                {syncError && (
-                  <p
-                    role="alert"
-                    className="mt-2 rounded-[8px] border border-destructive/30 bg-destructive-soft px-3 py-2 text-xs leading-relaxed text-destructive wrap-break-word"
-                  >
+            <PopoverDialog
+              isOpen={showSyncPopover && hasSyncAlert}
+              onClose={() => setIsSyncPopoverOpen(false)}
+              id={syncPopoverId}
+              aria-labelledby={syncHeadingId}
+              returnFocusTo={syncTriggerRef}
+              fallbackTargets={[settingsButtonRef]}
+              ignoreOutsideRefs={[syncTriggerRef]}
+              className="absolute left-0 right-0 sm:right-auto sm:left-0 top-full mt-2 z-40 sm:w-[min(22rem,calc(100vw-2rem))] rounded-[12px] border border-main bg-card p-3.5 text-left text-main shadow-dialog dialog-panel-in"
+            >
+              <div className="flex items-center justify-between gap-2 text-xs font-medium text-main">
+                <div className="flex items-center gap-1.5">
+                  <AlertCircle
+                    className="w-3.5 h-3.5 shrink-0 text-destructive"
+                    aria-hidden="true"
+                  />
+                  <span id={syncHeadingId}>
                     {syncErrorKind === 'auth'
-                      ? 'Your session expired. Sign in again to sync your saved changes.'
-                      : syncError}
-                  </p>
+                      ? 'Session expired'
+                      : syncError
+                        ? 'Sync issue'
+                        : 'Skipped changes'}
+                  </span>
+                </div>
+                {pendingWriteCount > 0 && (
+                  <span className="font-mono text-[11px] text-muted tabular-nums">
+                    {pendingWriteCount} pending
+                  </span>
                 )}
+              </div>
 
-                {quarantinedWrites.length > 0 && (
-                  <div className="mt-2.5 space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-medium text-sub">
-                        Failed changes ({quarantinedWrites.length})
-                      </span>
-                      {quarantinedWrites.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={discardAllQuarantinedWrites}
-                          className="text-[11px] text-muted hover:text-destructive transition-colors"
-                        >
-                          Discard all
-                        </button>
-                      )}
-                    </div>
-                    <ul className="max-h-44 space-y-1.5 overflow-y-auto pr-0.5">
-                      {quarantinedWrites.map((item) => (
-                        <li
-                          key={item.key}
-                          className="rounded-[8px] border border-subtle bg-subtle/60 px-2.5 py-2 text-xs"
-                        >
-                          <div className="font-medium text-main truncate">{item.label}</div>
-                          <div className="mt-0.5 text-[11px] text-destructive wrap-break-word">
-                            {item.error}
-                          </div>
-                          <div className="mt-1.5 flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              disabled={!isOnline || isSyncing}
-                              onClick={() => {
-                                void retryQuarantinedWrite(item.key);
-                              }}
-                              className="btn-secondary min-h-[28px] px-2 py-1 text-[11px] touch-manipulation"
-                            >
-                              <RefreshCw className="w-3 h-3 shrink-0" aria-hidden="true" />
-                              <span>Retry</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => discardQuarantinedWrite(item.key)}
-                              className="btn-secondary min-h-[28px] px-2 py-1 text-[11px] text-sub hover:text-destructive touch-manipulation"
-                            >
-                              <Trash2 className="w-3 h-3 shrink-0" aria-hidden="true" />
-                              <span>Discard</span>
-                            </button>
-                          </div>
-                        </li>
-                      ))}
-                    </ul>
+              {syncError && (
+                <p
+                  role="alert"
+                  className="mt-2 rounded-[8px] border border-destructive/30 bg-destructive-soft px-3 py-2 text-xs leading-relaxed text-destructive wrap-break-word"
+                >
+                  {syncErrorKind === 'auth'
+                    ? 'Your session expired. Sign in again to sync your saved changes.'
+                    : syncError}
+                </p>
+              )}
+
+              {quarantinedWrites.length > 0 && (
+                <div className="mt-2.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-sub">
+                      Failed changes ({quarantinedWrites.length})
+                    </span>
+                    {quarantinedWrites.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={discardAllQuarantinedWrites}
+                        className="text-[11px] text-muted hover:text-destructive transition-colors"
+                      >
+                        Discard all
+                      </button>
+                    )}
                   </div>
-                )}
+                  <ul className="max-h-44 space-y-1.5 overflow-y-auto pr-0.5">
+                    {quarantinedWrites.map((item) => (
+                      <li
+                        key={item.key}
+                        className="rounded-[8px] border border-subtle bg-subtle/60 px-2.5 py-2 text-xs"
+                      >
+                        <div className="font-medium text-main truncate">{item.label}</div>
+                        <div className="mt-0.5 text-[11px] text-destructive wrap-break-word">
+                          {item.error}
+                        </div>
+                        <div className="mt-1.5 flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={!isOnline || isSyncing}
+                            onClick={() => {
+                              void retryQuarantinedWrite(item.key);
+                            }}
+                            className="btn-secondary min-h-[28px] px-2 py-1 text-[11px] touch-manipulation"
+                          >
+                            <RefreshCw className="w-3 h-3 shrink-0" aria-hidden="true" />
+                            <span>Retry</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => discardQuarantinedWrite(item.key)}
+                            className="btn-secondary min-h-[28px] px-2 py-1 text-[11px] text-sub hover:text-destructive touch-manipulation"
+                          >
+                            <Trash2 className="w-3 h-3 shrink-0" aria-hidden="true" />
+                            <span>Discard</span>
+                          </button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
 
-                <div className="mt-3 flex items-center gap-2">
-                  {syncError && syncErrorKind !== 'auth' && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (isSyncing || !isOnline) return;
-                        void syncWithCloud();
-                      }}
-                      disabled={!isOnline}
-                      aria-disabled={isSyncing}
-                      aria-busy={isSyncing}
-                      className="btn-primary min-h-[44px] flex-1 px-3 py-2 text-xs whitespace-nowrap touch-manipulation aria-disabled:opacity-50"
-                    >
-                      <RefreshCw
-                        className={`w-3.5 h-3.5 shrink-0 ${isSyncing ? 'animate-spin' : ''}`}
-                        aria-hidden="true"
-                      />
-                      <span>Retry sync</span>
-                    </button>
-                  )}
-
+              <div className="mt-3 flex items-center gap-2">
+                {syncError && syncErrorKind !== 'auth' && (
                   <button
                     type="button"
                     onClick={() => {
-                      setIsSyncPopoverOpen(false);
-                      onOpenSettingsModal();
+                      if (isSyncing || !isOnline) return;
+                      void syncWithCloud();
                     }}
-                    className={`btn-secondary min-h-[44px] px-3 py-2 text-xs whitespace-nowrap touch-manipulation ${
-                      !syncError || syncErrorKind === 'auth' ? 'flex-1' : ''
-                    }`}
+                    disabled={!isOnline}
+                    aria-disabled={isSyncing}
+                    aria-busy={isSyncing}
+                    className="btn-primary min-h-[44px] flex-1 px-3 py-2 text-xs whitespace-nowrap touch-manipulation aria-disabled:opacity-50"
                   >
-                    <Settings className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    <span>Open settings</span>
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 shrink-0 ${isSyncing ? 'animate-spin' : ''}`}
+                      aria-hidden="true"
+                    />
+                    <span>Retry sync</span>
                   </button>
-                </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsSyncPopoverOpen(false);
+                    onOpenSettingsModal();
+                  }}
+                  className={`btn-secondary min-h-[44px] px-3 py-2 text-xs whitespace-nowrap touch-manipulation ${
+                    !syncError || syncErrorKind === 'auth' ? 'flex-1' : ''
+                  }`}
+                >
+                  <Settings className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>Open settings</span>
+                </button>
               </div>
-            )}
+            </PopoverDialog>
           </div>
         </div>
 

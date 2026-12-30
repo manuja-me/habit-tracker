@@ -51,6 +51,7 @@ import {
 import { ActionMenu, type ActionMenuItem } from './ui/ActionMenu';
 import { Progress } from './ui/progress';
 import { InlineConfirm } from './ui/InlineConfirm';
+import { PopoverDialog } from './ui/PopoverDialog';
 import type { FocusTarget } from './ui/focusManagement';
 
 const UrgeSurferModal = dynamic(
@@ -174,9 +175,9 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
   const [dismissedSlipPromptKey, setDismissedSlipPromptKey] = useState<string | null>(null);
 
   const noteButtonRef = useRef<HTMLButtonElement | null>(null);
-  const notePopoverRef = useRef<HTMLDivElement | null>(null);
   const noteTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
+  const timerPillRef = useRef<HTMLButtonElement | null>(null);
   const rowRef = useRef<HTMLDivElement>(null);
   const deleteTriggerRef = useRef<HTMLButtonElement>(null);
   const menuContainerRef = useRef<HTMLDivElement>(null);
@@ -270,12 +271,8 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
   const notePopoverId = `habit-note-popover-${habit.id}-${dateStr}`;
   const noteTextareaId = `habit-note-input-${habit.id}-${dateStr}`;
 
-  const closeNotePopover = useCallback((restoreFocus = false) => {
+  const closeNotePopover = useCallback(() => {
     setOpenNoteDate(null);
-    if (restoreFocus) {
-      const target = returnFocusRef.current ?? noteButtonRef.current;
-      target?.focus();
-    }
   }, []);
 
   const openNotePopover = useCallback(
@@ -289,37 +286,21 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
 
   const handleSaveNote = useCallback(() => {
     onSaveNote?.(habit.id, dateStr, noteDraft);
-    closeNotePopover(true);
+    closeNotePopover();
   }, [closeNotePopover, dateStr, habit.id, noteDraft, onSaveNote]);
 
   const handleClearNote = useCallback(() => {
     setNoteDraft('');
     onSaveNote?.(habit.id, dateStr, null);
-    closeNotePopover(true);
+    closeNotePopover();
   }, [closeNotePopover, dateStr, habit.id, onSaveNote]);
 
-  useEffect(() => {
-    if (!isNoteOpen) return;
-    const textarea = noteTextareaRef.current;
-    if (textarea) {
-      textarea.focus();
-      const end = textarea.value.length;
-      textarea.setSelectionRange(end, end);
+  const handleNoteInitialFocus = useCallback((el: HTMLElement) => {
+    if (el instanceof HTMLTextAreaElement) {
+      const end = el.value.length;
+      el.setSelectionRange(end, end);
     }
-
-    const handlePointerDown = (event: PointerEvent) => {
-      const target = event.target as Node | null;
-      if (!target) return;
-      if (notePopoverRef.current?.contains(target)) return;
-      if (noteButtonRef.current?.contains(target)) return;
-      setOpenNoteDate(null);
-    };
-
-    document.addEventListener('pointerdown', handlePointerDown);
-    return () => {
-      document.removeEventListener('pointerdown', handlePointerDown);
-    };
-  }, [isNoteOpen]);
+  }, []);
 
   const setToggleButtonRef = useCallback(
     (el: HTMLButtonElement | null) => {
@@ -725,7 +706,7 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
                 onClick={(e) => {
                   e.stopPropagation();
                   if (isNoteOpen) {
-                    closeNotePopover(false);
+                    closeNotePopover();
                   } else {
                     setIsMenuOpen(false);
                     openNotePopover(e.currentTarget);
@@ -749,81 +730,80 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
                 <StickyNote className="w-4 h-4" aria-hidden="true" />
               </button>
 
-              {isNoteOpen && (
-                <div
-                  ref={notePopoverRef}
-                  id={notePopoverId}
-                  role="dialog"
-                  aria-label={`Check-in note for ${habit.title} on ${formattedShortDate}`}
-                  onClick={(e) => e.stopPropagation()}
-                  className="absolute right-0 top-full mt-2 z-30 w-[min(22rem,calc(100vw-2rem))] sm:w-96 rounded-[12px] border border-main bg-card p-4 shadow-dialog dialog-panel-in"
-                >
-                  <div className="flex items-center justify-between gap-2 mb-3">
-                    <span className="text-sm font-medium text-main">
-                      Check-in note &middot; {formattedShortDate}
-                    </span>
+              <PopoverDialog
+                isOpen={isNoteOpen}
+                onClose={closeNotePopover}
+                id={notePopoverId}
+                aria-label={`Check-in note for ${habit.title} on ${formattedShortDate}`}
+                initialFocusRef={noteTextareaRef}
+                onInitialFocus={handleNoteInitialFocus}
+                returnFocusTo={returnFocusRef}
+                fallbackTargets={[noteButtonRef]}
+                ignoreOutsideRefs={[noteButtonRef]}
+                onClick={(e) => e.stopPropagation()}
+                className="absolute right-0 top-full mt-2 z-30 w-[min(22rem,calc(100vw-2rem))] sm:w-96 rounded-[12px] border border-main bg-card p-4 shadow-dialog dialog-panel-in"
+              >
+                <div className="flex items-center justify-between gap-2 mb-3">
+                  <span className="text-sm font-medium text-main">
+                    Check-in note &middot; {formattedShortDate}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={closeNotePopover}
+                    aria-label="Close check-in note"
+                    className="w-8 h-8 flex items-center justify-center rounded-[8px] text-sub hover:text-main hover:bg-subtle transition-colors"
+                  >
+                    <X className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                </div>
+
+                <label htmlFor={noteTextareaId} className="sr-only">
+                  Check-in note for {habit.title} on {formattedShortDate}
+                </label>
+                <textarea
+                  ref={noteTextareaRef}
+                  id={noteTextareaId}
+                  rows={3}
+                  maxLength={MAX_HABIT_LOG_NOTE_LENGTH}
+                  value={noteDraft}
+                  onChange={(e) => setNoteDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                      e.preventDefault();
+                      handleSaveNote();
+                    }
+                  }}
+                  placeholder={
+                    isDont
+                      ? 'What triggered this urge or slip-up?'
+                      : 'Add a quick reflection for this check-in...'
+                  }
+                  className="w-full rounded-[8px] border border-main bg-input px-3 py-2 text-sm text-main placeholder:text-muted focus:border-accent focus:outline-none resize-none leading-relaxed"
+                />
+
+                <div className="mt-2.5 flex items-center justify-between gap-2">
+                  <span className="font-mono text-xs tabular-nums text-muted">
+                    {noteDraft.length} / {MAX_HABIT_LOG_NOTE_LENGTH}
+                  </span>
+                  <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => closeNotePopover(true)}
-                      aria-label="Close check-in note"
-                      className="w-8 h-8 flex items-center justify-center rounded-[8px] text-sub hover:text-main hover:bg-subtle transition-colors"
+                      disabled={!hasNote && !noteDraft.trim()}
+                      onClick={handleClearNote}
+                      className="min-h-[34px] px-3 py-1.5 rounded-[8px] text-xs font-medium text-sub hover:text-main hover:bg-subtle disabled:opacity-40 transition-colors"
                     >
-                      <X className="w-4 h-4" aria-hidden="true" />
+                      Clear
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSaveNote}
+                      className="min-h-[34px] px-3.5 py-1.5 rounded-[8px] bg-accent text-(--accent-fg) text-xs font-medium hover:bg-(--accent-hover) transition-colors"
+                    >
+                      Save note
                     </button>
                   </div>
-
-                  <label htmlFor={noteTextareaId} className="sr-only">
-                    Check-in note for {habit.title} on {formattedShortDate}
-                  </label>
-                  <textarea
-                    ref={noteTextareaRef}
-                    id={noteTextareaId}
-                    rows={3}
-                    maxLength={MAX_HABIT_LOG_NOTE_LENGTH}
-                    value={noteDraft}
-                    onChange={(e) => setNoteDraft(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Escape') {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        closeNotePopover(true);
-                      } else if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                        e.preventDefault();
-                        handleSaveNote();
-                      }
-                    }}
-                    placeholder={
-                      isDont
-                        ? 'What triggered this urge or slip-up?'
-                        : 'Add a quick reflection for this check-in...'
-                    }
-                    className="w-full rounded-[8px] border border-main bg-input px-3 py-2 text-sm text-main placeholder:text-muted focus:border-accent focus:outline-none resize-none leading-relaxed"
-                  />
-
-                  <div className="mt-2.5 flex items-center justify-between gap-2">
-                    <span className="font-mono text-xs tabular-nums text-muted">
-                      {noteDraft.length} / {MAX_HABIT_LOG_NOTE_LENGTH}
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={!hasNote && !noteDraft.trim()}
-                        onClick={handleClearNote}
-                        className="min-h-[34px] px-3 py-1.5 rounded-[8px] text-xs font-medium text-sub hover:text-main hover:bg-subtle disabled:opacity-40 transition-colors"
-                      >
-                        Clear
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleSaveNote}
-                        className="min-h-[34px] px-3.5 py-1.5 rounded-[8px] bg-accent text-(--accent-fg) text-xs font-medium hover:bg-(--accent-hover) transition-colors"
-                      >
-                        Save note
-                      </button>
-                    </div>
-                  </div>
                 </div>
-              )}
+              </PopoverDialog>
             </div>
           )}
 
@@ -837,7 +817,7 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
                   closeMenu(false);
                 } else {
                   if (isNoteOpen) {
-                    closeNotePopover(false);
+                    closeNotePopover();
                   }
                   setIsConfirmingDelete(false);
                   setIsMenuOpen(true);
@@ -1044,6 +1024,7 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
 
               {isTimerEligible && timerDisplay && onStartTimer && (
                 <HabitSessionTimerPill
+                  ref={timerPillRef}
                   habit={habit}
                   session={timerSession}
                   display={timerDisplay}
@@ -1071,13 +1052,16 @@ export const MinimalHabitItem = React.memo(function MinimalHabitItem({
             }
           />
 
-          {isTimerEligible && timerDisplay && isTimerPopoverOpen && (
+          {isTimerEligible && timerDisplay && (
             <HabitFocusTimerPopover
+              isOpen={isTimerPopoverOpen}
               habit={habit}
               session={timerSession}
               display={timerDisplay}
               isCompleted={isCompleted}
               popoverId={timerPopoverId}
+              returnFocusTo={timerPillRef}
+              ignoreOutsideRefs={[timerPillRef]}
               onStartOrResume={() => {
                 if (timerSession) {
                   onResumeTimer?.(habit);
