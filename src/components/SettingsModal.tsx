@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import {
   Archive,
   Bell,
@@ -133,6 +133,8 @@ function SettingsModalDialog({
     currentUser,
   } = useHabitStore();
   const { theme, accent, setAccent } = useTheme();
+  const accentGroupName = useId();
+  const accentDescriptionId = useId();
   const [uncontrolledTab, setUncontrolledTab] = useState<SettingsTab>('preferences');
   const currentTab = controlledTab ?? uncontrolledTab;
   const tabRefs = useRef<Partial<Record<SettingsTab, HTMLButtonElement | null>>>({});
@@ -543,32 +545,32 @@ function SettingsModalDialog({
         {currentTab === 'preferences' && (
           <div className="divide-y divide-(--border-subtle)">
             {/* Accent color */}
-            <section className="pb-5">
-              <h3 className="text-sm font-medium text-main">Accent color</h3>
-              <p className="mt-1 text-xs text-sub">
+            <fieldset aria-describedby={accentDescriptionId} className="m-0 border-0 p-0 pb-5">
+              <legend className="text-sm font-medium text-main">Accent color</legend>
+              <p id={accentDescriptionId} className="mt-1 text-xs text-sub">
                 Used for active states, checkmarks, and subtle highlights
               </p>
-              <div
-                role="radiogroup"
-                aria-label="Accent color"
-                className="mt-3 flex flex-wrap items-center gap-1"
-              >
+              <div className="mt-3 flex flex-wrap items-center gap-1">
                 {ACCENTS.map((acc) => {
                   const isSelected = accent === acc.id;
                   const swatchColor = theme === 'dark' ? acc.dark : acc.light;
                   return (
-                    <button
+                    <label
                       key={acc.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={isSelected}
-                      aria-label={acc.label}
                       title={acc.label}
-                      onClick={() => setAccent(acc.id)}
-                      className="flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-[8px] transition-colors hover:bg-subtle/60"
+                      className="relative flex h-11 w-11 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-[8px] transition-colors hover:bg-subtle/60"
                     >
+                      <input
+                        type="radio"
+                        name={accentGroupName}
+                        value={acc.id}
+                        checked={isSelected}
+                        onChange={() => setAccent(acc.id)}
+                        className="peer sr-only"
+                      />
+                      <span className="sr-only">{acc.label}</span>
                       <span
-                        className={`flex h-7 w-7 items-center justify-center rounded-[6px] border border-black/15 transition-transform ${
+                        className={`flex h-7 w-7 items-center justify-center rounded-[6px] border border-black/15 transition-transform peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-(--accent) ${
                           isSelected
                             ? 'ring-2 ring-(--accent) ring-offset-2 ring-offset-(--bg-card)'
                             : ''
@@ -585,11 +587,11 @@ function SettingsModalDialog({
                           />
                         ) : null}
                       </span>
-                    </button>
+                    </label>
                   );
                 })}
               </div>
-            </section>
+            </fieldset>
 
             {/* Vacation Mode */}
             <section ref={vacationSectionRef} className="space-y-3 py-5">

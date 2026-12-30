@@ -955,3 +955,34 @@ test('auth routes export unique page titles via shared template and expose focus
     globalThis.React = prevReact;
   }
 });
+
+test('SettingsModal accent picker uses native fieldset, legend, and radio inputs with peer focus indicator', () => {
+  const root = process.cwd();
+  const settingsSrc = readFileSync(resolve(root, 'src/components/SettingsModal.tsx'), 'utf8');
+
+  // Native fieldset/legend grouping linked to helper description
+  assert.match(settingsSrc, /const accentGroupName = useId\(\);/);
+  assert.match(
+    settingsSrc,
+    /<fieldset[\s\S]*?aria-describedby=\{accentDescriptionId\}[\s\S]*?>[\s\S]*?<legend[^>]*>Accent color<\/legend>/
+  );
+  assert.match(settingsSrc, /<p id=\{accentDescriptionId\}/);
+
+  // Native radio inputs with shared name and sr-only label text
+  assert.match(
+    settingsSrc,
+    /<input[\s\S]*?type="radio"[\s\S]*?name=\{accentGroupName\}[\s\S]*?value=\{acc\.id\}[\s\S]*?checked=\{isSelected\}[\s\S]*?onChange=\{\(\) => setAccent\(acc\.id\)\}[\s\S]*?className="peer sr-only"/
+  );
+  assert.match(settingsSrc, /<span className="sr-only">\{acc\.label\}<\/span>/);
+
+  // No custom ARIA radiogroup/radio markup remains
+  assert.doesNotMatch(settingsSrc, /role="radiogroup"/);
+  assert.doesNotMatch(settingsSrc, /role="radio"/);
+
+  // Preserves visible keyboard focus ring on swatch and 44px touch target
+  assert.match(
+    settingsSrc,
+    /peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-\(--accent\)/
+  );
+  assert.match(settingsSrc, /relative flex h-11 w-11 min-h-\[44px\] min-w-\[44px\] cursor-pointer/);
+});
