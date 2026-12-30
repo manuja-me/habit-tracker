@@ -25,6 +25,8 @@ export interface ModalShellProps {
   className?: string;
   bodyClassName?: string;
   focusTransitionKey?: string | number | boolean;
+  role?: 'dialog' | 'alertdialog';
+  dismissible?: boolean;
 }
 
 const MAX_WIDTH_CLASS: Record<NonNullable<ModalShellProps['maxWidth']>, string> = {
@@ -43,7 +45,7 @@ export function useModalPortalContainer(): HTMLElement | null {
 
 export function ModalShell({
   isOpen,
-  onClose,
+  onClose: onCloseProp,
   title,
   description,
   maxWidth = 'md',
@@ -52,6 +54,8 @@ export function ModalShell({
   className = '',
   bodyClassName = 'px-5 pt-4 pb-6',
   focusTransitionKey,
+  role = 'dialog',
+  dismissible = true,
 }: ModalShellProps) {
   const modalId = useId();
   const titleId = useId();
@@ -59,14 +63,17 @@ export function ModalShell({
   const wrapperRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
-  const onCloseRef = useRef(onClose);
+  const onClose = dismissible ? onCloseProp : undefined;
+  const onCloseRef = useRef(onCloseProp);
+  const dismissibleRef = useRef(dismissible);
   const prevFocusTransitionKeyRef = useRef(focusTransitionKey);
   const [portalContainer, setPortalContainer] = useState<HTMLDivElement | null>(null);
   const [isBodyOverflowing, setIsBodyOverflowing] = useState(false);
 
   useEffect(() => {
-    onCloseRef.current = onClose;
-  }, [onClose]);
+    onCloseRef.current = onCloseProp;
+    dismissibleRef.current = dismissible;
+  }, [onCloseProp, dismissible]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -77,7 +84,11 @@ export function ModalShell({
       id: modalId,
       getContainer: () => wrapperRef.current,
       getPanel: () => panelRef.current,
-      onClose: () => onCloseRef.current(),
+      onClose: () => {
+        if (dismissibleRef.current) {
+          onCloseRef.current();
+        }
+      },
     });
 
     const focusTimer = window.requestAnimationFrame(() => {
@@ -158,13 +169,11 @@ export function ModalShell({
     };
   }, [isOpen, children]);
 
-  if (!isOpen || typeof document === 'undefined') return null;
+  if (!isOpen) return null;
 
   const isBodyScrollable = isOpen && isBodyOverflowing;
 
-  const modalRoot = getOrCreateModalRoot(document);
-
-  return createPortal(
+  const modalContent = (
     <div
       ref={wrapperRef}
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 dialog-backdrop-in"
@@ -177,7 +186,7 @@ export function ModalShell({
       />
       <div
         ref={panelRef}
-        role="dialog"
+        role={role}
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={description ? descriptionId : undefined}
@@ -202,14 +211,16 @@ export function ModalShell({
                   </p>
                 ) : null}
               </div>
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="Close dialog"
-                className="-mr-2 -mt-1.5 flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-[8px] text-sub hover:bg-subtle hover:text-main transition-colors"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
+              {dismissible && onClose ? (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label="Close dialog"
+                  className="-mr-2 -mt-1.5 flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-[8px] text-sub hover:bg-subtle hover:text-main transition-colors"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              ) : null}
             </div>
 
             <div
@@ -232,7 +243,19 @@ export function ModalShell({
         </div>
         <div ref={setPortalContainer} data-modal-portal-slot="" />
       </div>
-    </div>,
-    modalRoot
+    </div>
   );
+
+  if (typeof document === 'undefined') {
+    return role === 'alertdialog' ? modalContent : null;
+  }
+
+  let modalRoot: HTMLElement | null = null;
+  try {
+    modalRoot = document.body ? getOrCreateModalRoot(document) : null;
+  } catch {
+    modalRoot = null;
+  }
+
+  return modalRoot ? createPortal(modalContent, modalRoot) : modalContent;
 }

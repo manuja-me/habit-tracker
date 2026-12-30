@@ -41,6 +41,7 @@ import { MinimalHabitItem } from './MinimalHabitItem';
 import { VacationModeBanner } from './VacationModeBanner';
 import type { HabitFormData } from './HabitModal';
 import type { FocusTarget } from './ui/focusManagement';
+import { InlineConfirm } from './ui/InlineConfirm';
 import { useLiveAnnouncer } from './ui/LiveAnnouncer';
 
 export const STARTER_HABITS: readonly HabitFormData[] = [
@@ -252,6 +253,9 @@ export function DailyHabitsList({
   const lastHandledFocusRequestIdRef = useRef<number>(0);
   const prevFilterKeyRef = useRef<string>(`${statusFilter}:${categoryFilter}`);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const archivedHeadingRef = useRef<HTMLHeadingElement>(null);
+  const archivedRestoreButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const archivedDeleteTriggerRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const [isShowingArchived, setIsShowingArchived] = useState(false);
   const [isCategoryMenuOpen, setIsCategoryMenuOpen] = useState(false);
   const categoryContainerRef = useRef<HTMLDivElement>(null);
@@ -1134,8 +1138,10 @@ export function DailyHabitsList({
         <section aria-labelledby="habits-section-archived" className="space-y-2">
           <div className="flex items-baseline justify-between gap-2 px-0.5">
             <h2
+              ref={archivedHeadingRef}
               id="habits-section-archived"
-              className="font-serif text-lg font-medium tracking-[-0.01em] text-main"
+              tabIndex={-1}
+              className="font-serif text-lg font-medium tracking-[-0.01em] text-main focus:outline-none"
             >
               Archived
             </h2>
@@ -1148,9 +1154,11 @@ export function DailyHabitsList({
             role="list"
             className="divide-y divide-(--border-subtle) border-t border-b border-main bg-card"
           >
-            {archivedHabits.map((habit) => {
+            {archivedHabits.map((habit, index) => {
               const isConfirming = confirmDeleteId === habit.id;
               const natureLabel = habit.nature === 'dont' ? 'Quit' : 'Build';
+              const nextHabitId = archivedHabits[index + 1]?.id;
+              const prevHabitId = archivedHabits[index - 1]?.id;
               return (
                 <div
                   key={habit.id}
@@ -1165,30 +1173,46 @@ export function DailyHabitsList({
                   </div>
 
                   {isConfirming ? (
-                    <div className="flex items-center gap-1.5 rounded-[8px] border border-(--destructive)/40 bg-destructive-soft px-2.5 py-1">
-                      <span className="text-xs font-medium text-destructive">Delete?</span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onDeleteHabit(habit.id);
-                          setConfirmDeleteId(null);
-                        }}
-                        className="min-h-[44px] rounded-[6px] bg-destructive px-3 text-xs font-medium text-(--destructive-fg) transition-opacity hover:opacity-90"
-                      >
-                        Delete
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteId(null)}
-                        className="min-h-[44px] rounded-[6px] px-3 text-xs font-medium text-sub transition-colors hover:bg-subtle hover:text-main"
-                      >
-                        Cancel
-                      </button>
-                    </div>
+                    <InlineConfirm
+                      prompt="Delete?"
+                      confirmLabel="Delete"
+                      cancelLabel="Cancel"
+                      confirmAriaLabel={`Confirm delete ${habit.title}`}
+                      cancelAriaLabel={`Cancel deleting ${habit.title}`}
+                      onConfirm={() => {
+                        onDeleteHabit(habit.id);
+                        setConfirmDeleteId(null);
+                      }}
+                      onCancel={() => setConfirmDeleteId(null)}
+                      returnFocusTo={() => archivedDeleteTriggerRefs.current.get(habit.id)}
+                      afterConfirmFocus={[
+                        () =>
+                          nextHabitId
+                            ? (archivedRestoreButtonRefs.current.get(nextHabitId) ??
+                              archivedDeleteTriggerRefs.current.get(nextHabitId) ??
+                              null)
+                            : null,
+                        () =>
+                          prevHabitId
+                            ? (archivedRestoreButtonRefs.current.get(prevHabitId) ??
+                              archivedDeleteTriggerRefs.current.get(prevHabitId) ??
+                              null)
+                            : null,
+                        archivedHeadingRef,
+                        emptyStateActionRef,
+                      ]}
+                    />
                   ) : (
                     <div className="flex items-center gap-1.5 shrink-0">
                       {onRestoreHabit ? (
                         <button
+                          ref={(el) => {
+                            if (el) {
+                              archivedRestoreButtonRefs.current.set(habit.id, el);
+                            } else {
+                              archivedRestoreButtonRefs.current.delete(habit.id);
+                            }
+                          }}
                           type="button"
                           onClick={() => onRestoreHabit(habit.id)}
                           aria-label={`Restore ${habit.title}`}
@@ -1199,6 +1223,13 @@ export function DailyHabitsList({
                         </button>
                       ) : null}
                       <button
+                        ref={(el) => {
+                          if (el) {
+                            archivedDeleteTriggerRefs.current.set(habit.id, el);
+                          } else {
+                            archivedDeleteTriggerRefs.current.delete(habit.id);
+                          }
+                        }}
                         type="button"
                         onClick={() => setConfirmDeleteId(habit.id)}
                         aria-label={`Delete ${habit.title}`}

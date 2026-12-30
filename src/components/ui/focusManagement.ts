@@ -88,15 +88,22 @@ export function focusFirstAvailable(
 
 export function scheduleFocusFirstAvailable(
   candidates: readonly FocusTarget[],
-  options?: FocusOptions
+  options?: FocusOptions,
+  onFocused?: (element: HTMLElement) => void
 ): () => void {
   if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
-    focusFirstAvailable(candidates, options);
+    const focused = focusFirstAvailable(candidates, options);
+    if (focused) {
+      onFocused?.(focused);
+    }
     return () => {};
   }
 
   const frameId = window.requestAnimationFrame(() => {
-    focusFirstAvailable(candidates, options);
+    const focused = focusFirstAvailable(candidates, options);
+    if (focused) {
+      onFocused?.(focused);
+    }
   });
 
   return () => {
@@ -137,6 +144,7 @@ export interface UseFocusRestoreOptions {
   fallbackTargets?: readonly FocusTarget[];
   containerRef?: RefObject<HTMLElement | null>;
   focusOptions?: FocusOptions;
+  shouldRestore?: () => boolean;
 }
 
 export function useFocusRestore({
@@ -145,17 +153,20 @@ export function useFocusRestore({
   fallbackTargets = [],
   containerRef,
   focusOptions,
+  shouldRestore,
 }: UseFocusRestoreOptions): void {
   const wasOpenRef = useRef(isOpen);
   const capturedActiveRef = useRef<HTMLElement | null>(null);
   const returnFocusToRef = useRef(returnFocusTo);
   const fallbackTargetsRef = useRef(fallbackTargets);
   const focusOptionsRef = useRef(focusOptions);
+  const shouldRestoreRef = useRef(shouldRestore);
 
   useEffect(() => {
     returnFocusToRef.current = returnFocusTo;
     fallbackTargetsRef.current = fallbackTargets;
     focusOptionsRef.current = focusOptions;
+    shouldRestoreRef.current = shouldRestore;
   });
 
   useEffect(() => {
@@ -174,6 +185,10 @@ export function useFocusRestore({
     if (wasOpen && !isOpen) {
       const captured = capturedActiveRef.current;
       capturedActiveRef.current = null;
+
+      if (shouldRestoreRef.current && !shouldRestoreRef.current()) {
+        return;
+      }
 
       if (!shouldRestoreFocus(containerRef?.current)) {
         return;

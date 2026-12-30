@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import { ModalShell } from './ui/ModalShell';
 
 export interface ErrorBoundaryFallbackProps {
   error: Error;
@@ -72,35 +73,27 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
 
     if (variant === 'modal') {
       return (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ backgroundColor: 'var(--scrim)' }}
+        <ModalShell
+          isOpen={true}
+          onClose={this.handleReturn}
+          role="alertdialog"
+          dismissible={Boolean(onReturn)}
+          title={title}
+          description={description}
+          maxWidth="sm"
+          bodyClassName="px-5 py-4"
         >
-          <div
-            role="alertdialog"
-            aria-modal="true"
-            aria-labelledby="modal-error-title"
-            className="w-full max-w-[400px] bg-card border border-main rounded-[12px] p-6 shadow-dialog"
-          >
-            <h2
-              id="modal-error-title"
-              className="font-serif text-xl leading-[1.25] tracking-[-0.015em] font-medium text-main"
-            >
-              {title}
-            </h2>
-            <p className="mt-2 text-sm leading-relaxed text-sub">{description}</p>
-            <div className="mt-5 flex flex-wrap items-center gap-3">
-              <button type="button" onClick={this.handleReset} className="btn-primary">
-                Try again
+          <div className="flex flex-wrap items-center gap-3">
+            <button type="button" onClick={this.handleReset} className="btn-primary">
+              Try again
+            </button>
+            {onReturn && (
+              <button type="button" onClick={this.handleReturn} className="btn-secondary">
+                {returnLabel}
               </button>
-              {onReturn && (
-                <button type="button" onClick={this.handleReturn} className="btn-secondary">
-                  {returnLabel}
-                </button>
-              )}
-            </div>
+            )}
           </div>
-        </div>
+        </ModalShell>
       );
     }
 

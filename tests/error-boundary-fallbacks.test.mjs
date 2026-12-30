@@ -5,29 +5,56 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import ReactDOM from 'react-dom';
+
 function loadErrorBoundaryComponent() {
-  const source = readFileSync(
-    new URL('../src/components/ErrorBoundary.tsx', import.meta.url),
-    'utf8'
-  );
-  const transpiled = ts.transpileModule(source, {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      jsx: ts.JsxEmit.React,
-      target: ts.ScriptTarget.ES2022,
-    },
-  });
-  const mod = { exports: {} };
-  const fn = new Function('require', 'module', 'exports', transpiled.outputText);
-  fn(
-    (id) => {
-      if (id === 'react') return { __esModule: true, default: React, ...React };
-      throw new Error(`Unexpected import in ErrorBoundary.tsx: ${id}`);
-    },
-    mod,
-    mod.exports
-  );
-  return mod.exports.ErrorBoundary;
+  const cache = new Map();
+  const rootDir = dirname(fileURLToPath(import.meta.url));
+  const entryPath = resolve(rootDir, '../src/components/ErrorBoundary.tsx');
+
+  function loadModule(filePath) {
+    if (cache.has(filePath)) return cache.get(filePath).exports;
+    const source = readFileSync(filePath, 'utf8');
+    const transpiled = ts.transpileModule(source, {
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        jsx: ts.JsxEmit.React,
+        target: ts.ScriptTarget.ES2022,
+      },
+      fileName: filePath,
+    });
+    const mod = { exports: {} };
+    cache.set(filePath, mod);
+    const fn = new Function('require', 'module', 'exports', transpiled.outputText);
+    fn(
+      (id) => {
+        if (id === 'react') return { __esModule: true, default: React, ...React };
+        if (id === 'react-dom') return { __esModule: true, default: ReactDOM, ...ReactDOM };
+        if (id === 'lucide-react') {
+          return {
+            __esModule: true,
+            X: (props) => React.createElement('svg', props),
+          };
+        }
+        if (id.startsWith('.')) {
+          const base = resolve(dirname(filePath), id);
+          for (const candidate of [`${base}.tsx`, `${base}.ts`, base]) {
+            if (existsSync(candidate)) {
+              return loadModule(candidate);
+            }
+          }
+        }
+        throw new Error(`Unexpected import in ${filePath}: ${id}`);
+      },
+      mod,
+      mod.exports
+    );
+    return mod.exports;
+  }
+
+  return loadModule(entryPath).ErrorBoundary;
 }
 
 const ErrorBoundary = loadErrorBoundaryComponent();
