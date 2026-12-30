@@ -1,18 +1,22 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronRight, Flame, LucideIcon } from 'lucide-react';
+import { ChevronRight, Flame, LucideIcon, Share2 } from 'lucide-react';
 import { loadHistoricalLogs, shallowEqual, useHabitStoreSelector } from '../lib/store';
-import { Habit, HabitLog, HabitStats, HeatmapCalendarDay, HeatmapDay } from '../lib/types';
 import {
-  getRecentHistoryWindowStartDate,
-  hasHabitsOlderThanRecentWindow,
-  isWeeklyQuotaHabit,
-} from '../lib/utils/date';
+  Habit,
+  HabitLog,
+  HabitStats,
+  HeatmapCalendarDay,
+  HeatmapDay,
+  PausePeriod,
+} from '../lib/types';
+import { getRecentHistoryWindowStartDate, hasHabitsOlderThanRecentWindow } from '../lib/utils/date';
 import { getHabitIcon } from '../lib/utils/icons';
 import {
   buildHeatmapCalendarWindow,
   calculateHabitStats,
+  formatHabitStreak,
   generateHeatmapData,
 } from '../lib/utils/streaks';
 import { EmptyHabitsState } from './EmptyHabitsState';
@@ -22,6 +26,8 @@ interface MinimalHeatmapProps {
   habits: Habit[];
   logs: Record<string, HabitLog>;
   statsMap?: Record<string, HabitStats>;
+  pausePeriods?: PausePeriod[];
+  onOpenShareModal?: () => void;
   onOpenAddModal?: (nature?: 'do' | 'dont') => void;
   onOpenImportModal?: () => void;
   onInspectHabit?: (habit: Habit) => void;
@@ -32,6 +38,7 @@ interface SelectedDayDetail {
   displayDate: string;
   count: number;
   total: number;
+  skippedCount: number;
   completedHabits: string[];
   scopeLabel: string;
 }
@@ -314,10 +321,14 @@ const HeatmapGrid = React.memo(function HeatmapGrid({
                   : `${scopeLabel}, ${day.displayDate}: Loading history`
                 : variant === 'overall'
                   ? day.total === 0
-                    ? `${day.displayDate}: No habits due`
+                    ? day.skippedCount > 0
+                      ? `${day.displayDate}: ${day.skippedCount} ${day.skippedCount === 1 ? 'habit' : 'habits'} skipped`
+                      : `${day.displayDate}: No habits due`
                     : `${day.displayDate}: ${day.count} of ${day.total} completed`
                   : day.total === 0
-                    ? `${scopeLabel}, ${day.displayDate}: Not scheduled`
+                    ? day.skippedCount > 0
+                      ? `${scopeLabel}, ${day.displayDate}: Skipped`
+                      : `${scopeLabel}, ${day.displayDate}: Not scheduled`
                     : day.count > 0
                       ? `${scopeLabel}, ${day.displayDate}: Completed`
                       : `${scopeLabel}, ${day.displayDate}: Not completed`;
@@ -361,6 +372,7 @@ interface HabitHeatmapRowProps {
   stats: HabitStats;
   habitLogs: Record<string, HabitLog>;
   calendarWindow: HeatmapCalendarDay[];
+  pausePeriods?: PausePeriod[];
   selectedDate: string | null;
   isIntersecting: boolean;
   onSelectDay: (day: HeatmapDay, scopeLabel: string) => void;
@@ -380,6 +392,7 @@ function areHabitHeatmapRowPropsEqual(
     prev.icon === next.icon &&
     prev.habitLogs === next.habitLogs &&
     prev.calendarWindow === next.calendarWindow &&
+    prev.pausePeriods === next.pausePeriods &&
     prev.selectedDate === next.selectedDate &&
     prev.isIntersecting === next.isIntersecting &&
     prev.onSelectDay === next.onSelectDay &&
@@ -401,6 +414,7 @@ const HabitHeatmapRow = React.memo(function HabitHeatmapRow({
   stats,
   habitLogs,
   calendarWindow,
+  pausePeriods,
   selectedDate,
   isIntersecting,
   onSelectDay,
@@ -417,8 +431,8 @@ const HabitHeatmapRow = React.memo(function HabitHeatmapRow({
     if (!shouldMountGrid) {
       return null;
     }
-    return generateHeatmapData([habit], habitLogs, 364, habit.id, calendarWindow);
-  }, [shouldMountGrid, habit, habitLogs, calendarWindow]);
+    return generateHeatmapData([habit], habitLogs, 364, habit.id, calendarWindow, pausePeriods);
+  }, [shouldMountGrid, habit, habitLogs, calendarWindow, pausePeriods]);
 
   const rowRefCallback = useCallback(
     (node: HTMLDivElement | null) => {
@@ -437,8 +451,6 @@ const HabitHeatmapRow = React.memo(function HabitHeatmapRow({
       setIsFocused(false);
     }
   }, []);
-
-  const streakUnit = isWeeklyQuotaHabit(habit) ? 'w' : 'd';
 
   const headerContent = (
     <>
@@ -460,8 +472,7 @@ const HabitHeatmapRow = React.memo(function HabitHeatmapRow({
       <div className="flex flex-wrap items-center gap-3 text-xs font-mono tabular-nums text-sub shrink-0">
         <span className="inline-flex items-center gap-1 text-accent font-medium">
           <Flame className="w-3.5 h-3.5" aria-hidden="true" />
-          {stats.currentStreak}
-          {streakUnit} streak
+          {formatHabitStreak(habit, stats.currentStreak, 'short')} streak
         </span>
         <span className="text-positive font-medium">{stats.habitStrength}% strength</span>
         <span className="text-sub">{stats.completionRate30Days}% (30d)</span>
@@ -532,6 +543,8 @@ export function MinimalHeatmap({
   habits,
   logs,
   statsMap,
+  pausePeriods,
+  onOpenShareModal,
   onOpenAddModal,
   onOpenImportModal,
   onInspectHabit,
@@ -569,13 +582,26 @@ export function MinimalHeatmap({
   const resolvedStatsByHabit = useMemo(() => {
     const map = new Map<string, HabitStats>();
     for (const habit of activeHabits) {
-      map.set(habit.id, statsMap?.[habit.id] ?? calculateHabitStats(habit, logs));
+      map.set(
+        habit.id,
+        pausePeriods?.length
+          ? (statsMap?.[habit.id] ??
+              calculateHabitStats(habit, logs, undefined, undefined, pausePeriods))
+          : (statsMap?.[habit.id] ?? calculateHabitStats(habit, logs))
+      );
     }
     return map;
-  }, [activeHabits, logs, statsMap]);
+  }, [activeHabits, logs, statsMap, pausePeriods]);
 
   const { overallHeatmapData, activeDays, totalCheckins } = useMemo(() => {
-    const overall = generateHeatmapData(activeHabits, logs, 364, undefined, calendarWindow);
+    const overall = generateHeatmapData(
+      activeHabits,
+      logs,
+      364,
+      undefined,
+      calendarWindow,
+      pausePeriods
+    );
 
     let activeDaysCount = 0;
     let totalCheckinsCount = 0;
@@ -591,7 +617,7 @@ export function MinimalHeatmap({
       activeDays: activeDaysCount,
       totalCheckins: totalCheckinsCount,
     };
-  }, [activeHabits, logs, calendarWindow]);
+  }, [activeHabits, logs, calendarWindow, pausePeriods]);
 
   const [rowVisibility, setRowVisibility] = useState<ReadonlyMap<string, boolean>>(() => new Map());
   const observerRef = useRef<IntersectionObserver | null>(null);
@@ -663,6 +689,7 @@ export function MinimalHeatmap({
           displayDate: latestDay.displayDate,
           count: latestDay.count,
           total: latestDay.total,
+          skippedCount: latestDay.skippedCount,
           completedHabits: latestDay.completedHabits,
           scopeLabel: OVERALL_SCOPE_LABEL,
         }
@@ -677,6 +704,7 @@ export function MinimalHeatmap({
         prev.scopeLabel === scopeLabel &&
         prev.count === day.count &&
         prev.total === day.total &&
+        prev.skippedCount === day.skippedCount &&
         prev.completedHabits === day.completedHabits
       ) {
         return prev;
@@ -686,6 +714,7 @@ export function MinimalHeatmap({
         displayDate: day.displayDate,
         count: day.count,
         total: day.total,
+        skippedCount: day.skippedCount,
         completedHabits: day.completedHabits,
         scopeLabel,
       };
@@ -700,6 +729,7 @@ export function MinimalHeatmap({
           displayDate: latestDay.displayDate,
           count: latestDay.count,
           total: latestDay.total,
+          skippedCount: latestDay.skippedCount,
           completedHabits: latestDay.completedHabits,
           scopeLabel: OVERALL_SCOPE_LABEL,
         }
@@ -716,12 +746,12 @@ export function MinimalHeatmap({
       >
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-4 border-b border-subtle">
           <div>
-            <h2
+            <h1
               id="heatmap-heading"
               className="font-serif text-2xl sm:text-[26px] font-medium tracking-[-0.02em] leading-[1.2] text-main"
             >
               Consistency heatmap
-            </h2>
+            </h1>
             {showHistoryLoading ? (
               <div
                 role="status"
@@ -739,22 +769,34 @@ export function MinimalHeatmap({
             )}
           </div>
 
-          <div
-            role="region"
-            className="flex items-center gap-1.5 text-xs text-muted self-start sm:self-auto"
-            aria-label="Heatmap intensity legend from less to more completions"
-          >
-            <span>Less</span>
-            {HEATMAP_LEVEL_VARS.map((cssVar, idx) => (
-              <span
-                key={cssVar}
-                className="w-3 h-3 rounded-[3px] border border-subtle"
-                style={{ backgroundColor: cssVar }}
-                aria-hidden="true"
-                title={`Level ${idx}`}
-              />
-            ))}
-            <span>More</span>
+          <div className="flex flex-wrap items-center gap-3 self-start sm:self-auto">
+            <div
+              role="region"
+              className="flex items-center gap-1.5 text-xs text-muted"
+              aria-label="Heatmap intensity legend from less to more completions"
+            >
+              <span>Less</span>
+              {HEATMAP_LEVEL_VARS.map((cssVar, idx) => (
+                <span
+                  key={cssVar}
+                  className="w-3 h-3 rounded-[3px] border border-subtle"
+                  style={{ backgroundColor: cssVar }}
+                  aria-hidden="true"
+                  title={`Level ${idx}`}
+                />
+              ))}
+              <span>More</span>
+            </div>
+            {onOpenShareModal ? (
+              <button
+                type="button"
+                onClick={onOpenShareModal}
+                className="btn-secondary min-h-[44px] shrink-0"
+              >
+                <Share2 className="h-4 w-4" aria-hidden="true" />
+                <span>Share summary</span>
+              </button>
+            ) : null}
           </div>
         </div>
 
@@ -768,7 +810,7 @@ export function MinimalHeatmap({
 
         {activeHabits.length === 0 ? (
           <EmptyHabitsState
-            headingLevel="h3"
+            headingLevel="h2"
             title="No habits to plot yet"
             description="Your 52-week consistency grid fills in as you log habits. Add a habit or import existing data to begin recording daily history."
             onOpenAddModal={onOpenAddModal}
@@ -798,9 +840,19 @@ export function MinimalHeatmap({
                       {activeDetail.displayDate}
                     </span>
                     <span className="text-xs text-muted">{activeDetail.scopeLabel}</span>
-                    <span className="font-mono text-xs tabular-nums text-positive font-medium">
+                    <span
+                      className={`font-mono text-xs tabular-nums font-medium ${
+                        activeDetail.total === 0 && activeDetail.skippedCount > 0
+                          ? 'text-sub'
+                          : 'text-positive'
+                      }`}
+                    >
                       {activeDetail.total === 0
-                        ? 'No habits due'
+                        ? activeDetail.skippedCount > 0
+                          ? activeDetail.scopeLabel === OVERALL_SCOPE_LABEL
+                            ? `${activeDetail.skippedCount} ${activeDetail.skippedCount === 1 ? 'habit' : 'habits'} skipped`
+                            : 'Skipped'
+                          : 'No habits due'
                         : `${activeDetail.count} of ${activeDetail.total} completed`}
                     </span>
                   </div>
@@ -808,7 +860,9 @@ export function MinimalHeatmap({
                     {activeDetail.completedHabits.length > 0
                       ? activeDetail.completedHabits.join(', ')
                       : activeDetail.total === 0
-                        ? 'Nothing scheduled on this date.'
+                        ? activeDetail.skippedCount > 0
+                          ? 'Rest day — skipped habits protect streaks.'
+                          : 'Nothing scheduled on this date.'
                         : 'No completions recorded.'}
                   </div>
                 </>
@@ -854,6 +908,7 @@ export function MinimalHeatmap({
                   stats={stats}
                   habitLogs={habitLogs}
                   calendarWindow={calendarWindow}
+                  pausePeriods={pausePeriods}
                   selectedDate={activeDetail?.scopeLabel === habit.title ? activeDetail.date : null}
                   isIntersecting={isIntersecting}
                   onSelectDay={handleSelectDay}

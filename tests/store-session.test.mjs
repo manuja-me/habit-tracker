@@ -140,7 +140,7 @@ registerHooks({
     }
     if (specifier === './server/actions') {
       return {
-        url: 'data:text/javascript,export const getHabitsAndLogsAction = globalThis.getTestHabits; export const getHistoricalHabitLogsAction = globalThis.getTestHistoricalLogs; export const saveHabitAction = globalThis.saveTestHabit, deleteHabitAction = globalThis.deleteTestHabit, saveHabitLogAction = globalThis.writeTestLog, saveHabitLogsBatchAction = globalThis.writeTestLog, reorderHabitsAction = async () => ({ success: true }), saveDayNoteAction = globalThis.writeTestNote;',
+        url: 'data:text/javascript,export const getHabitsAndLogsAction = globalThis.getTestHabits; export const getHistoricalHabitLogsAction = globalThis.getTestHistoricalLogs; export const saveHabitAction = globalThis.saveTestHabit, deleteHabitAction = globalThis.deleteTestHabit, saveHabitLogAction = globalThis.writeTestLog, saveHabitLogsBatchAction = globalThis.writeTestLog, reorderHabitsAction = async () => ({ success: true }), saveDayNoteAction = globalThis.writeTestNote, savePausePeriodsAction = async () => ({ success: true });',
         shortCircuit: true,
       };
     }
@@ -820,6 +820,70 @@ test('rapid habit toggles debounce localStorage writes, send compact SYNC_DELTA,
     1,
     'debounced timer must coalesce 5 rapid toggles into a single localStorage write'
   );
+});
+
+test('applyImportedData leaves matched habits unchanged under duplicateMode skip and updates them under overwrite', async () => {
+  const existingWeeklyId = 'eeeeeeee-1111-4111-8111-111111111111';
+  const newHabitId = 'ffffffff-1111-4111-8111-111111111111';
+  const existingHabit = {
+    id: existingWeeklyId,
+    title: 'Weekly Run',
+    description: 'Keep 3x/wk',
+    category: 'fitness',
+    color: '#2A5C43',
+    icon: 'Flame',
+    type: 'boolean',
+    nature: 'do',
+    target_value: 1,
+    target_unit: '',
+    frequency: 'weekly',
+    custom_days: [],
+    weekly_target: 3,
+    archived: false,
+    order: 0,
+    created_at: '2026-01-01T00:00:00.000Z',
+  };
+
+  const { applyImportedData } = useHabitStore();
+
+  // Seed initial weekly habit
+  const seedRes = applyImportedData({
+    habits: [existingHabit],
+    logs: [],
+    dayNotes: {},
+    duplicateMode: 'overwrite',
+  });
+  assert.equal(seedRes.habitsCreated, 1);
+
+  // Import with duplicateMode: 'skip' containing modified matched habit + 1 new habit
+  const skipRes = applyImportedData({
+    habits: [
+      { ...existingHabit, title: 'Mutated Title', frequency: 'daily', weekly_target: undefined },
+      { ...existingHabit, id: newHabitId, title: 'New Habit', weekly_target: 5 },
+    ],
+    logs: [],
+    dayNotes: {},
+    duplicateMode: 'skip',
+  });
+  assert.equal(skipRes.habitsUpdated, 0);
+  assert.equal(skipRes.habitsCreated, 1);
+
+  const afterSkip = useHabitStore().allHabits.find((h) => h.id === existingWeeklyId);
+  assert.equal(afterSkip?.title, 'Weekly Run');
+  assert.equal(afterSkip?.frequency, 'weekly');
+  assert.equal(afterSkip?.weekly_target, 3);
+
+  // Import with duplicateMode: 'overwrite' updates matched habit
+  const overwriteRes = applyImportedData({
+    habits: [{ ...existingHabit, title: 'Updated Weekly Run', weekly_target: 5 }],
+    logs: [],
+    dayNotes: {},
+    duplicateMode: 'overwrite',
+  });
+  assert.equal(overwriteRes.habitsUpdated, 1);
+  const afterOverwrite = useHabitStore().allHabits.find((h) => h.id === existingWeeklyId);
+  assert.equal(afterOverwrite?.title, 'Updated Weekly Run');
+  assert.equal(afterOverwrite?.weekly_target, 5);
 });
 
 test('coalesces pending-key persistence across 50-log batches, prevents sync resurrection, coalesces deleteHabit, and cancels timers on user switch', async () => {

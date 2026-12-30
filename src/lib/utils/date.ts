@@ -121,7 +121,7 @@ export function getHabitCreatedDateString(habit: Habit, fallbackStr?: string): s
   return format(parsed, 'yyyy-MM-dd');
 }
 
-export function isWeeklyQuotaHabit(habit: Habit): boolean {
+export function isWeeklyQuotaHabit(habit: Pick<Habit, 'frequency' | 'nature'>): boolean {
   return habit.frequency === 'weekly' && habit.nature !== 'dont';
 }
 

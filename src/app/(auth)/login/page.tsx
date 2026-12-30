@@ -1,6 +1,6 @@
 'use client';
 
-import React, { Suspense, useState } from 'react';
+import React, { Suspense, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
@@ -32,29 +32,57 @@ function LoginForm() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{ email?: string; password?: string }>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const emailInputRef = useRef<HTMLInputElement>(null);
+  const passwordInputRef = useRef<HTMLInputElement>(null);
   const { isGoogleLoading, handleGoogleSignIn } = useGoogleAuth({ onError: setError });
 
   const displayedError = error ?? callbackError;
   const isBusy = isSubmitting || isGoogleLoading;
 
+  const handleEmailChange = (value: string) => {
+    setEmail(value);
+    if (fieldErrors.email) {
+      setFieldErrors((prev) => ({ ...prev, email: undefined }));
+    }
+  };
+
+  const handlePasswordChange = (value: string) => {
+    setPassword(value);
+    if (fieldErrors.password) {
+      setFieldErrors((prev) => ({ ...prev, password: undefined }));
+    }
+  };
+
   const handleSubmit = async (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError(null);
 
+    const nextErrors: { email?: string; password?: string } = {};
     const emailCheck = validateEmail(email);
     if (!emailCheck.valid) {
-      setError(emailCheck.error);
-      return;
+      nextErrors.email = emailCheck.error;
     }
     if (!password) {
-      setError('Please enter your password.');
+      nextErrors.password = 'Please enter your password.';
+    }
+
+    if (nextErrors.email || nextErrors.password) {
+      setFieldErrors(nextErrors);
+      if (nextErrors.email) {
+        emailInputRef.current?.focus();
+      } else {
+        passwordInputRef.current?.focus();
+      }
       return;
     }
 
+    setFieldErrors({});
     setIsSubmitting(true);
     try {
-      const result = await signInWithPasswordAction(emailCheck.email, password);
+      const normalizedEmail = emailCheck.valid ? emailCheck.email : email.trim().toLowerCase();
+      const result = await signInWithPasswordAction(normalizedEmail, password);
       if (!result.success) {
         setError(result.error ?? 'Invalid email or password.');
         setIsSubmitting(false);
@@ -85,7 +113,11 @@ function LoginForm() {
       }
     >
       <div className="space-y-5">
-        {displayedError && <AuthAlert variant="error">{displayedError}</AuthAlert>}
+        {displayedError && (
+          <AuthAlert id="login-form-error" variant="error">
+            {displayedError}
+          </AuthAlert>
+        )}
 
         <GoogleAuthButton
           label="Continue with Google"
@@ -97,15 +129,24 @@ function LoginForm() {
         <AuthDivider ariaLabel="Or sign in with email" />
 
         <form onSubmit={handleSubmit} className="space-y-4" noValidate>
-          <EmailField id="login-email" value={email} onChange={setEmail} disabled={isBusy} />
+          <EmailField
+            id="login-email"
+            value={email}
+            onChange={handleEmailChange}
+            error={fieldErrors.email}
+            inputRef={emailInputRef}
+            disabled={isBusy}
+          />
 
           <PasswordField
             id="login-password"
             label="Password"
             value={password}
-            onChange={setPassword}
+            onChange={handlePasswordChange}
             autoComplete="current-password"
             placeholder="Enter your password"
+            error={fieldErrors.password}
+            inputRef={passwordInputRef}
             disabled={isBusy}
           />
 

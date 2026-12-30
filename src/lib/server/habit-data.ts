@@ -7,8 +7,11 @@ import type {
   HabitFrequency,
   HabitLog,
   HabitLogStatus,
+  HabitTimeOfDay,
   HabitType,
+  PausePeriod,
 } from '../types';
+import { normalizeHabitTimeOfDay } from '../utils/time-of-day';
 import {
   getPlannerCutoffDate,
   getPlannerCutoffDateString,
@@ -16,6 +19,7 @@ import {
   isPlannerNoteExpired,
 } from '../utils/date';
 import { parseHabitDescription } from '../utils/habit-serialization';
+import { sanitizePausePeriods } from '../utils/pause-periods';
 import { fetchActiveHabitLogs } from './log-sync';
 
 export interface AppUser {
@@ -38,6 +42,7 @@ export interface ProfileRow {
   display_name?: string | null;
   avatar_url?: string | null;
   last_seen_at?: string | null;
+  pause_periods?: unknown;
   updated_at?: string | null;
 }
 
@@ -47,6 +52,7 @@ export interface DbHabitRecord {
   title: string;
   description?: string | null;
   category: HabitCategory;
+  time_of_day?: HabitTimeOfDay | null;
   color: string;
   icon: string;
   type: HabitType;
@@ -69,6 +75,7 @@ export interface DbLogRecord {
   completed: boolean;
   value: number;
   status?: HabitLogStatus | null;
+  note?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -91,6 +98,7 @@ export interface InitialHabitDataResult {
   habits: Habit[];
   logs: Record<string, HabitLog>;
   dayNotes: Record<string, string>;
+  pausePeriods: PausePeriod[];
   lastActiveAt: string | null;
   syncedAt?: string;
   windowStartDate?: string;
@@ -160,6 +168,7 @@ export function mapDbHabitRow(h: DbHabitRecord): Habit {
     title: h.title,
     description: cleanDescription,
     category: h.category,
+    time_of_day: normalizeHabitTimeOfDay(h.time_of_day),
     color: h.color,
     icon: h.icon,
     type: h.type,
@@ -181,6 +190,7 @@ export function mapDbHabitRow(h: DbHabitRecord): Habit {
 export function mapDbLogRow(l: DbLogRecord): HabitLog {
   const status: HabitLogStatus =
     l.status === 'skipped' ? 'skipped' : l.completed ? 'completed' : 'incomplete';
+  const note = typeof l.note === 'string' && l.note.trim().length > 0 ? l.note.trim() : null;
   return {
     id: l.id,
     habit_id: l.habit_id,
@@ -188,6 +198,7 @@ export function mapDbLogRow(l: DbLogRecord): HabitLog {
     completed: status === 'skipped' ? false : Boolean(l.completed),
     value: status === 'skipped' ? 0 : Number(l.value) || 0,
     status,
+    ...(note !== null ? { note } : {}),
     created_at: l.created_at,
     updated_at: l.updated_at,
   };
@@ -262,6 +273,7 @@ export function buildHabitDashboardPayload({
   habits: Habit[];
   logs: Record<string, HabitLog>;
   dayNotes: Record<string, string>;
+  pausePeriods: PausePeriod[];
   lastActiveAt: string | null;
   syncedAt: string;
 } {
@@ -296,12 +308,14 @@ export function buildHabitDashboardPayload({
   const dayNotesMap = mapActiveDayNotesToRecord(notesRows, now);
   const formattedHabits: Habit[] = habitsData.map(mapDbHabitRow);
   const mappedLogs = mapDbLogsToRecord(logsData);
+  const pausePeriods = sanitizePausePeriods(profileRow?.pause_periods);
   const syncedAt = new Date(Math.max(now.getTime(), latestLogMs)).toISOString();
 
   return {
     habits: formattedHabits,
     logs: mappedLogs,
     dayNotes: dayNotesMap,
+    pausePeriods,
     lastActiveAt: latestMs > 0 ? new Date(latestMs).toISOString() : null,
     syncedAt,
   };
@@ -317,6 +331,7 @@ export async function loadInitialHabitData(): Promise<InitialHabitDataResult> {
       habits: [],
       logs: {},
       dayNotes: {},
+      pausePeriods: [],
       lastActiveAt: null,
       initialDate,
     };
@@ -334,6 +349,7 @@ export async function loadInitialHabitData(): Promise<InitialHabitDataResult> {
       habits: [],
       logs: {},
       dayNotes: {},
+      pausePeriods: [],
       lastActiveAt: null,
       initialDate,
     };
@@ -369,7 +385,7 @@ export async function loadInitialHabitData(): Promise<InitialHabitDataResult> {
         .gt('date', plannerCutoffDateStr),
       supabase
         .from('profiles')
-        .select('display_name, avatar_url, last_seen_at, updated_at')
+        .select('display_name, avatar_url, last_seen_at, pause_periods, updated_at')
         .eq('id', authUser.id)
         .maybeSingle(),
     ]);
@@ -382,6 +398,7 @@ export async function loadInitialHabitData(): Promise<InitialHabitDataResult> {
       habits: [],
       logs: {},
       dayNotes: {},
+      pausePeriods: [],
       lastActiveAt: null,
       loadError: INITIAL_LOAD_ERROR_MESSAGE,
       initialDate,
@@ -403,6 +420,7 @@ export async function loadInitialHabitData(): Promise<InitialHabitDataResult> {
       habits: [],
       logs: {},
       dayNotes: {},
+      pausePeriods: [],
       lastActiveAt: null,
       loadError: INITIAL_LOAD_ERROR_MESSAGE,
       initialDate,

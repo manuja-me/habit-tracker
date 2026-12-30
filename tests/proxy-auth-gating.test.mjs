@@ -240,6 +240,21 @@ test('GET /?code=pkce forwards to /auth/callback without calling getClaims()', a
   });
 });
 
+test('GET /offline.html is allowed without authentication or getClaims()/getUser() so SW precaching succeeds', async () => {
+  await withSupabaseEnv(async () => {
+    getClaimsCallCount = 0;
+    getUserCallCount = 0;
+    const req = new NextRequest('https://zenith.example/offline.html');
+    const res = await proxy(req);
+
+    assert.equal(getClaimsCallCount, 0, '/offline.html must not invoke supabase.auth.getClaims()');
+    assert.equal(getUserCallCount, 0, '/offline.html must not invoke supabase.auth.getUser()');
+    assert.equal(res.status, 200, '/offline.html must return HTTP 200');
+    assert.ok(res.headers.get('Content-Security-Policy'), '/offline.html must include CSP header');
+    assert.equal(res.headers.get('X-Content-Type-Options'), 'nosniff');
+  });
+});
+
 function assertAllSecurityHeaders(res, label) {
   assert.ok(
     res.headers.get('Content-Security-Policy'),
